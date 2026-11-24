@@ -1,0 +1,72 @@
+cmake_minimum_required(VERSION 3.22)
+project(Meltdeck VERSION 0.1.0)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+
+add_subdirectory(JUCE)
+
+juce_add_binary_data(MeltdeckDocs SOURCES Docs/Manual.html)
+
+juce_add_plugin(Meltdeck
+    COMPANY_NAME "Meltdeck"
+    PRODUCT_NAME "Meltdeck"
+    BUNDLE_ID "com.meltdeck.meltdeck"
+    PLUGIN_MANUFACTURER_CODE Mltd
+    PLUGIN_CODE Mlt1
+    FORMATS Standalone VST3 AU
+    IS_SYNTH TRUE
+    NEEDS_MIDI_INPUT TRUE
+    NEEDS_MIDI_OUTPUT FALSE
+    IS_MIDI_EFFECT FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Meltdeck records audio from your microphone or audio interface."
+    COPY_PLUGIN_AFTER_BUILD TRUE
+    VST3_CATEGORIES Instrument Sampler Fx)
+
+target_sources(Meltdeck PRIVATE
+    Source/PluginProcessor.cpp
+    Source/PluginEditor.cpp
+    Source/Deck.cpp
+    Source/ExternalIO.cpp
+    Source/Metadata.mm
+    Source/StemSeparator.cpp
+    Source/Breakdown.cpp
+    Source/StemEngine.mm)
+
+target_include_directories(Meltdeck PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
+
+target_compile_definitions(Meltdeck PUBLIC
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_CURL=0
+    JUCE_VST3_CAN_REPLACE_VST2=0
+    JUCE_USE_MP3AUDIOFORMAT=1)
+
+target_link_libraries(Meltdeck
+    PRIVATE MeltdeckDocs
+    PRIVATE
+        juce::juce_audio_utils
+        juce::juce_dsp
+        "-framework AVFoundation"
+        "-framework CoreMedia"
+        "-framework CoreML"
+        "-framework Accelerate"
+    PUBLIC
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags
+        juce::juce_recommended_warning_flags)
+
+# Headless test harness: cmake -DMELTDECK_TESTS=ON
+option(MELTDECK_TESTS "Build headless test harness" OFF)
+if(MELTDECK_TESTS)
+    juce_add_console_app(MeltdeckTest PRODUCT_NAME "MeltdeckTest")
+    target_sources(MeltdeckTest PRIVATE
+        Tests/TestMain.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Deck.cpp
+        Source/ExternalIO.cpp Source/Metadata.mm Source/StemSeparator.cpp Source/Breakdown.cpp Source/StemEngine.mm)
+    target_include_directories(MeltdeckTest PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
+    target_compile_definitions(MeltdeckTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
+        JucePlugin_Name="Meltdeck" JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(MeltdeckTest PRIVATE MeltdeckDocs juce::juce_audio_utils juce::juce_dsp "-framework AVFoundation" "-framework CoreMedia"
+        "-framework CoreML" "-framework Accelerate" juce::juce_recommended_config_flags)
+endif()

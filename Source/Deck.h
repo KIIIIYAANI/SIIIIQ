@@ -1,0 +1,312 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_dsp/juce_dsp.h>
+#include "Params.h"
+#include "Metadata.h"
+#include <signalsmith-stretch.h>
+
+// Tiny lock-free (tear-tolerant) ring buffer the GUI reads for oscilloscopes
+struct ScopeBuffer
+{
+    static constexpr int size = 2048;
+    std::array<float, size> data {};
+    std::atomic<int> write { 0 };
+    void push (const float* l, const float* r, int n)
+    {
+        int w = write.load();
+        for (int i = 0; i < n; ++i) { data[(size_t) w] = 0.5f * (l[i] + r[i]); w = (w + 1) & (size - 1); }
+        write.store (w);
+    }
+};
+
+// Immutable audio data for one loaded sample (always stereo).
+struct SampleData
+{
+    juce::AudioBuffer<float> buffer;
+    double sampleRate = 44100.0;
+    juce::String name;
+    juce::File file;
+    TrackInfo info;
+    std::vector<float> peaks;              // min/max interleaved, used by the GUI waveform
+    std::vector<juce::Colour> binColours;  // frequency colour per peak bin (low=red, mid=green, high=blue)
+    std::array<juce::AudioBuffer<float>, Params::numStems> stems;
+    bool hasStems = false;
+    std::vector<float> stemPeaks;          // bins * numStems, max |x|
+    std::vector<double> onsets;            // detected hits (source samples), for "Slice By: Transients"
+    void computeOnsets();
+    // Beat tracking (on load): tempo to 0.01 BPM, the first downbeat (source samples) and how sure it is (0..1)
+    double detectedBpm = 0.0, detectedAnchor = 0.0;
+    float beatConfidence = 0.f;
+    void detectBeats();
+    // Beat map: source position of every beat (empty = steady tempo, use detectedBpm / detectedAnchor).
+    std::vector<double> beatMap;
+    double nearestOnset (double pos) const;  // attack start (incl. 1 ms pre-roll) nearest pos, -1e18 if none
+    double posToBeat (double pos) const;     // beats from the first downbeat (fractional)
+    double beatToPos (double beat) const;
+
+    // Progressive stems: while native separation runs, only blocks flagged here hold finished stems.
+    // Elsewhere the deck plays the full mix. No flags = everything ready.
+    static constexpr int stemBlock = 4096;
+    std::unique_ptr<std::atomic<uint8_t>[]> stemReady;
+    int stemReadyBlocks = 0;
+    std::atomic<float> stemProgress { 1.f };
+    bool stemReadyAt (double pos) const
+    {
+        if (stemReady == nullptr) return true;
+        const int b = (int) (pos / stemBlock);
+        return b < 0 || b >= stemReadyBlocks || stemReady[(size_t) b].load (std::memory_order_acquire) != 0;
+    }
+    void prepareProgressiveStems();                  // allocate cleared stems + flags, hasStems = true
+    void updateStemPeaks (int start, int end);       // refresh the stem waveform for a finished range
+
+    int length() const { return buffer.getNumSamples(); }
+    void computePeaks (int numBins = 0);   // 0 = ~200 bins per second (enough for 1-bar zoom)
+};
+
+// Per-block timing info shared by the decks and master effects
+struct BeatContext
+{
+    double bpm = 120.0;
+    double beatPos = 0.0;         // beat position at start of block
+    double beatsPerSample = 0.0;  // bpm / 60 / sampleRate
+    double sampleRate = 44100.0;
+};
+
+class Deck
+{
+public:
+    Deck (int index, juce::AudioProcessorValueTreeState& apvts);
+
+    void prepare (double sampleRate, int maxBlock);
+
+    // Message thread: swap in new sample data (nullptr unloads)
+    void setSample (std::shared_ptr<SampleData> newSample);
+    // Swap in an upgraded version of the same sample (e.g. with stems) without stopping playback
+    void replaceSampleKeepState (std::shared_ptr<SampleData> newSample);
+    std::shared_ptr<SampleData> getSampleForGui() const { return guiSample; }
+
+    // Audio thread
+    void render (juce::AudioBuffer<float>& out, int numSamples, const BeatContext& ctx);
+    void cueDown (int cue, const BeatContext& ctx);
+    void cueUp (int cue);
+    void clearCue (int cue);
+    void triggerSlice (int slice, const BeatContext& ctx);
+
+    // Finger drumming: play slice k as a hit. Hits are their own voices, mixed after keylock (zero added latency),
+    // with velocity, a length (To Next slice / note value / Hold), One-Shot or Gate, optional timing quantize,
+    // and Mono (each hit chokes the last) or Poly. A deck that is playing keeps running underneath (slip).
+    void hitDown (int slice, float velocity, const BeatContext& ctx);
+    void hitUp (int slice);
+    bool slicePadsOn() const { return pPads->load() > 0.5f; }
+    // The deck's beat grid. With a detected beat map (and SMP BPM left as detected) it follows every real beat of
+    // the track; otherwise it's a straight grid from SMP BPM + the GRID anchor. Beat 0 = the downbeat at the anchor.
+    struct Grid
+    {
+        const SampleData* s = nullptr;
+        bool map = false;
+        double off = 0.0, anchor = 0.0, spb = 1.0;
+        double beat (double pos) const { return map ? s->posToBeat (pos) - off : (pos - anchor) / spb; }
+        double pos (double b) const    { return map ? s->beatToPos (b + off) : anchor + b * spb; }
+        double spbAt (double p) const
+        {
+            if (! map) return spb;
+            const double b = std::floor (beat (p));
+            return pos (b + 1.0) - pos (b);
+        }
+    };
+    Grid gridFor (const SampleData& s) const;
+    bool beatMapActive() const { auto g = guiSample; return g != nullptr && gridFor (*g).map; }
+    // GUI (message thread) versions on the loaded sample
+    double gridBeatAt (double pos) const { auto g = guiSample; return g ? gridFor (*g).beat (pos) : 0.0; }
+    double gridPosAt (double beat) const { auto g = guiSample; return g ? gridFor (*g).pos (beat) : 0.0; }
+
+    // Slice start positions (source samples, -1 = none) for the GUI: message thread
+    void getSlicesForGui (std::vector<double>& out) const;
+    int sliceCount() const { auto g = guiSample; return g ? sliceCountFor (*g) : 1; }   // message thread
+    std::atomic<int> uiHitSlice { -1 };        // last slice hit
+    std::atomic<double> uiHitPos { -1.0 };     // where the sounding hit is reading (-1 = none)
+    std::atomic<int> uiHitCount { 0 };         // bumps on every hit
+    void togglePlay (const BeatContext& ctx);
+    void seek (double fraction, const BeatContext& ctx);
+    void setGridAnchorHere();
+
+    // Beat grid: downbeat anchor (in source samples) + sample BPM. Saved with the session.
+    std::atomic<double> gridAnchor { 0.0 };
+    std::atomic<double> uiChopStart { -1.0 }, uiChopEnd { -1.0 };
+    void stop();
+
+    // Lock-free state for the GUI
+    std::atomic<double> uiPos { 0.0 }, uiLoopStart { -1.0 }, uiLoopLen { 0.0 };
+    std::atomic<bool> uiPlaying { false };
+    std::atomic<float> uiPeak { 0.f };   // post-insert-FX level, for the Meltdown skin
+
+    // What the playhead is actually doing right now (drives the Meltdown skin)
+    enum OverKind { okNone = 0, okRepeat, okChop, okStutter, okReverse, okOctUp, okOctDown, okDropout, okJump, okMash };
+    std::atomic<int> uiOverKind { okNone };    // which effect owns the sound this instant
+    std::atomic<int> uiEventCount { 0 };       // bumps on every glitch / chop jump
+    std::atomic<float> uiEventPos { 0.f };     // where the last jump landed (0..1 of the track)
+    std::atomic<float> uiSpeed { 1.f };        // signed playback speed vs. normal (time distort, reverse, octave glitches)
+    std::atomic<float> uiSemis { 0.f };        // pitch shift currently heard, in semitones
+    std::atomic<float> uiRepeatPhase { 0.f };  // 0..1 through the current repeat slice
+    std::atomic<float> uiMash { 0.f };         // how corrupted the sound is right now (0..1)
+    std::atomic<double> uiGlitchStart { -1.0 }, uiGlitchEnd { -1.0 };   // glitch window (source samples), like the chop window
+    std::atomic<double> cues[Params::numCues];
+    ScopeBuffer scope;
+
+    // Step sequencer (up to 32 bars). Slice lane: which slice each step plays (0 = rest, 1..32 = slice).
+    // FX lanes: Stutter / Repeat / Glitch / Chop / Rev / Mash on lit steps. Runs on the master clock while the
+    // deck plays; jumps, loops and effects don't move it. Saved with the session.
+    std::atomic<int8_t> seqSlice[Params::maxSeqSteps];
+    std::atomic<uint8_t> seqLit[Params::numLanes][Params::maxSeqSteps];
+    int seqSteps() const { return Params::seqStepCount ((int) pSeqLen->load(), (int) pSeqRate->load()); }
+    void clearSeq (bool slices, bool fx);
+    std::atomic<int> uiSeqStep { -1 };          // step playing now (-1 = sequencer off / stopped)
+    // Loop scrub: slide the running loop along the track by whole beat steps (audio thread, via a command)
+    void moveLoop (double deltaBeats);
+    std::atomic<bool> uiStutter { false };      // the Stutter effect is sounding
+    std::atomic<bool> kitReplaces { false };    // the breakdown kit is playing instead of the track (set by the processor)
+
+    // Restore cue points (message thread, on state load)
+    void setCuePosition (int cue, double pos) { cues[cue].store (pos); }
+
+private:
+    struct Head
+    {
+        double pos = 0.0;
+        double speedMul = 1.0;
+        double loopStart = 0.0, loopLen = 0.0; // loopLen 0 = no inner loop
+        float gain = 1.f;
+        bool active = false;
+        int kind = 0;
+    };
+
+    static float readInterp (const float* d, int len, double pos);
+    double wrapPos (double p) const;
+    void readFrame (double pos, float& l, float& r);
+    void fireCue (int cue, const BeatContext& ctx);
+    double srcPerBeat() const;
+    double quantizeJump (double target, const BeatContext& ctx) const;
+    void jumpTo (double pos);
+    void markJump();
+
+    int index;
+    juce::AudioProcessorValueTreeState& apvts;
+
+    // parameters
+    std::atomic<float> *pGain, *pPan, *pPitch, *pRate, *pSync, *pSbpm, *pKeylock, *pRev, *pWrap,
+        *pCueMode, *pSlices, *pLoop, *pLoopLen, *pRepeat, *pRepLen, *pChop, *pChopRate, *pChopLen, *pChopPos, *pHp, *pLp, *pQuant, *pJumpQ,
+        *pGlitch, *pGlitchAmt, *pGlitchMode, *pGlitchGrid, *pGlitchSize, *pGlitchLen, *pGlitchPos, *pMash, *pTd, *pTdMode, *pTdDepth,
+        *pFilter, *pStutter, *pStutRate, *pStutRoll, *pStutDecay, *pSeq, *pSeqRate,
+        *pPads, *pSliceMode, *pSliceGrid, *pHitLen, *pHitMode, *pHitQ, *pHitVoices, *pHitVel,
+        *pSeqLen, *pSeqRec, *pSeqTrack, *pSliceSnap, *pSliceRange, *pStretch;
+    BeatContext stretched (const BeatContext& c) const;
+    int sliceCountFor (const SampleData& s) const;
+    double lastStretch = 1.0;
+
+    // ---- Finger-drum hit voices ----
+    struct Voice
+    {
+        bool active = false, releasing = false, gate = false, started = false, fromSeq = false;
+        double gPhase = 0.0, gStart[2] { 0.0, 0.0 };   // two overlapping grains, for time-stretched hits
+        int slice = -1;
+        double pos = 0.0, left = 0.0, delay = 0.0;   // left: source samples still to play; delay: output samples until start
+        float env = 0.f, gain = 1.f;
+        unsigned age = 0;
+    };
+    static constexpr int maxVoices = 8;
+    Voice voices[maxVoices];
+    unsigned voiceAge = 0;
+    float hitDuck = 1.f;
+    void startHit (int slice, float velocity, double delay, bool fromSeq);   // lock held
+    int transientSlices (const SampleData& s, double* out, int maxN) const;
+    double nextHitAfter (const SampleData& s, double pos) const;
+    // sequencer clock: master beat + seqOff while grid-locked, else counted along with the track
+    bool seqAnchor = true;
+    double seqOff = 0.0, seqFree = 0.0;
+    long long lastSeqStepAbs = LLONG_MIN;
+    int seqSkipStep = -1;
+    float trackGainNow = 1.f;
+    double seqBeatNow = 0.0;   // engine-time sequencer beat at the end of the last block
+    double slicePos (const SampleData& s, int k) const;     // start of slice k (-1 = none)
+    double sliceEnd (const SampleData& s, int k) const;     // where slice k ends ("To Next")
+    // pitchSpeed: how fast the audio is read (its pitch); adv: how fast the hit moves through the slice (its tempo).
+    // When they differ (keylock on and the tempo changed) the hit is time-stretched with two crossfading grains.
+    void renderHits (float* L, float* R, int n, double pitchSpeed, double adv, float gl, float gr);
+
+    // Stutter: retriggers a slice captured on the grid, optionally rolling faster and fading each repeat
+    bool stutWas = false, stutActive = false;
+    double stutBaseLen = 0.0;
+    int stutCount = 0;
+    float stutRollNow = 0.f, stutDecayNow = 0.f;
+    void stutterWrapped();
+
+    juce::SpinLock lock;
+    SampleData* sample = nullptr;               // audio-thread view (guarded by lock)
+    std::shared_ptr<SampleData> guiSample;      // owner (message thread)
+
+    double outRate = 44100.0;
+    bool playing = false;
+    Head main;          // the "shadow" head that always runs (slip mode)
+    Head over;          // override head used by repeat / chop / glitch
+    bool loopWasOn = false, repeatWasOn = false;
+    double loopStart = 0.0, loopLen = 0.0;
+    // How far the loop has jumped back in total: grid lock measures phase on the unwrapped position, so loops of
+    // any length (1/16, dotted, 3 beats...) stay in time instead of being "corrected" on every pass
+    double loopUnwrap = 0.0;
+    double repeatStart = 0.0;
+    long long lastChopStep = -1, lastGlitchStep = -1;
+    bool glitchHolding = false;
+
+    // Data mash (datamosh) state: works on blocks of samples like a corrupted video codec works on frames
+    float mashNow = 0.f;                 // amount for the glitch currently sounding
+    int mashBlockLeft = 0, mashBlockLen = 256, mashKind = 0, mashHoldLeft = 0;
+    float mashHoldL = 0.f, mashHoldR = 0.f;
+    static constexpr int mashHist = 4096;
+    float mashBufL[mashHist] {}, mashBufR[mashHist] {};
+    int mashW = 0, mashReadBack = 0;
+    void mashSample (float& l, float& r);
+    int activeGateCue = -1;
+
+    // Time distort state
+    double tdSpeed = 1.0;
+    double warpTarget = 1.0;
+    long long lastWarpBeat = -1;
+
+    // pending quantised cue
+    int pendingCue = -1;
+    double pendingBeat = 0.0;
+
+    // Keylock ("master tempo"): the deck plays varispeed, then Signalsmith Stretch puts the pitch back.
+    // The deck engine runs exactly klLatency samples ahead so everything still lands on the grid.
+    signalsmith::stretch::SignalsmithStretch<float> stretch;
+    int klLatency = 0;
+    bool klWasOn = false;
+    juce::AudioBuffer<float> klIn, klOut, klGain;
+    // Grid lock: synced decks are nudged (or snapped, after an effect lets go) onto the master beat phase
+    double phaseNudge = 1.0;
+    std::atomic<float> uiPhaseErr { 0.f };
+public:
+    float getPhaseError() const { return uiPhaseErr.load(); }   // beats, deck minus master
+private:
+    double grainPhase = 0.0;    // 0..1 over grain length
+    double grainStart[2] { 0.0, 0.0 };
+    double grainLenSamples = 2048.0;
+
+    bool grainNeedsReset = true;
+    int declickCount = 0;
+    static constexpr int declickLen = 96;
+    float lastL = 0.f, lastR = 0.f;
+
+    juce::dsp::StateVariableTPTFilter<float> hpf, lpf;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> hpSm { 20.f }, lpSm { 20000.f };
+    bool hpWasActive = false, lpWasActive = false;
+
+    juce::Random rng;
+    juce::SmoothedValue<float> gainL, gainR;
+    std::atomic<float>* pStemVol[Params::numStems];
+    std::atomic<float>* pStemMute[Params::numStems];
+    float stemGain[Params::numStems] { 1.f, 1.f, 1.f, 1.f };
+    float stemTarget[Params::numStems] { 1.f, 1.f, 1.f, 1.f };
+    bool useStems = false;
+};

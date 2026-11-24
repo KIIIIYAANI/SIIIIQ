@@ -1,0 +1,242 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+
+namespace Params
+{
+constexpr int numDecks = 4;
+constexpr int numCues  = 8;
+
+inline juce::String d (int deck, const char* name) { return "d" + juce::String (deck + 1) + "_" + name; }
+
+// Musical lengths in beats (quarter notes) used as magnetic detents: 1/64 note ... 8 bars
+inline const double beatDetents[] { 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0 };
+inline const double beatDetentsDotted[] { 3.0 / 16, 3.0 / 8, 3.0 / 4, 1.5, 3.0 };
+
+// Exact logarithmic range so every doubling (1/16 -> 1/8 -> 1/4 ...) gets the same knob travel
+inline juce::NormalisableRange<float> logRange (float lo, float hi)
+{
+    return { lo, hi,
+             [] (float a, float b, float t) { return a * std::pow (b / a, t); },
+             [] (float a, float b, float v) { return std::log (v / a) / std::log (b / a); } };
+}
+inline const juce::StringArray sliceCounts { "4", "8", "16", "32" };
+inline const int               sliceN[]    { 4, 8, 16, 32 };
+// Finger-drum slicing: where the pads' slices come from, how long each hit plays, how hits are triggered
+inline const juce::StringArray sliceModes { "Grid", "Transients", "Track", "Hot Cues" };
+inline const juce::StringArray hitLens    { "To Next", "1/32", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "Hold" };
+inline const double            hitLenBeats[] { -1.0, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 1.0e9 };
+constexpr int hitLenToNext = 0, hitLenHold = 8;
+inline const juce::StringArray hitModes   { "One-Shot", "Gate" };
+// Time stretch: the deck runs at a multiple of the master tempo (pitch kept with KEY on), still grid-locked
+inline const juce::StringArray stretchNames { "1/4x", "1/2x", "3/4x", "1x", "1.5x", "2x", "4x" };
+inline const double stretchFactor[] { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0 };
+constexpr int maxSlices = 64;
+inline const juce::StringArray hitQuants  { "Off", "1/32", "1/16", "1/8", "1/4" };
+inline const double            hitQuantBeats[] { 0.0, 0.125, 0.25, 0.5, 1.0 };
+inline const juce::StringArray hitVoiceModes { "Mono (choke)", "Poly" };
+// Laptop keys play pads: each half of the keyboard is a 4x4 pad grid (MPC order: bottom row = pads 1-4)
+inline const juce::StringArray keyDecks { "Deck 1", "Deck 2", "Deck 3", "Deck 4" };
+constexpr int keyMidiChannel = 16;     // keys arrive as notes on this channel, so MIDI Learn works with them too
+inline const char* keyLeft  = "zxcvasdfqwer1234";
+inline const char* keyRight = "m,./jkl;uiop7890";
+inline const juce::StringArray tdModes    { "Tape Stop", "Wobble", "Half Time", "Warp", "Rewind" };
+inline const juce::StringArray cueModes   { "Trigger", "Gate" };
+inline const juce::StringArray quantModes { "Off", "1/16", "1/8", "1/4", "1 Beat", "1 Bar" };
+inline const float             quantBeats[] { 0.f, 0.25f, 0.5f, 1.f, 1.f, 4.f };
+inline const juce::StringArray glitchModes { "Any Glitch", "Stutter", "Reverse", "Oct Up", "Oct Down", "Dropout", "Jump", "Mash" };
+inline const juce::StringArray gatePatterns { "Straight", "Trance A", "Trance B", "Offbeat", "Random" };
+// Stems: 0 vocals, 1 drums, 2 bass (<230 Hz, no vocals/drums), 3 music (230 Hz-20 kHz, no vocals/drums)
+constexpr int numStems = 4;
+inline const char* stemNames[]   { "Vocals", "Drums", "Bass", "Music" };
+inline const char* stemShort[]   { "VOX", "DRM", "BASS", "MUS" };
+inline const char* stemVolIDs[]  { "svVox", "svDrm", "svBas", "svMus" };
+inline const char* stemMuteIDs[] { "smVox", "smDrm", "smBas", "smMus" };
+constexpr float stemCrossoverHz = 230.f;
+inline const char* fxPrefixes[] { "pd", "ds", "gt", "ml", "fz", "pp", "rv" };
+inline const char* fxNames[] { "PitchDist", "Distort", "Gate", "Melt", "Freeze", "PingPong", "Reverb" };
+constexpr int numFx = 7;
+// Each FX unit can hit any mix of targets: 0 = Master (every deck), 1..4 = that deck only (an insert)
+constexpr int numFxTargets = 5;
+inline const char* fxTargetShort[] { "M", "1", "2", "3", "4" };
+inline juce::String targetID (int fx, int t) { return juce::String (fxPrefixes[fx]) + "_t" + fxTargetShort[t]; }
+inline juce::String fxSeqID (int fx) { return juce::String (fxPrefixes[fx]) + "_seq"; }
+
+// Step sequencer: 16 steps; lanes per deck, one lane per FX unit
+constexpr int numSteps = 16;
+enum Lane { laneStutter = 0, laneRepeat, laneGlitch, laneChop, laneRev, laneMash, numLanes };
+inline const char* laneNames[] { "STUTTER", "REPEAT", "GLITCH", "CHOP", "REV", "MASH" };
+inline const juce::StringArray seqRates { "1/32", "1/16", "1/8", "1/4" };
+inline const double seqRateBeats[] { 0.125, 0.25, 0.5, 1.0 };
+// Pattern length: 1 to 32 bars. Steps = bars x steps per bar (up to 32 bars of 1/32 notes)
+inline const juce::StringArray seqLens { "1 Bar", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "32 Bars" };
+inline const int seqLenBars[] { 1, 2, 4, 8, 16, 32 };
+constexpr int maxSeqSteps = 32 * 32;
+inline int seqStepCount (int lenIdx, int rateIdx)
+{
+    return juce::jlimit (1, maxSeqSteps, (int) std::round (seqLenBars[juce::jlimit (0, 5, lenIdx)] * 4.0 / seqRateBeats[juce::jlimit (0, 3, rateIdx)]));
+}
+// Routing: each deck feeds the master bus or another deck (through that deck's inserts, mute and solo)
+inline const juce::StringArray routeNames { "Master", "Deck 1", "Deck 2", "Deck 3", "Deck 4" };
+inline const juce::StringArray recFormats { "WAV 24-bit", "MP3 320 kbps", "AAC 320 kbps" };
+inline const juce::StringArray recSources { "Plugin/App Input", "External Input", "Master (Resample)" };
+
+inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
+{
+    using namespace juce;
+    AudioProcessorValueTreeState::ParameterLayout l;
+    auto fl = [&] (String id, String name, float lo, float hi, float def, float skewCentre = -1.f)
+    {
+        NormalisableRange<float> r (lo, hi);
+        if (skewCentre > 0) r.setSkewForCentre (skewCentre);
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def));
+    };
+    auto beats = [&] (String id, String name, float lo, float hi, float def)
+    { l.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, logRange (lo, hi), def)); };
+    auto bl = [&] (String id, String name, bool def) { l.add (std::make_unique<AudioParameterBool> (ParameterID { id, 1 }, name, def)); };
+    auto ch = [&] (String id, String name, const StringArray& c, int def) { l.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, c, def)); };
+
+    // Master
+    fl ("bpm", "Master BPM", 60.f, 200.f, 120.f);
+    bl ("hostSync", "Follow Host Tempo", true);
+    fl ("mgain", "Master Gain", 0.f, 1.5f, 0.9f);
+
+    // Recorder
+    ch ("recTarget", "Record Target Deck", StringArray { "Deck 1", "Deck 2", "Deck 3", "Deck 4" }, 0);
+    ch ("recSource", "Record Source", recSources, 0);
+    bl ("recQuant", "Record Bar Quantize", true);
+    ch ("recFormat", "Record Format", recFormats, 1);
+    bl ("rec", "Record", false);
+    fl ("inMon", "Input Monitor", 0.f, 1.f, 0.f);
+    // Takes: record the master mix and every armed deck at once, sample-aligned, one file each
+    bl ("take", "Record Take", false);
+    bl ("takeMaster", "Take Includes Master", true);
+
+    for (int i = 0; i < numDecks; ++i)
+    {
+        String p = "Deck " + String (i + 1) + " ";
+        fl (d (i, "gain"),  p + "Gain", 0.f, 1.5f, 0.8f);
+        fl (d (i, "pan"),   p + "Pan", -1.f, 1.f, 0.f);
+        fl (d (i, "pitch"), p + "Pitch", -24.f, 24.f, 0.f);
+        fl (d (i, "rate"),  p + "Rate", 0.25f, 4.f, 1.f, 1.f);
+        bl (d (i, "sync"),  p + "Tempo Sync", true);
+        fl (d (i, "sbpm"),  p + "Sample BPM", 40.f, 240.f, 120.f);
+        bl (d (i, "keylock"), p + "Keylock", true);
+        bl (d (i, "rev"),   p + "Reverse", false);
+        bl (d (i, "wrap"),  p + "Loop Sample", true);
+        ch (d (i, "cueMode"), p + "Cue Mode", cueModes, 0);
+        ch (d (i, "slices"),  p + "Slices", sliceCounts, 2);
+        bl (d (i, "pads"),     p + "Slice Pads", false);          // pads 1-8 play slices instead of hot cues
+        ch (d (i, "sliceMode"), p + "Slice By", sliceModes, 0);
+        bl (d (i, "sliceSnap"), p + "Snap Transients To Grid", true);  // transient slices start on the nearest 1/16
+        beats (d (i, "sliceGrid"), p + "Slice Space", 1.f / 16, 8.f, 0.5f);      // how far apart slices are
+        beats (d (i, "sliceRange"), p + "Slice Range", 1.f / 4, 128.f, 16.f);   // how far from cue 1 to look for slices
+        fl (d (i, "seqFill"), p + "Scatter Fill", 0.f, 1.f, 0.7f);              // how many steps DICE fills
+        ch (d (i, "stretch"), p + "Time Stretch", stretchNames, 3);            // plays the deck slower / faster on the grid
+        ch (d (i, "hitLen"),   p + "Hit Length", hitLens, 0);
+        ch (d (i, "hitMode"),  p + "Hit Trigger", hitModes, 0);
+        ch (d (i, "hitQ"),     p + "Hit Quantize", hitQuants, 0);
+        ch (d (i, "hitVoices"), p + "Hit Voices", hitVoiceModes, 0);
+        bl (d (i, "hitVel"),   p + "Hit Velocity", true);
+        bl (d (i, "loop"),    p + "Loop", false);
+        beats (d (i, "loopLen"), p + "Loop Length", 1.f / 16, 128.f, 4.f);   // up to 32 bars
+        bl (d (i, "repeat"),  p + "Repeat", false);
+        beats (d (i, "repLen"), p + "Repeat Length", 1.f / 16, 4.f, 0.25f);
+        bl (d (i, "chop"),    p + "Chop", false);
+        beats (d (i, "chopRate"), p + "Chop Step", 1.f / 16, 4.f, 0.5f);
+        beats (d (i, "chopLen"), p + "Chop Length", 1.f / 8, 128.f, 4.f);   // how far from the playhead it cuts from
+        fl (d (i, "chopPos"), p + "Chop Position", -1.f, 1.f, -0.5f);    // -1 behind playhead, 0 around it, +1 ahead
+        fl (d (i, "filter"), p + "Filter", -1.f, 1.f, 0.f);   // DJ filter: left = low pass, right = high pass
+        bl (d (i, "stutter"), p + "Stutter", false);
+        beats (d (i, "stutRate"), p + "Stutter Rate", 1.f / 16, 2.f, 0.25f);
+        fl (d (i, "stutRoll"), p + "Stutter Roll", 0.f, 1.f, 0.f);       // speeds the stutter up while held
+        fl (d (i, "stutDecay"), p + "Stutter Decay", 0.f, 1.f, 0.15f);   // each repeat a little quieter
+        bl (d (i, "seq"), p + "Sequencer", false);
+        ch (d (i, "seqRate"), p + "Sequencer Step", seqRates, 1);
+        ch (d (i, "seqLen"), p + "Sequencer Length", seqLens, 0);
+        bl (d (i, "seqRec"), p + "Sequencer Record Pads", false);      // pads / keys / MIDI hits are written into the steps
+        bl (d (i, "seqTrack"), p + "Track Under Slices", false);       // off: a slice pattern replaces the track
+        bl (d (i, "mute"), p + "Mute", false);
+        bl (d (i, "solo"), p + "Solo", false);
+        bl (d (i, "arm"), p + "Arm For Take", false);          // this deck gets its own file in a take
+        bl (d (i, "quant"), p + "Quantize Jumps", true);
+        beats (d (i, "jumpQ"), p + "Jump Grid", 1.f / 8, 128.f, 4.f);   // 1/32 note ... 32 bars
+        bl (d (i, "glitch"),  p + "Glitch", false);
+        fl (d (i, "glitchAmt"), p + "Glitch Chance", 0.f, 1.f, 0.6f);
+        ch (d (i, "glitchMode"), p + "Glitch Mode", glitchModes, 0);
+        beats (d (i, "glitchGrid"), p + "Glitch Step", 1.f / 32, 1.f, 0.25f);
+        beats (d (i, "glitchLen"), p + "Glitch Length", 1.f / 8, 128.f, 1.f);   // window the glitches are taken from (mirrors Chop Len)
+        fl (d (i, "glitchPos"), p + "Glitch Position", -1.f, 1.f, -0.5f);    // window placement (mirrors Chop Pos)
+        fl (d (i, "mash"), p + "Data Mash", 0.f, 1.f, 0.f);                  // datamosh corruption on every glitch hit
+        beats (d (i, "glitchSize"), p + "Glitch Size", 1.f / 128, 0.25f, 1.f / 32);
+        bl (d (i, "kit"), p + "Breakdown Kit", false);                   // the breakdown rows play (replacing the track)
+        ch (d (i, "kitLen"), p + "Breakdown Length", seqLens, 2);
+        bl (d (i, "kitTrack"), p + "Track Under Kit", false);
+        ch (d (i, "route"), p + "Output To", routeNames, 0);            // Master, or into another deck's inserts
+        bl (d (i, "tdist"),   p + "Time Distort", false);
+        ch (d (i, "tdMode"),  p + "Time Distort Mode", tdModes, 0);
+        fl (d (i, "tdDepth"), p + "Time Distort Depth", 0.f, 1.f, 0.5f);
+        for (int s = 0; s < 4; ++s)
+        {
+            fl (d (i, stemVolIDs[s]), p + stemNames[s] + " Volume", 0.f, 1.25f, 1.f);
+            bl (d (i, stemMuteIDs[s]), p + stemNames[s] + " Mute", false);
+        }
+    }
+
+    // Master FX
+    bl ("pd_on", "PitchDist On", false);
+    fl ("pd_semi", "PitchDist Semitones", -24.f, 24.f, -5.f);
+    fl ("pd_jit", "PitchDist Jitter", 0.f, 1.f, 0.3f);
+    fl ("pd_mix", "PitchDist Mix", 0.f, 1.f, 1.f);
+
+    bl ("ds_on", "Distort On", false);
+    fl ("ds_drive", "Distort Drive", 0.f, 1.f, 0.5f);
+    fl ("ds_crush", "Distort Crush", 0.f, 1.f, 0.f);
+    fl ("ds_mix", "Distort Mix", 0.f, 1.f, 1.f);
+
+    bl ("gt_on", "Gate On", false);
+    beats ("gt_rate", "Gate Rate", 1.f / 16, 4.f, 0.25f);
+    ch ("gt_pat", "Gate Pattern", gatePatterns, 1);
+    fl ("gt_depth", "Gate Depth", 0.f, 1.f, 1.f);
+
+    bl ("ml_on", "Melt On", false);
+    fl ("ml_amt", "Melt Amount", 0.f, 1.f, 0.5f);
+    fl ("ml_wob", "Melt Wobble", 0.f, 1.f, 0.4f);
+    fl ("ml_mix", "Melt Mix", 0.f, 1.f, 1.f);
+
+    bl ("fz_on", "Freeze On", false);
+    fl ("fz_size", "Freeze Size", 0.f, 1.f, 0.4f);
+    fl ("fz_jit", "Freeze Jitter", 0.f, 1.f, 0.3f);
+    fl ("fz_mix", "Freeze Mix", 0.f, 1.f, 1.f);
+
+    bl ("pp_on", "PingPong On", false);
+    beats ("pp_time", "PingPong Time", 1.f / 16, 8.f, 0.75f);
+    fl ("pp_fb", "PingPong Feedback", 0.f, 0.95f, 0.5f);
+    fl ("pp_mix", "PingPong Mix", 0.f, 1.f, 0.4f);
+
+    bl ("rv_on", "Reverb On", false);
+    fl ("rv_size", "Reverb Size", 0.f, 1.f, 0.7f);
+    fl ("rv_damp", "Reverb Damping", 0.f, 1.f, 0.4f);
+    fl ("rv_mix", "Reverb Mix", 0.f, 1.f, 0.35f);
+
+    for (int f = 0; f < numFx; ++f)
+    {
+        for (int t = 0; t < numFxTargets; ++t)
+            bl (targetID (f, t), String (fxNames[f]) + (t == 0 ? String (" On Master") : " On Deck " + String (t)), t == 0);
+        bl (fxSeqID (f), String (fxNames[f]) + " Sequenced", false);
+    }
+    ch ("fxSeqRate", "FX Sequencer Step", seqRates, 1);
+    // Squash: 3-band master compressor + clipper
+    bl ("mb_on", "Squash On", false);
+    fl ("mb_amt", "Squash Amount", 0.f, 1.f, 0.4f);
+    fl ("mb_low", "Squash Low", -12.f, 12.f, 0.f);
+    fl ("mb_mid", "Squash Mid", -12.f, 12.f, 0.f);
+    fl ("mb_high", "Squash High", -12.f, 12.f, 0.f);
+    fl ("mb_clip", "Squash Clip", 0.f, 1.f, 0.f);
+    fl ("mb_x1", "Squash Low/Mid", 60.f, 500.f, 160.f, 160.f);
+    fl ("mb_x2", "Squash Mid/High", 1000.f, 10000.f, 3000.f, 3000.f);
+    ch ("keysLeft",  "Keyboard Left Pads",  keyDecks, 0);
+    ch ("keysRight", "Keyboard Right Pads", keyDecks, 1);
+
+    return l;
+}
+} // namespace Params

@@ -1,0 +1,209 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include "Params.h"
+#include "Deck.h"
+#include "Effects.h"
+#include "ExternalIO.h"
+#include "StemSeparator.h"
+#include "Breakdown.h"
+
+class MeltdeckProcessor : public juce::AudioProcessor, private juce::Timer
+{
+public:
+    MeltdeckProcessor();
+    ~MeltdeckProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override {}
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "Meltdeck"; }
+    bool acceptsMidi() const override { return true; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override { return 4.0; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    // ---- API for the editor (message thread) ----
+    juce::AudioProcessorValueTreeState apvts;
+    Deck& getDeck (int i) { return *decks[(size_t) i]; }
+    bool loadFile (int deck, const juce::File& f);
+    void unloadDeck (int deck);
+
+    enum class CmdType { CueDown, CueUp, CueClear, PlayToggle, Stop, Slice, Seek, SetGrid, Key, MoveLoop, KitHit };
+    // Laptop keyboard pads: key index 0-31 (Params::keyLeft then keyRight) arrives as a note on channel 16
+    void sendKey (int keyIndex, bool down) { sendCommand (CmdType::Key, 0, keyIndex, down ? 1.0 : 0.0); }
+    void sendCommand (CmdType t, int deck, int idx = 0, double value = 0.0);
+
+    // Stems
+    void requestStems (int deck);
+    StemSeparator& getStemSeparator() { return *stemSeparator; }
+    // Deletes expired stem folders on a background thread (startup, then every 10 minutes). all = delete everything now.
+    void cleanStems (bool all = false);
+    struct StemCleanState { std::atomic<bool> running { false }; std::atomic<int> lastDeleted { -1 }; };
+    std::shared_ptr<StemCleanState> stemClean = std::make_shared<StemCleanState>();
+
+    // Sub-bass hit detector for the UI tremor
+    std::atomic<int> subHitCount { 0 };
+    std::atomic<float> subHitStrength { 0.f };
+
+    ExternalIO& getExternalIO() { return externalIO; }
+    void setExternalIOEnabled (bool shouldEnable);
+
+    // MIDI learn
+    int targetForParam (const juce::String& paramID) const;
+    int targetForCue (int deck, int cue) const { return (int) paramList.size() + deck * Params::numCues + cue; }
+    int targetForPlay (int deck) const { return (int) paramList.size() + Params::numDecks * Params::numCues + deck; }
+    juce::String describeTarget (int target) const;
+    juce::String describeMappingFor (int target) const;
+    void setLearnTarget (int t) { learnTarget.store (t); }
+    int getLearnTarget() const { return learnTarget.load(); }
+    void clearMappingsFor (int target);
+    void clearAllMappings();
+    std::atomic<bool> learnMode { false };
+    std::atomic<bool> magnet { true };   // knob detent snapping (UI preference, saved with state)
+    std::atomic<int> lastLearnedTarget { -1 };
+
+    // Metering / status
+    std::atomic<double> uiBpm { 120.0 }, uiBeat { 0.0 };
+    std::atomic<float> uiLevel { 0.f };
+    std::atomic<int> uiRecState { 0 };     // 0 idle, 1 waiting, 2 recording, 3 stopping, 4 done
+    std::atomic<double> uiRecSeconds { 0.0 };
+    std::atomic<float> uiInLevel { 0.f };   // peak of the selected record source (for the input meter)
+    bool isStandaloneInputMuted() const;
+    void unmuteStandaloneInput();
+    juce::String lastRecordedFile;
+    std::atomic<int> encodeState { 0 }; // 0 none, 1 encoding, 2 done, 3 failed
+    ScopeBuffer masterScope;
+    juce::File getRecordingsFolder() const;
+    // Takes (multitrack): master + armed decks, each to its own WAV in one folder, sample-aligned
+    std::atomic<int> uiTakeState { 0 };     // 0 idle, 1 waiting for bar, 2 recording, 3 finishing bar, 4 done
+    std::atomic<double> uiTakeSeconds { 0.0 };
+    juce::File lastTakeFolder;
+    juce::StringArray lastTakeFiles;
+
+    // Breakdown kits (one per deck) + the master Squash
+    bd::KitPlayer& getKit (int i) { return kits[(size_t) i]; }
+    void breakDown (int deck);                       // (re)analyse the deck's track now (background thread)
+    int kitSteps (int deck) const;                   // pattern length in 1/16 steps
+    // Drag-out: renders kit rows (bit mask) for the kit length at the master tempo into Recordings/Breakdown
+    juce::File renderKitToFile (int deck, int rowMask, const juce::String& label);
+    juce::File lastTakeFile (int stream) const;      // 0 = master, 1..4 = deck (from the last TAKE), or {}
+    fx::Multiband squash;
+    int routeOf (int deck) const;                    // -1 = master, else destination deck (cycles fall back to master)
+
+private:
+    void timerCallback() override;
+    void handleMidi (const juce::MidiMessage& m, const BeatContext& ctx);
+    void applyTarget (int target, float norm, bool on, const BeatContext& ctx);
+    void handleCommands (const BeatContext& ctx);
+    void finishRecording (const juce::File& f, juce::int64 samples);
+    void finishTake (const juce::File& folder, const juce::Array<juce::File>& files);
+    friend class RecordWriterThread;
+    friend class TakeWriterThread;
+    // take capture: 5 stereo streams (0 = master, 1..4 = decks) in one 10-channel ring
+    static constexpr int takeStreams = 1 + Params::numDecks;
+    juce::AudioBuffer<float> takeRing;
+    juce::AbstractFifo takeFifo { 1 };
+    juce::int64 takePos = 0;
+    double takeStartBeat = 0.0, takeStopBeat = 0.0;
+    bool takeParamWas = false;
+    std::atomic<int> takeMask { 0 };        // which streams this take writes
+    std::atomic<bool> takeFinalized { false };
+    std::atomic<double> takeSampleRate { 44100.0 };
+    std::unique_ptr<juce::Thread> takeWriter;
+    std::atomic<float> *pTake = nullptr, *pTakeMaster = nullptr, *pArm[Params::numDecks] {};
+
+    std::vector<std::unique_ptr<Deck>> decks;
+    std::vector<juce::RangedAudioParameter*> paramList;
+    juce::AudioFormatManager formatManager;
+
+    // Command queue GUI -> audio
+    struct Command { CmdType type; int deck; int idx; double value; };
+    juce::AbstractFifo cmdFifo { 256 };
+    std::array<Command, 256> cmdBuf;
+
+    // MIDI map: [channel * 128 + number] -> target (-1 none)
+    std::array<std::atomic<int>, 16 * 128> ccMap, noteMap;
+    std::atomic<int> learnTarget { -1 };
+
+    // FX rack: one full set of effects per target (0 = Master, 1..4 = deck inserts), so a unit can hit several
+    // targets at once and each keeps its own tail
+    struct FxSet
+    {
+        fx::PitchDistort pitchDist; fx::Distort distort; fx::Gate gate; fx::Melt melt;
+        fx::Freeze freeze; fx::PingPong pingPong; fx::Reverb reverb;
+        int tail[Params::numFx] {};   // samples left to ring out after the target was switched off
+    };
+    std::array<FxSet, Params::numFxTargets> fxSets;
+
+    // Buffers
+    std::array<juce::AudioBuffer<float>, Params::numDecks> deckBufs;
+    juce::AudioBuffer<float> fxBus, dryBus, inBuf, extInBuf;
+    double sr = 44100.0;
+    double internalBeat = 0.0;
+
+    // Recorder
+    // Recorder: audio thread -> 20 s ring -> background thread -> WAV on disk (no length limit)
+    juce::AudioBuffer<float> recRing;
+    juce::AbstractFifo recFifo { 1 };
+    juce::int64 recPos = 0;
+    double recStartBeat = 0.0, recStopBeat = 0.0;
+    bool recParamWas = false;
+    std::atomic<int> recDeck { 0 };
+    std::atomic<double> recBpm { 120.0 }, recSampleRate { 44100.0 };
+    std::atomic<bool> recQuantised { false }, recFinalized { false };
+    std::atomic<int> recDropped { 0 };
+    std::unique_ptr<juce::Thread> recWriter;
+    float inLevelHold = 0.f;
+
+    std::shared_ptr<std::atomic<bool>> aliveFlag = std::make_shared<std::atomic<bool>> (true);
+    ExternalIO externalIO;
+    std::unique_ptr<StemSeparator> stemSeparator;
+    float subLp1 = 0, subLp2 = 0, subFast = 0, subSlow = 0;
+    int subHold = 0;
+    std::unique_ptr<juce::XmlElement> pendingExtState;
+    bool extWanted = false;
+    int stemCleanTicks = 0;
+
+    std::atomic<float>* p (const char* id) { return apvts.getRawParameterValue (id); }
+    std::atomic<float> *pBpm, *pHostSync, *pMGain, *pRecTarget, *pRecSource, *pRecQuant, *pRec, *pInMon, *pRecFormat,
+        *pdOn, *pdSemi, *pdJit, *pdMix, *dsOn, *dsDrive, *dsCrush, *dsMix, *gtOn, *gtRate, *gtPat, *gtDepth,
+        *mlOn, *mlAmt, *mlWob, *mlMix, *fzOn, *fzSize, *fzJit, *fzMix, *ppOn, *ppTime, *ppFb, *ppMix,
+        *rvOn, *rvSize, *rvDamp, *rvMix;
+    std::atomic<float>* fxTarget[Params::numFx][Params::numFxTargets] {};
+    std::atomic<float>* fxSeqOn[Params::numFx] {};
+    std::atomic<float>* pFxSeqRate = nullptr;
+    juce::AudioBuffer<float> fxDry;   // scratch copy used to measure what each effect is doing
+public:
+    // How much each FX unit is changing the sound right now: |wet - dry| relative to the input (0..1).
+    // Reverb / delay tails keep it up after the input stops. Drives the Meltdown skin.
+    std::atomic<float> fxImpact[Params::numFx] {};
+    // FX step lanes (bit n = step n), saved with the session; uiFxStep = step playing now
+    std::atomic<uint32_t> fxSeqMask[Params::numFx] {};
+    std::atomic<float>* pMute[Params::numDecks] {};
+    std::atomic<float>* pSolo[Params::numDecks] {};
+    float muteGain[Params::numDecks] { 1.f, 1.f, 1.f, 1.f };
+    std::atomic<int> uiFxStep { -1 };
+private:
+    float fxImpactSm[Params::numFx] {};
+    float fxImpactBlock[Params::numFx] {};
+    std::vector<bool> deckFx;
+    std::array<bd::KitPlayer, Params::numDecks> kits;
+    std::atomic<float> *pKit[Params::numDecks] {}, *pKitLen[Params::numDecks] {}, *pKitTrack[Params::numDecks] {}, *pRoute[Params::numDecks] {},
+        *pGainD[Params::numDecks] {}, *pPanD[Params::numDecks] {};
+    std::atomic<float> *mbOn = nullptr, *mbAmt = nullptr, *mbLow = nullptr, *mbMid = nullptr, *mbHigh = nullptr, *mbClip = nullptr, *mbX1 = nullptr, *mbX2 = nullptr;
+    void autoBreakDown();
+    juce::String restoredKitFile[Params::numDecks];   // a saved session's kit pattern belongs to this file
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MeltdeckProcessor)
+};

@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meltdeck Manual</title>
+<style>
+:root {
+  --bg: #0e0f13; --panel: #171920; --panel2: #1f222b; --text: #e9ebf2; --dim: #9aa0ae; --line: #2b2f3a;
+  --pink: #ff4f9a; --cyan: #35d6ff; --violet: #b98cff; --yellow: #ffe14a; --orange: #ff9a3c; --green: #39ff7a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; }
+a { color: var(--cyan); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.wrap { display: grid; grid-template-columns: 230px minmax(0, 1fr); max-width: 1180px; margin: 0 auto; }
+nav { position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto; padding: 28px 18px; border-right: 1px solid var(--line); font-size: 13.5px; }
+nav b { display: block; color: var(--dim); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; margin: 18px 0 6px; }
+nav a { display: block; padding: 3px 0; color: var(--text); }
+main { padding: 34px 44px 90px; min-width: 0; }
+h1 { font-size: 46px; margin: 0; font-style: italic; letter-spacing: -.01em; background: linear-gradient(90deg, var(--pink), var(--orange), var(--yellow)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.lead { color: var(--dim); font-size: 17px; margin: 6px 0 28px; }
+h2 { font-size: 26px; margin: 52px 0 10px; padding-top: 8px; border-top: 2px solid var(--line); }
+h3 { font-size: 18px; margin: 30px 0 8px; color: var(--yellow); }
+p { margin: 8px 0; max-width: 72ch; }
+table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--dim); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+td:first-child { white-space: nowrap; font-weight: 700; }
+td.r { color: var(--dim); white-space: nowrap; font-size: 13px; }
+code, kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font: 13px ui-monospace, Menlo, monospace; }
+.box { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--cyan); border-radius: 8px; padding: 14px 18px; margin: 16px 0; }
+.box.tip { border-left-color: var(--green); }
+.box.warn { border-left-color: var(--orange); }
+.box p { margin: 4px 0; }
+figure { margin: 18px 0; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+figcaption { color: var(--dim); font-size: 13px; margin-top: 8px; }
+svg text { font-family: -apple-system, sans-serif; }
+ol li, ul li { margin: 4px 0; max-width: 72ch; }
+@media (max-width: 860px) {
+  .wrap { grid-template-columns: 1fr; }
+  nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 16px; }
+  main { padding: 20px 16px 60px; }
+  td:first-child { white-space: normal; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav>
+  <b>Start</b>
+  <a href="#quick">Quick start</a>
+  <a href="#knobs">Using knobs</a>
+  <b>Deck</b>
+  <a href="#transport">Transport &amp; track</a>
+  <a href="#tempo">Tempo &amp; grid</a>
+  <a href="#cues">Hot cues &amp; slices</a>
+  <a href="#toggles">Deck layout &amp; toggles</a>
+  <a href="#mixer">Volume, pitch, filters</a>
+  <a href="#loop">Loop &amp; Repeat</a>
+  <a href="#stutter">Stutter</a>
+  <a href="#seq">Step sequencer</a>
+  <a href="#pads">Finger drumming</a>
+  <a href="#keys">Laptop keys</a>
+  <a href="#chop">Chop (explained)</a>
+  <a href="#glitch">Glitch</a>
+  <a href="#time">Time Distort</a>
+  <a href="#order">Who wins?</a>
+  <a href="#stems">Stems</a>
+  <a href="#kit">Breakdown (KIT)</a>
+  <a href="#routing">Routing (pickwhip)</a>
+  <a href="#squash">Squash</a>
+  <a href="#dragout">Drag-out</a>
+  <b>Machine</b>
+  <a href="#fx">FX rack</a>
+  <a href="#top">Top bar</a>
+  <a href="#rec">Recording</a>
+  <a href="#virtual">Virtual out</a>
+  <a href="#midi">MIDI</a>
+  <a href="#skins">Look</a>
+  <a href="#files">Files &amp; stem cleanup</a>
+  <a href="#credits">Third-party code</a>
+</nav>
+<main>
+
+<h1>MELTDECK!</h1>
+<p class="lead">Four-deck hot-cue sampler and glitch machine. This manual explains every control: what it does, its range, and how it plays with the others.</p>
+
+<h2 id="quick">Quick start</h2>
+<ol>
+  <li>Drag an audio file onto a deck, or press <b>LOAD</b>.</li>
+  <li>Press <b>PLAY</b>. With <b>SYNC</b> lit, the deck follows the master tempo (the big number top left).</li>
+  <li>Tap an empty pad (1–8) to drop a hot cue at the playhead. Tap it again any time to jump back there and play.</li>
+  <li>Click a tab (<b>LOOP</b>, <b>REPEAT</b>, <b>STUTTER</b>, <b>CHOP</b>, <b>GLITCH</b>, <b>TIME</b>) to switch that effect on and show its knobs. Stems split automatically in the background.</li>
+  <li>Open <b>SEQ</b> and paint steps to make the effects fire in a pattern on the grid.</li>
+  <li>Turn on an effect in the bottom rack and light its targets: <b>M</b> = master, <b>1–4</b> = those decks.</li>
+  <li>Press <b>REC</b> to resample the result into a deck.</li>
+</ol>
+
+<h2 id="knobs">Using knobs</h2>
+<table>
+<tr><th>Action</th><th>Result</th></tr>
+<tr><td>Drag up/down</td><td>Speed-sensitive: move slowly for fine changes, quickly for big jumps.</td></tr>
+<tr><td>Click the number</td><td>Type a value: <code>128</code>, <code>1/4</code>, <code>1/8D</code> (dotted), <code>2 bars</code>, <code>50%</code>, <code>L30</code> (pan), <code>-5</code> (semitones).</td></tr>
+<tr><td>Alt-click</td><td>Reset to default.</td></tr>
+<tr><td>Shift-drag</td><td>Ignore the magnets for this move.</td></tr>
+<tr><td>Cmd-drag</td><td>Plain linear drag (no speed sensitivity).</td></tr>
+<tr><td>MAGNET (top bar)</td><td>Knobs cling to musical values: note lengths 1/128 … 8 bars (plus dotted), common BPMs, whole semitones, 0/25/50/75/100%. The tick marks around a knob are its magnets: bright when MAGNET is on, grey when off.</td></tr>
+</table>
+<p>Length knobs are in note values: <code>1/4</code> = one beat, <code>1 BAR</code> = four beats (4/4).</p>
+
+<h2 id="transport">Transport &amp; track</h2>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>LOAD</td><td>Open a file (wav, aiff, flac, mp3, m4a, ogg). Dragging a file onto the deck does the same. Up to 10 minutes are loaded.</td></tr>
+<tr><td>PLAY / PAUSE</td><td>Start or pause. A synced deck starts in phase with the master beat.</td></tr>
+<tr><td>STOP</td><td>Stops and returns to hot cue 1 (or the start of the track if pad 1 is empty).</td></tr>
+<tr><td>STEMS</td><td>Splits the track into Vocals / Drums / Bass / Music. See <a href="#stems">Stems</a>.</td></tr>
+<tr><td>GRID</td><td>Press it on a downbeat to line the deck's beat grid up with that spot.</td></tr>
+<tr><td>Waveform</td><td>Click to jump there (snapped to the Jump Grid when Quant is on). Top half: the full mix coloured by frequency (red = lows, green = mids/vocals, blue = highs). Bottom half: stems (vocals always green). White lines are beats, numbered lines are bars. The hatched area is the Chop window and the tinted area is the loop.</td></tr>
+<tr><td>ZOOM</td><td>Six steps: whole track, 32, 16, 8, 4, 1 bar. When zoomed in, the view follows the playhead.</td></tr>
+<tr><td>Track line</td><td><b>Artist – Title</b> from the tags (or from a file named <code>Artist - Title</code>), with the album beside it.</td></tr>
+<tr><td>Art + scope</td><td>Cover art from the file's tags, with a live oscilloscope of the deck's output over it.</td></tr>
+</table>
+
+<h2 id="tempo">Tempo &amp; grid</h2>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Beat tracking</td><td>When a track loads, Meltdeck detects its tempo (to 0.01 BPM) and its first downbeat, puts the grid there and switches SYNC on, so the master BPM drives it straight away.</td></tr>
+<tr><td>Tempo display</td><td>With SYNC on it shows the <b>master</b> tempo (drag it to change the master), with the track's own BPM underneath. With SYNC off it shows and sets the track's BPM.</td></tr>
+<tr><td>M / S</td><td>Mute this deck / solo it (only soloed decks are heard).</td></tr>
+<tr><td>ARM / TAKE</td><td><b>TAKE</b> (top bar) records the master mix (<b>Mix</b>) and every deck with <b>ARM</b> lit, each to its own WAV in one folder (Recordings/Take_&lt;date&gt;: Master.wav, Deck 1.wav ...), sample-aligned, after each deck's FX, mute and solo. Bar Sync and Format apply. Files menu: Show last take.</td></tr>
+<tr><td>Stretch</td><td>Beside KEY: the deck plays at 1/4x ... 4x the master tempo and stays on the grid (1/2x = half time). KEY on keeps the pitch. Slice hits follow too: with KEY on they're time-stretched, so a slice lasts its musical length at any tempo.</td></tr>
+<tr><td>Loop scrub</td><td>Drag a running loop on the waveform to slide it along the track in beats. It keeps its length and stays on the beat. Lengths (Loop, Jump Grid, Chop and Glitch windows) go up to 32 bars.</td></tr>
+<tr><td>Beat map</td><td>Real tracks drift (live drummers, vinyl rips, tempo automation), so one BPM can be 25–30 ms off by the end of a track. Meltdeck tracks <b>every beat</b> and builds a beat map: loops, quantize, jumps, slices, Stutter/Repeat/Chop/Glitch and the step sequencer all count the track's real beats, and synced playback stretches each beat onto the master beat. Loops are exactly N real beats long, so they cut on the music. Steady tracks keep a straight grid. Typing or dragging SMP BPM switches to a straight grid at that tempo; GRID snaps the downbeat to the nearest tracked beat.</td></tr>
+<tr><td>SMP BPM (big display)</td><td>The tempo the sample was recorded at, detected on load. If a track is mis-detected (rare: free-tempo or beatless music), drag it or press GRID on a downbeat. Drag it, click to type, or right-click for ×2 / ½.</td></tr>
+<tr><td>SYNC lamp</td><td>On: the deck plays at the master tempo (stretched by Master BPM ÷ Smp BPM). Off: the <b>Rate</b> knob sets the speed instead.</td></tr>
+<tr><td>Bottom line</td><td>The tempo the deck is actually playing at. Green <b>ON GRID</b> means it matches the master.</td></tr>
+<tr><td>QUANT</td><td>Snaps jumps to the grid: waveform clicks, slices, play-start and hot cues. With SYNC also on it turns on <b>grid lock</b>: the deck's phase is checked against the master beat continuously and pulled back (a ±2% speed nudge, or a de-clicked snap if it's more than 6% of a beat out), so it can't drift whatever you do to it. On by default; switch QUANT off to let a deck run free.</td></tr>
+<tr><td>Jump Grid</td><td>1/32 note … 4 bars. Waveform clicks and slices snap to the nearest step of this size and keep the master's phase. Hot cues wait for the next beat (see below).</td></tr>
+</table>
+
+<h2 id="cues">Hot cues &amp; slices</h2>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Pads 1–8 (empty)</td><td>Tap to store the playhead position. With Quant on, it snaps to the nearest beat.</td></tr>
+<tr><td>Pads 1–8 (set)</td><td>Tap to play from <b>exactly that marker</b>. If the deck is stopped it starts instantly, or on the next master beat when it's synced with Quant on. If it's playing with Quant on, the jump happens on the next beat (or the next Jump Grid step, if that's shorter) so it stays in time. With Quant off, it jumps instantly. A cue also cancels any Repeat/Chop/Glitch slice that's sounding, and moves an active loop so it starts at the cue.</td></tr>
+<tr><td>Shift-click / right-click pad</td><td>Clears that cue.</td></tr>
+<tr><td>Cue Mode menu</td><td><b>Trigger</b>: tap and it keeps playing. <b>Gate</b>: plays only while you hold the pad (or MIDI note).</td></tr>
+<tr><td>PADS tab</td><td>Turns the pads into slice pads for finger drumming: see <a href="#pads">Finger drumming</a>.</td></tr>
+</table>
+
+<h2 id="toggles">Deck layout &amp; toggles</h2>
+<p>Each deck has one tab row: <b>LOOP · REPEAT · STUTTER · CHOP · GLITCH · TIME · SEQ · PADS · MORE</b>. Clicking a tab only <b>shows</b> that effect's page (knobs plus a one-line explanation); it never switches anything, so you can check a running loop without losing its start point. Each page starts with the effect's own <b>ON</b> switch. A tab is <b>lit</b> while its effect is on, and <b>underlined</b> while its page is shown. Shift-click a tab to switch its effect on or off without leaving the page you're on.</p>
+<table>
+<tr><th>Toggle</th><th>What it does</th></tr>
+<tr><td>KEY</td><td>Keylock (on by default): change tempo without changing pitch. Uses the Signalsmith Stretch phase vocoder, so it stays clean at any ratio with no grainy warble. Its ~100 ms processing delay is compensated, so keylocked decks still land on the beat.</td></tr>
+<tr><td>REV</td><td>Plays backwards. The deck's display animations run backwards too.</td></tr>
+<tr><td>QUANT</td><td>Snap jumps to the beat grid and grid-lock the deck (see <a href="#tempo">Tempo</a>).</td></tr>
+<tr><td>MORE page</td><td>Cue Mode, <b>Wrap</b> (at the end of the track, wrap to the start instead of stopping; on automatically for samples of 30 s or less) and hit <b>Velocity</b>.</td></tr>
+</table>
+
+<h2 id="mixer">Volume, pitch, filters</h2>
+<table>
+<tr><th>Knob</th><th>Range</th><th>What it does</th></tr>
+<tr><td>Volume</td><td class="r">0–150%</td><td>Deck level.</td></tr>
+<tr><td>Pan</td><td class="r">L100–R100</td><td>Stereo position.</td></tr>
+<tr><td>Pitch</td><td class="r">±24 semitones</td><td>Transposes. Without Keylock it also changes speed (like a turntable).</td></tr>
+<tr><td>Rate</td><td class="r">0.25×–4×</td><td>Playback speed when Sync is off (greyed while synced).</td></tr>
+<tr><td>Filter</td><td class="r">LP · OFF · HP</td><td>One DJ-style filter knob. Turn left for a low-pass sweeping down to 80 Hz, right for a high-pass sweeping up to 8 kHz. Centre is off.</td></tr>
+<tr><td>Stem mixer</td><td class="r">0–125% + mute</td><td>Level and mute for Vocals, Drums, Bass and Music (after STEMS).</td></tr>
+</table>
+
+<h2 id="loop">Loop &amp; Repeat</h2>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>LOOP + Loop Len</td><td>Loops the next <i>Loop Len</i> (1/64 … 8 bars) from the grid point at the playhead. Changing Loop Len while looping resizes it. Loops of any length, including dotted and odd ones, stay locked to the master clock while the deck is synced.</td></tr>
+<tr><td>REPEAT + Repeat Len</td><td>A beat repeat: grabs <i>Repeat Len</i> of audio at the moment you press it and repeats it. It's a <b>slip</b> effect: the track keeps running silently underneath, so when you let go you land where the song would be. Short lengths (1/32, 1/64) give machine-gun rolls.</td></tr>
+</table>
+
+<h2 id="stutter">Stutter</h2>
+<table>
+<tr><th>Knob</th><th>What it does</th></tr>
+<tr><td>Rate</td><td>1/16 note … 2 beats. While STUTTER is on, the slice of this length starting at the current grid step is retriggered over and over, in time with the master.</td></tr>
+<tr><td>Roll</td><td>Speeds the stutter up the longer you hold it (each repeat gets shorter): the classic build-up roll.</td></tr>
+<tr><td>Decay</td><td>Each repeat is a little quieter than the last.</td></tr>
+</table>
+<p>Stutter beats every other playhead effect while it's on. Let go and the deck carries on where the track would be.</p>
+
+<h2 id="seq">Step sequencer (SEQ)</h2>
+<p>The sequencer sits under every waveform, always in view. It runs on the master beat while the deck plays, so jumps, loops and effects never knock it off. <b>Length</b>: 1, 2, 4, 8, 16 or 32 bars. <b>Step</b>: 1/32, 1/16, 1/8 or 1/4. The lane menu picks what the strip shows: <b>Slices</b> (each step plays one of the deck's slices) or one effect lane (Stutter, Repeat, Glitch, Chop, Rev, Mash).</p>
+<ul>
+<li><b>Range / Space</b>: where the slices come from: up to 32 bars from cue 1 (or the downbeat), Space apart. Grid gives Range ÷ Space slices; Transients gives the hits in the Range, at least Space apart (up to 64).</li>
+<li><b>DICE</b>: scatters slices over the whole pattern: a hit every Space, <b>Fill</b> sets how many, mostly the slice that sits at that spot (keeps the groove) with some swapped in from anywhere in the Range. Press again for a new roll.</li>
+<li><b>Placing slices</b>: click a step. <b>AUTO</b> (default) places the slice that sits at that step's spot; hit a pad, key or MIDI note to place that one instead (shown as PAD n; click the readout to go back to AUTO). Drag up/down or scroll on a step to change its slice; click it again or right-click to clear.</li>
+<li><b>TRACK</b>: off, a slice pattern replaces the track (it runs on silently, still in sync); on, the slices play over it.</li>
+<li><b>REC</b>: pads, keys and MIDI played while the deck runs are written into the nearest step and play back from the next pass.</li>
+<li>The <b>bar strip</b> above the steps is the whole pattern and always fits the same space. Click a bar to edit it; otherwise the page follows the playhead.</li>
+<li>Placing a step switches the sequencer on. <b>CLR</b> clears the lane shown. The <b>SEQ</b> tab shows all six effect lanes for the same steps.</li>
+</ul>
+<ul>
+  <li>A lit step fires that effect for that step even if its tab is off.</li>
+  <li>Glitch and Chop lanes replace the random Chance roll: the hit happens exactly on the lit steps.</li>
+  <li>The Rev lane plays those steps backwards; the Mash lane data-mashes them.</li>
+  <li>Patterns are saved with the session and every step is a MIDI-mappable parameter.</li>
+</ul>
+
+<h2 id="pads">Finger drumming (PADS)</h2>
+<p>Light the <b>PADS</b> tab and the deck turns into a slicer: pads 1–8, MIDI notes and laptop keys play <b>slices</b> of the sample as drum hits. Slice markers are numbered along the bottom of the waveform; the pad and marker of the sounding slice light up, and the hit gets its own playhead.</p>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Slice By</td><td><b>Grid</b>: a slice every <i>Grid</i> note value, starting at hot cue 1 (or at the grid downbeat if cue 1 is at the very start). <b>Transients</b>: a slice on each detected hit, from cue 1. With <b>Snap</b> on (default) each slice starts on the nearest 1/16 so chops play in time; off, it starts 1 ms before the attack. <b>Track</b>: the whole track in equal parts. <b>Hot Cues</b>: your 8 cue points are the slices.</td></tr>
+<tr><td>Slices</td><td>4, 8, 16 or 32. MIDI notes above the count wrap around.</td></tr>
+<tr><td>Grid</td><td>Slice size for Slice By Grid: 1/64 note … 2 bars (default 1/8).</td></tr>
+<tr><td>Length</td><td>How long a hit plays. <b>To Next</b>: exactly one slice. <b>1/32 … 2 Bars</b>: that note value. <b>Hold</b>: with One-Shot, the deck plays on from the slice (like a cue); with Gate, plays until you let go.</td></tr>
+<tr><td>Trigger</td><td><b>One-Shot</b> plays the full Length. <b>Gate</b> stops when the pad, key or note is released.</td></tr>
+<tr><td>Hit Quant</td><td><b>Off</b>: plays exactly when you hit (what you want for finger drumming). <b>1/32 … 1/4</b>: each hit waits for the next step of the master grid.</td></tr>
+<tr><td>Voices</td><td><b>Mono</b>: each hit chokes the last one (MPC-style). <b>Poly</b>: hits ring over each other, up to 8 at once.</td></tr>
+<tr><td>Velocity (MORE)</td><td>On: MIDI velocity sets the hit's level. Laptop keys and mouse clicks play at full level.</td></tr>
+</table>
+<ul>
+  <li>Hits are mixed after keylock, so there's no keylock delay: they sound the instant you hit. They play at the sample's own tempo (with Pitch applied); with keylock off they follow the deck's tempo like a turntable.</li>
+  <li>On a <b>playing</b> deck, a hit mutes the track while it sounds and the track keeps running underneath (slip), so it comes back on the beat.</li>
+  <li><b>MIDI</b>: channels 2–5 play decks 1–4, from C2 (note 36) = slice 1 upward, velocity-sensitive; note-off ends Gate hits. On channel 1, the hot-cue notes play slices 1–8 on any deck with PADS on.</li>
+</ul>
+
+<h2 id="keys">Laptop keyboard (KEYS)</h2>
+<p>No controller? Press <b>KEYS</b> in the top bar. Each hand gets a 4×4 pad grid, laid out like an MPC (bottom row = pads 1–4). <b>Keys L</b> and <b>Keys R</b> pick the deck each grid plays, and the key letter shows on each pad.</p>
+<table>
+<tr><th>Left grid</th><th>Right grid</th><th>Pads</th></tr>
+<tr><td><code>1 2 3 4</code></td><td><code>7 8 9 0</code></td><td>13–16</td></tr>
+<tr><td><code>Q W E R</code></td><td><code>U I O P</code></td><td>9–12</td></tr>
+<tr><td><code>A S D F</code></td><td><code>J K L ;</code></td><td>5–8</td></tr>
+<tr><td><code>Z X C V</code></td><td><code>M , . /</code></td><td>1–4</td></tr>
+</table>
+<p>With PADS on, keys play slices 1–16; with PADS off, keys 1–8 play the hot cues. Holding a key is a held pad (for Gate). Keys arrive as MIDI notes on channel 16, so <b>MIDI LEARN</b> works with them: click any control, then press a key. Shortcuts with Cmd, Ctrl or Alt still work. In a DAW, click Meltdeck's window first, and switch off the host's own computer-keyboard MIDI if it grabs the keys.</p>
+
+<h2 id="chop">Chop, explained</h2>
+<p>Chop is a live re-arranger. While it's on, every <b>Chop Step</b> Meltdeck plays a different beat-aligned chunk of the track instead of what's under the playhead. It picks those chunks at random from a <b>window</b> around the playhead.</p>
+
+<figure>
+<svg viewBox="0 0 760 250" width="100%" role="img" aria-label="Chop window diagram">
+  <rect x="20" y="70" width="720" height="70" rx="6" fill="#1f222b" stroke="#2b2f3a"/>
+  <g stroke="#ffffff" stroke-opacity=".18">
+    <line x1="80" y1="70" x2="80" y2="140"/><line x1="140" y1="70" x2="140" y2="140"/><line x1="200" y1="70" x2="200" y2="140"/>
+    <line x1="260" y1="70" x2="260" y2="140"/><line x1="320" y1="70" x2="320" y2="140"/><line x1="380" y1="70" x2="380" y2="140"/>
+    <line x1="440" y1="70" x2="440" y2="140"/><line x1="500" y1="70" x2="500" y2="140"/><line x1="560" y1="70" x2="560" y2="140"/>
+    <line x1="620" y1="70" x2="620" y2="140"/><line x1="680" y1="70" x2="680" y2="140"/>
+  </g>
+  <rect x="200" y="70" width="360" height="70" fill="#ff4f9a" fill-opacity=".14" stroke="#ff4f9a" stroke-dasharray="5 4"/>
+  <rect x="260" y="78" width="60" height="54" fill="#ff4f9a" fill-opacity=".55"/>
+  <rect x="500" y="78" width="60" height="54" fill="#35d6ff" fill-opacity=".55"/>
+  <rect x="320" y="78" width="60" height="54" fill="#ffe14a" fill-opacity=".55"/>
+  <line x1="470" y1="56" x2="470" y2="150" stroke="#fff" stroke-width="2.5"/>
+  <text x="470" y="48" fill="#fff" font-size="13" text-anchor="middle" font-weight="700">playhead</text>
+  <text x="380" y="168" fill="#ff4f9a" font-size="13" text-anchor="middle" font-weight="700">← Chop Len (the window) →</text>
+  <text x="290" y="112" fill="#0e0f13" font-size="12" text-anchor="middle" font-weight="700">A</text>
+  <text x="350" y="112" fill="#0e0f13" font-size="12" text-anchor="middle" font-weight="700">C</text>
+  <text x="530" y="112" fill="#0e0f13" font-size="12" text-anchor="middle" font-weight="700">B</text>
+  <text x="290" y="64" fill="#9aa0ae" font-size="12" text-anchor="middle">one Chop Step</text>
+  <text x="20" y="205" fill="#e9ebf2" font-size="13">What you hear, one Chop Step at a time:</text>
+  <g font-size="12" font-weight="700" text-anchor="middle">
+    <rect x="290" y="190" width="50" height="22" fill="#ff4f9a" fill-opacity=".7"/><text x="315" y="205" fill="#0e0f13">A</text>
+    <rect x="345" y="190" width="50" height="22" fill="#35d6ff" fill-opacity=".7"/><text x="370" y="205" fill="#0e0f13">B</text>
+    <rect x="400" y="190" width="50" height="22" fill="#ffe14a" fill-opacity=".7"/><text x="425" y="205" fill="#0e0f13">C</text>
+    <rect x="455" y="190" width="50" height="22" fill="#9aa0ae" fill-opacity=".5"/><text x="480" y="205" fill="#0e0f13">thru</text>
+    <rect x="510" y="190" width="50" height="22" fill="#ff4f9a" fill-opacity=".7"/><text x="535" y="205" fill="#0e0f13">A</text>
+  </g>
+  <text x="20" y="240" fill="#9aa0ae" font-size="12">Chop Pos slides the window: fully left = all behind the playhead, CTR = centred on it, fully right = all ahead.</text>
+</svg>
+<figcaption>The window (pink dashes) moves along with the playhead. Each step plays a random chunk from inside it; about 1 step in 7 plays straight through ("thru").</figcaption>
+</figure>
+
+<table>
+<tr><th>Control</th><th>Range</th><th>What it does</th></tr>
+<tr><td>CHOP</td><td class="r">on/off</td><td>Starts and stops chopping. Like Repeat it's a <b>slip</b> effect: the playhead keeps travelling underneath, so switching off drops you back exactly in time.</td></tr>
+<tr><td>Chop Step</td><td class="r">1/64 … 1 bar</td><td><b>How long each chunk is, and how often a new one is picked.</b> 1/16 = frantic stutter-edits, 1/4 = beat shuffling, 1 bar = phrase swapping.</td></tr>
+<tr><td>Chop Len</td><td class="r">1/32 … 4 bars</td><td><b>How far from the playhead it may grab chunks</b>: the size of the window. Short (1 beat) stays close to what's playing, so it sounds subtle. Long (4 bars) pulls in material from much further away, so it sounds like a remix.</td></tr>
+<tr><td>Chop Pos</td><td class="r">&lt;100% … CTR … 100%&gt;</td><td><b>Where the window sits relative to the playhead.</b> <code>&lt;100%</code>: entirely behind it, so it re-uses what you just heard (echoey, rhythmic). <code>CTR</code>: half behind, half ahead. <code>100%&gt;</code>: entirely ahead, so it previews what's coming. The default <code>&lt;50%</code> is mostly behind.</td></tr>
+</table>
+<div class="box tip"><p><b>Recipe:</b> Chop Step 1/8, Chop Len 1 bar, Chop Pos &lt;100% gives a classic beat-juggle of the bar you just heard. Chop Step 1/4, Chop Len 4 bars, Chop Pos CTR gives a random remix that stays in key and in time.</p></div>
+<p>Chunks are always cut on the deck's beat grid, so Smp BPM and GRID need to be right for Chop to stay tight. The hatched area on the waveform shows the live window.</p>
+
+<h2 id="glitch">Glitch (mirrors Chop) + Data Mash</h2>
+<p>Glitch works exactly like Chop, with a dice roll on top. Every <b>Glitch Step</b> it rolls <b>Glitch Chance</b>. On a hit it picks a grid-aligned point inside its own window (<b>Glitch Len</b> long, placed by <b>Glitch Pos</b>, the same way as Chop Len/Pos) and plays the chosen glitch from there until the next step. Steps that miss play normally, or go to Chop if Chop is on. The live window shows on the waveform as a cyan box labelled <b>GLITCH</b> (<b>GLITCH&nbsp;MASH</b> when mashing).</p>
+<table>
+<tr><th>Control</th><th>Range</th><th>What it does</th></tr>
+<tr><td>GLITCH</td><td class="r">on/off</td><td>Starts and stops glitching. It's a slip effect: the track keeps running underneath.</td></tr>
+<tr><td>Glitch Step</td><td class="r">1/32 … 1 beat</td><td>How often the dice are rolled, and so how long each glitch lasts. Same idea as Chop Step. 1/4 beat (default) is lively; 1/32 is a shredder; 1 beat gives whole-beat glitches.</td></tr>
+<tr><td>Glitch Len</td><td class="r">1/8 beat … 4 bars</td><td>Size of the window glitches grab from. Short stays close to the playhead; long pulls material from further away.</td></tr>
+<tr><td>Glitch Pos</td><td class="r">&lt;100% … CTR … 100%&gt;</td><td>Where the window sits: behind the playhead (re-uses what you just heard), centred, or ahead. Default <code>&lt;50%</code>.</td></tr>
+<tr><td>Glitch Chance</td><td class="r">0–100%</td><td>The odds that a step glitches. 20% = the odd hiccup, 100% = every step.</td></tr>
+<tr><td>Glitch Size</td><td class="r">1/128 … 1/4 beat</td><td>Length of the tiny loop used by <b>Stutter</b>. 1/128 is a pitched buzz; 1/32 (default) is a classic digital stutter; 1/8–1/4 is a rhythmic roll.</td></tr>
+<tr><td>Mash</td><td class="r">0–100%</td><td><b>Data mashing</b>: damages the audio the way a corrupted file does, while glitching. 0 = off. Higher values break more of the sound, more often. See below.</td></tr>
+<tr><td>Glitch Mode menu</td><td class="r">see below</td><td>Which glitch plays on a hit.</td></tr>
+</table>
+<table>
+<tr><th>Mode</th><th>Sound</th></tr>
+<tr><td>Any Glitch</td><td>A random one of the modes below on each hit.</td></tr>
+<tr><td>Stutter</td><td>Loops a Glitch Size sliver from the picked point: buzz, roll or machine-gun.</td></tr>
+<tr><td>Reverse</td><td>Plays backwards from the picked point.</td></tr>
+<tr><td>Oct Up</td><td>Double speed, one octave up (chipmunk blip).</td></tr>
+<tr><td>Oct Down</td><td>Half speed, one octave down (slow-motion drop).</td></tr>
+<tr><td>Dropout</td><td>Silence for the step: rhythmic holes, like a broken connection.</td></tr>
+<tr><td>Jump</td><td>Plays straight from the picked point: a Chop-style jump that only happens on a hit.</td></tr>
+<tr><td>Mash</td><td>Plays from the picked point with data mashing forced to at least 75%: pure corruption.</td></tr>
+</table>
+<h3>What Data Mash does</h3>
+<p>Mash cuts the sound into tiny blocks (about 1–20 ms) and, for each block, may apply one kind of damage. Higher Mash means more blocks are hit and the damage is harsher:</p>
+<ul>
+  <li><b>Smear</b>: replays a scrap of the last ~0.1 s, like a skipping buffer.</li>
+  <li><b>Bit damage</b>: drops bit depth and flips random bits (crunchy, noisy).</li>
+  <li><b>Byte swap</b>: swaps the bytes of each 16-bit sample, like a file read with the wrong format (harsh digital screech).</li>
+  <li><b>Decimate</b>: holds samples so the audio turns into aliased, low-rate grit.</li>
+</ul>
+<p>Mash only acts while Glitch is on. It applies on top of whichever mode is playing; in Mash mode it is always strong.</p>
+<div class="box tip"><p><b>Recipe:</b> Glitch Step 1/8, Len 1 bar, Pos &lt;100%, Chance 40%, Mode Any Glitch, Mash 30% gives a broken-CD beat juggle that stays in time.</p></div>
+
+<h2 id="time">Time Distort</h2>
+<table>
+<tr><th>Mode</th><th>What Depth does</th><th>Sound</th></tr>
+<tr><td>Tape Stop</td><td>Slows to a halt over 0.15 s (Depth 0) to about 2 s (Depth 100%).</td><td>A turntable or tape powering down. Release TIME to spin back up.</td></tr>
+<tr><td>Wobble</td><td>How far the speed swings (up to ±70%). One swing per beat.</td><td>Seasick tape warble, locked to tempo.</td></tr>
+<tr><td>Half Time</td><td>(no effect)</td><td>Glides down to half speed: an instant half-time breakdown.</td></tr>
+<tr><td>Warp</td><td>How far each random speed jump goes (up to ±80%). A new target every half beat.</td><td>Drunk, lurching tape.</td></tr>
+<tr><td>Rewind</td><td>Rewind speed: 1× (Depth 0) to 4× (Depth 100%).</td><td>A DJ rewind. Release to drop back in.</td></tr>
+</table>
+
+<h2 id="order">Who wins? (effect priority)</h2>
+<ol>
+  <li>A <b>hot cue</b> jumps immediately and resets any Repeat/Chop/Glitch slice.</li>
+  <li><b>Stutter</b> overrides everything below it while it's on.</li>
+  <li><b>Repeat</b> overrides Glitch and Chop while it's on.</li>
+  <li><b>Glitch</b> hits override Chop for that step.</li>
+  <li><b>Chop</b> plays on every other step.</li>
+  <li><b>Loop</b> confines the underlying playhead. Time Distort and Rev change the speed and direction of whatever is playing.</li>
+</ol>
+
+<h2 id="stems">Stems</h2>
+<p>Every track is separated automatically when it loads (or press <b>STEMS</b>) into <b>Vocals</b>, <b>Drums</b>, <b>Bass</b> (everything that isn't vocals or drums, below 230 Hz) and <b>Music</b> (the same, 230 Hz–20 kHz).</p>
+<p>Separation is <b>native</b>: the htdemucs network runs inside Meltdeck through Apple CoreML on the GPU, with the spectrogram and segment blending done in C++ exactly as Demucs does them. It's about 7× faster than real time and <b>progressive</b>: it starts at the playhead, so the stems are live where you're playing within about 1.5 seconds while the rest fills in. The button shows <code>STEMS n%</code>; parts of the track that aren't split yet play the full mix through every stem. The model is stored in <code>~/Library/Application Support/Meltdeck/models/</code>. If it's missing, Meltdeck falls back to Python Demucs.</p><p> Separated tracks are cached, so loading the same file again brings its stems back instantly (until they're auto-deleted). WAVs of each stem are saved in <code>~/Music/Meltdeck/Stems/&lt;track&gt;/</code> for dragging into Ableton.</p>
+
+<h2 id="kit">Breakdown (KIT tab)</h2>
+<p>Every track you load is taken apart into labelled hits on ten rows: <b>KICK, SNARE, HAT, CYMBAL, PERC, FILL</b> (fills and snare rolls), <b>BREAK</b> (whole bars), <b>BASS</b> and <b>NOTES</b> (named by pitch, e.g. G1, D#3) and <b>VOX</b>. It runs by itself in the background: first from the mix, and again from the stems once they're finished (drums from the drum stem, bass notes from the bass stem and so on). The status on the KIT page says which (FROM MIX / FROM STEMS) and how many hits it found. Your pattern stays when it re-scans the same track.</p>
+<p>Open the <b>KIT</b> tab. The screen shrinks and the rows take over. Each row's pattern starts as the groove the track itself plays (its busiest four bars), repeated over the Length.</p>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>KIT ON</td><td>Plays the kit in place of the track. It follows this deck's PLAY / PAUSE and the master tempo, so it's always in time.</td></tr>
+<tr><td>TRACK</td><td>Keeps the track playing under the kit.</td></tr>
+<tr><td>Length</td><td>Pattern length, 1–32 bars. The grid shows 2 bars at a time and follows the playhead; &lt; and &gt; flip pages, the strip above shows where you are.</td></tr>
+<tr><td>&lt; hit &gt;</td><td>The row's hit (e.g. <i>KICK 3 · 3/16</i>). Arrows or the scroll wheel flip through the row's hits; click the name to hear it.</td></tr>
+<tr><td>Steps</td><td>Click a step to place the row's current hit there; click it again to clear. Drag to paint. Numbers on steps show which hit plays.</td></tr>
+<tr><td>? (dice)</td><td>Rolls a new part for that row from the track's own groove and hits: keeps most of the groove, adds ghost hits, swaps hits, varies every other bar. Fills land at phrase ends, breaks on whole bars.</td></tr>
+<tr><td>VOL PIT ATK SUS</td><td>Row volume, pitch (±24 semitones), attack (soften / punch the first 20 ms) and sustain (shorten / stretch the tail). Double-click resets.</td></tr>
+<tr><td>LO MID HI</td><td>Row EQ: low shelf 150 Hz, mid peak 1 kHz, high shelf 6 kHz (±15 dB).</td></tr>
+<tr><td>M / S</td><td>Mute / solo the row.</td></tr>
+<tr><td>Arrow (row end)</td><td>Drag the row out as a WAV (see <a href="#dragout">Drag-out</a>).</td></tr>
+<tr><td>GROOVE · DICE ALL · CLEAR · RESCAN</td><td>Back to the track's own groove · dice every row · clear every row · break the track down again (keeps your pattern).</td></tr>
+<tr><td>DRAG KIT OUT</td><td>Drag the whole kit out as one WAV.</td></tr>
+</table>
+<p>The kit goes through the deck's own volume, pan, inserts, mute and routing, like the track does. Patterns and row settings are saved with the session.</p>
+
+<h2 id="routing">Routing (pickwhip / daisy chain)</h2>
+<p>Every deck has an <b>OUT</b> socket (in its header, and on its card). Drag a cable out of it and drop it on another deck: this deck now plays <i>into</i> that deck, through its inserts, mute / solo and on to master. Chain as many as you like (1 → 2 → 3). Drop it on the top bar, or on its own deck, or just click the socket, to send it back to master. A loop (1 → 2 → 1) is refused. Cables glow in the source deck's colour.</p>
+<p>FX units have a socket too: drag it onto a deck to switch that unit on / off as an insert there, or onto the top bar for master (the same as the M 1 2 3 4 buttons).</p>
+
+<h2 id="squash">Squash (master compressor)</h2>
+<p>The 8th plate in the FX row. A 3-band compressor (crossovers at 160 Hz and 3 kHz) followed by a soft clipper, on the master after everything else and before the output limiter.</p>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Squash</td><td>On / off (fades, no click).</td></tr>
+<tr><td>Amount</td><td>How hard all three bands are squashed: lowers the threshold, raises the ratio and adds makeup gain together.</td></tr>
+<tr><td>Low · Mid · High</td><td>Level of each band, ±12 dB.</td></tr>
+<tr><td>Clip</td><td>Drive into the soft clipper (up to +18 dB): loudness and bite.</td></tr>
+<tr><td>GR meters</td><td>Gain reduction per band (orange low, lime mid, cyan high).</td></tr>
+</table>
+
+<h2 id="dragout">Drag-out (into your DAW)</h2>
+<p>Drag any of these straight into Ableton, Logic or Finder:</p>
+<table>
+<tr><th>Handle</th><th>What you get</th></tr>
+<tr><td>Kit row arrow</td><td>That row alone, exactly the pattern length at the master tempo (so it loops in your DAW). With its chain.</td></tr>
+<tr><td>DRAG KIT OUT</td><td>The whole kit, same length.</td></tr>
+<tr><td>MASTER (top bar)</td><td>The master file from the last <b>TAKE</b>.</td></tr>
+<tr><td>TAKE (deck header)</td><td>That deck's file from the last TAKE (arm the deck first).</td></tr>
+</table>
+<p>Kit renders are written to <code>~/Music/Meltdeck/Recordings/Breakdown/</code> as 24-bit WAV, named after the track, row and tempo. A handle is greyed out until there's something to drag.</p>
+
+<h2 id="fx">FX rack (bottom row)</h2>
+<p>Each unit has an on button, a <b>SEQ</b> button, a row of target buttons and three knobs. Chain order is always Pitch Dist → Distort → Gate → Melt → Freeze → PingPong → Reverb. Every unit fades in and out, so switching it never clicks.</p>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>M</td><td>Runs the unit on the master mix (all decks). Switching M on turns the deck buttons off (greyed); switching it off brings back the decks you had. Picking a deck while M is on switches M off.</td></tr>
+<tr><td>1 2 3 4</td><td>Runs the unit as an insert on those decks. Light any combination; each target gets its own instance, so a reverb or delay tail rings out naturally when you switch a target off.</td></tr>
+<tr><td>SEQ + lane</td><td>Gates the unit with the 16-step lane under its knobs (click to paint). Steps run at the <b>FX Step</b> rate in the top bar: 1/32, 1/16, 1/8 or 1/4.</td></tr>
+</table>
+<table>
+<tr><th>Unit</th><th>Knobs</th><th>What it does</th></tr>
+<tr><td>Pitch Dist</td><td>Semis (±24) · Jitter · Mix</td><td>Pitch-shifts by Semis. Jitter randomly detunes each grain by up to ±7 semitones, for a broken, warbly shifter.</td></tr>
+<tr><td>Distort</td><td>Drive · Crush · Mix</td><td>Drive: tube-style saturation up to hard fuzz. Crush: bit and sample-rate reduction (16-bit down to 3-bit, plus sample-and-hold grit).</td></tr>
+<tr><td>Gate</td><td>Rate · Pattern · Depth</td><td>A tempo-synced chopper. Rate = step length (1/64 … 1 bar). Pattern: Straight, Trance A, Trance B, Offbeat, Random. Depth: how far it cuts (100% = full silence).</td></tr>
+<tr><td>Melt</td><td>Melt · Wobble · Mix</td><td>Sags the pitch down (up to 3 semitones), adds tape wow and flutter (Wobble = speed and depth) and darkens the top end.</td></tr>
+<tr><td>Freeze</td><td>Size · Jitter · Mix</td><td>On switch-on it captures the last 0.05–0.95 s (Size) and holds it as an endless grain cloud. Jitter scatters the grains.</td></tr>
+<tr><td>PingPong</td><td>Time · Feedback · Mix</td><td>A tempo-synced stereo delay bouncing left/right. Time is 1/64 … 2 bars (1/8D default); Feedback up to 95%.</td></tr>
+<tr><td>Reverb</td><td>Size · Damp · Mix</td><td>A room-to-hall reverb. Damp darkens the tail.</td></tr>
+</table>
+
+<h2 id="top">Top bar</h2>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Master BPM</td><td>The tempo every synced deck follows. Drag, click to type, right-click for ×2 / ½. Setting it by hand switches Host Tempo off so the change takes effect inside a DAW too.</td></tr>
+<tr><td>Host Tempo</td><td>In a DAW: follow the host's tempo and beat position. Off: use the Master BPM.</td></tr>
+<tr><td>Volume</td><td>Master output level. A soft limiter keeps it from clipping.</td></tr>
+<tr><td>MIDI LEARN / CLEAR MAP</td><td>See <a href="#midi">MIDI</a>.</td></tr>
+<tr><td>VIRTUAL OUT / AUDIO I/O</td><td>See <a href="#virtual">Virtual out</a>.</td></tr>
+<tr><td>MENU</td><td>Open the Recordings and Stems folders, stem auto-delete, delete all stems, and this manual.</td></tr>
+<tr><td>MAGNET</td><td>Knob magnets on/off (see <a href="#knobs">Using knobs</a>).</td></tr>
+<tr><td>Skin menu / TREMOR</td><td>See <a href="#skins">Look</a>. TREMOR rattles the UI and flashes "ドン!" on sub-bass hits.</td></tr>
+<tr><td>FX Step</td><td>Step length for the FX rack's sequencer lanes.</td></tr>
+<tr><td>Master scope</td><td>Oscilloscope of the master output.</td></tr>
+</table>
+
+<h2 id="rec">Recording</h2>
+<table>
+<tr><th>Control</th><th>What it does</th></tr>
+<tr><td>Rec To</td><td>The deck the finished take loads into.</td></tr>
+<tr><td>Rec Source</td><td><b>Plugin/App Input</b>: your audio interface or mic (standalone: Options → Audio/MIDI Settings → Input). <b>External Input</b>: the input chosen in AUDIO I/O. <b>Master (Resample)</b>: Meltdeck's own output.</td></tr>
+<tr><td>Bar Sync</td><td>Recording starts on the next bar and stops at the end of a bar, so the take loops cleanly at the master tempo.</td></tr>
+<tr><td>Format</td><td>WAV 24-bit, MP3 320 kbps or AAC 320 kbps. A WAV is always kept; MP3/AAC is an extra copy.</td></tr>
+<tr><td>REC</td><td>Start/stop. There's no length limit (takes stream to disk). The take loads into <i>Rec To</i>.</td></tr>
+<tr><td>In Monitor</td><td>Hear the input through the FX while recording.</td></tr>
+<tr><td>Input meter</td><td>The recording source's level. <b>NO SIGNAL</b> means the take will be silent: check the input device.</td></tr>
+</table>
+
+<h2 id="virtual">Virtual out (record Meltdeck in Ableton)</h2>
+<ol>
+  <li>Click <b>VIRTUAL OUT</b>, then <b>AUDIO I/O</b>, and choose <b>BlackHole 2ch</b> as the output.</li>
+  <li>In Ableton, set the audio input to BlackHole 2ch (or use an Aggregate Device with your interface).</li>
+  <li>Arm a track with that input and record. You still hear Meltdeck on your normal output.</li>
+</ol>
+
+<h2 id="midi">MIDI</h2>
+<table>
+<tr><th>Action</th><th>How</th></tr>
+<tr><td>Learn</td><td>Click <b>MIDI LEARN</b>, click any knob, button, pad or Play button, then move a controller or hit a key. Everything is mappable, including sequencer steps and the FX target buttons.</td></tr>
+<tr><td>Clear</td><td><b>CLEAR MAP</b> removes the selected control's mapping (in learn mode), or all mappings.</td></tr>
+<tr><td>Default map</td><td>Channel 1: notes 36–67 = hot cues (8 per deck), 68–71 = play/pause decks 1–4. Channels 2–5 = velocity-sensitive slice hits for decks 1–4 from note 36 (see <a href="#pads">Finger drumming</a>). Channel 16 = laptop keys.</td></tr>
+<tr><td>Notes vs CCs</td><td>On/off controls are momentary from notes (on while held). On CCs, values 64 and above mean on.</td></tr>
+</table>
+
+<h2 id="skins">Layout and look</h2>
+<h3>The deck stack</h3>
+<p>One deck is <b>open</b> as a full console; the other three are slim <b>cards</b> above and below it, in deck order. Click a card, or drop a track on it, to open that deck.</p>
+<table>
+<tr><th>Part</th><th>What's on it</th></tr>
+<tr><td>Card</td><td>Artwork, name, PLAY / STOP, M / S, waveform, the 8 pads, tempo and a mini VIS screen.</td></tr>
+<tr><td>Open deck</td><td>Header (track, LOAD / PLAY / STOP / STEMS / GRID, M / S / ARM, stretch, KEY / REV / QUANT), then the big waveform screen, pads, sequencer, effect tabs and the page for the tab you picked. Artwork, tempo and zoom on the left; the VIS screen, mixer and stem mixer on the right.</td></tr>
+</table>
+<h3>Cockpit look</h3>
+<p>Late-80s anime cockpit, drawn in code: slate-blue cel-shaded bezels with heavy ink outlines, hard shadows and screentone; recessed CRT screens; knobs with a hard light/shadow split and an LCD cap; keys that glow like dash lamps; soft bloom on every light. Each deck's <b>VIS</b> screen (small ones on the cards and FX units) loops to what its effects are really doing, on the beat:</p>
+<table>
+<tr><th>Graphic</th><th>Follows</th></tr>
+<tr><td>DNA helix</td><td>Loop / Repeat: turns once per loop or repeat.</td></tr>
+<tr><td>Posterised heat map</td><td>Distort / Melt. Each chop / glitch hit pulls a zoom tile out on a leader line.</td></tr>
+<tr><td>Cyan wire lattice + red squares</td><td>Glitch / Mash: re-grows on every glitch.</td></tr>
+<tr><td>Neon route map</td><td>Time warp / Ping-pong: lights run the routes at the warp speed.</td></tr>
+<tr><td>Warm tunnel</td><td>Reverb / Freeze: lamps fly past; Freeze stops them.</td></tr>
+<tr><td>Compass</td><td>Pitch: needle = semitones heard.</td></tr>
+<tr><td>Code table</td><td>Chop / Gate: a red box steps on 16ths.</td></tr>
+<tr><td>Always</td><td>STAND BY when idle; a sequence string with the current step boxed; red beat LEDs and lime level dashes on the bezels; a glowing reticle on whatever you just moved.</td></tr>
+</table>
+<p>The older skins are archived in the code and not selectable.</p>
+<h3>Archived: audio-reactive visuals (Soppy Forest)</h3>
+<table>
+<tr><th>Audio event</th><th>Visual</th></tr>
+<tr><td>Glitch Stutter</td><td>A thin slice of the panel repeats sideways, at the spot in the track that's stuttering.</td></tr>
+<tr><td>Glitch Reverse</td><td>Part of the panel flips mirror-image.</td></tr>
+<tr><td>Glitch Oct Up / Down</td><td>The panel squashes or stretches with the real pitch, with speed lines.</td></tr>
+<tr><td>Glitch Dropout</td><td>The panel blacks out while the sound is gone.</td></tr>
+<tr><td>Glitch Jump</td><td>Bands of the panel tear sideways, and the strip jolts.</td></tr>
+<tr><td>Data Mash</td><td>Blocks of the panel turn into a corrupted pixel mosaic, as much as the audio is being mashed.</td></tr>
+<tr><td>Chop</td><td>A knife slash at each jump, placed where the chunk came from.</td></tr>
+<tr><td>Repeat</td><td>Ghost outlines that travel once per repeat slice.</td></tr>
+<tr><td>Loop</td><td>A scan line at the real loop position.</td></tr>
+<tr><td>Time Distort / Pitch</td><td>Waves travel through the panel at the real playback speed: they freeze at a tape stop and run backwards in Rewind. Pitch up squashes, pitch down stretches.</td></tr>
+<tr><td>FX units on the deck</td><td>Sized by how much each one is <i>actually</i> changing the sound (wet vs dry). Melt drips goo, Distort crackles, Gate darkens exactly when it cuts, Freeze frosts, Reverb glows and lingers with the tail, PingPong ghosts bounce at the delay time.</td></tr>
+<tr><td>REV on</td><td>The panel's clock runs backwards: goo rises from the bottom and retracts, waves and ghosts travel the other way, and the loop scan line runs right to left.</td></tr>
+</table>
+
+<h2 id="files">Files &amp; stem cleanup</h2>
+<table>
+<tr><th>Item</th><th>Where / what</th></tr>
+<tr><td>Recordings</td><td><code>~/Music/Meltdeck/Recordings/</code></td></tr>
+<tr><td>Stems</td><td><code>~/Music/Meltdeck/Stems/</code></td></tr>
+<tr><td>Stem auto-delete</td><td>MENU → Stem auto-delete: 4, 6, 12 or 24 hours (default), or never. The clock starts when the stems are made. Cleanup runs at startup and every 10 minutes, and never touches a separation that's still running. Decks keep stems they've already loaded.</td></tr>
+<tr><td>Delete all stems now</td><td>MENU → Delete all stems now (asks first).</td></tr>
+</table>
+<h2 id="credits">Third-party code</h2>
+<p>Keylock: Signalsmith Stretch 1.4.0 and signalsmith-linear 0.6.4 (MIT). Stems: htdemucs weights (MIT, Meta), converted with coremltools (BSD-3).</p>
+<div class="box warn"><p>Sessions save the deck files, cues, grids, MIDI map and every knob. If a file has moved, that deck loads empty.</p></div>
+
+</main>
+</div>
+</body>
+</html>

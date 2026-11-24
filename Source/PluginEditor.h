@@ -1,0 +1,520 @@
+#pragma once
+#include <juce_audio_utils/juce_audio_utils.h>
+#include "PluginProcessor.h"
+#include "Skin.h"
+
+namespace ui
+{
+// Rotary knob that shows its value inside; click (without dragging) to type a value, alt-click to reset
+class Knob : public juce::Slider
+{
+public:
+    Knob() : juce::Slider (RotaryHorizontalVerticalDrag, NoTextBox) {}
+    void mouseDown (const juce::MouseEvent& e) override;
+    void mouseDrag (const juce::MouseEvent& e) override;
+    void mouseUp (const juce::MouseEvent& e) override;
+    std::function<void()> onClickToType;
+    std::function<bool()> learnActive;
+    std::function<bool()> magnetOn;
+    double defaultValue = 0.0;
+    std::vector<double> detents;      // values the knob clings to
+    std::vector<bool> majorDetent;
+    double snapValue (double attemptedValue, DragMode) override;
+private:
+    bool dragged = false, resetClick = false;
+};
+
+// A labelled control bound to one parameter; picks knob / toggle / menu from the parameter type.
+class ParamControl : public juce::Component
+{
+public:
+    ParamControl (MeltdeckProcessor&, const juce::String& paramID, const juce::String& label, juce::Colour accent);
+    void resized() override;
+    void paintOverChildren (juce::Graphics&) override;
+    int target;
+    juce::String pid;                                  // parameter ID
+    juce::RangedAudioParameter* param = nullptr;
+    bool isToggle() const { return button != nullptr; }
+    juce::TextButton* getButton() { return button.get(); }
+    void setLabelVisible (bool v) { label.setVisible (v); resized(); }
+
+private:
+    void startTyping();
+    void finishTyping (bool commit);
+    MeltdeckProcessor& proc;
+    juce::Label label;
+    std::unique_ptr<Knob> slider;
+    std::unique_ptr<juce::TextButton> button;
+    std::unique_ptr<juce::ComboBox> combo;
+    std::unique_ptr<juce::TextEditor> typer;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sa;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ba;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ca;
+};
+
+class Scope : public juce::Component
+{
+public:
+    Scope (const ScopeBuffer& b, juce::Colour c) : buf (b), col (c) {}
+    void paint (juce::Graphics&) override;
+private:
+    const ScopeBuffer& buf;
+    juce::Colour col;
+};
+
+class ArtView : public juce::Component
+{
+public:
+    ArtView (MeltdeckProcessor& p, int d, const SkinState& s) : proc (p), deck (d), skin (s) {}
+    void paint (juce::Graphics&) override;
+private:
+    MeltdeckProcessor& proc;
+    int deck;
+    const SkinState& skin;
+};
+
+// One-sided waveform: bars rise from the baseline, coloured by frequency or stacked by stem;
+// beat grid, chop window, loop, cues; six zoom levels from the whole track down to 1 bar.
+class Waveform : public juce::Component
+{
+public:
+    Waveform (MeltdeckProcessor& p, int deck, const SkinState& s) : proc (p), deck (deck), skin (s) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    int zoom = 0;   // 0 = whole track ... 5 = 1 bar
+    static constexpr double zoomBeats[] { 0.0, 128.0, 64.0, 32.0, 16.0, 4.0 };
+private:
+    bool getView (double& v0, double& v1) const;
+    void seekTo (float x);
+    MeltdeckProcessor& proc;
+    int deck;
+    const SkinState& skin;
+    bool loopDrag = false;
+    double dragBeat0 = 0.0, loopMoved = 0.0;
+};
+
+// Big tempo readout. Drag to change, click to type, right-click for x2 / /2.
+// Deck version: number = the sample's grid BPM, lamp = SYNC (click it), bottom = tempo it actually plays at
+// (green when it matches the master).
+class BigBpm : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    BigBpm (MeltdeckProcessor&, int deck /* -1 = master */, juce::Colour accent);
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+private:
+    juce::RangedAudioParameter* param() const;
+    bool showsMaster() const;
+    juce::Rectangle<float> lampArea() const;
+    void setBpm (double v);
+    void startTyping();
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::Colour accent;
+    double dragStartValue = 0.0;
+    bool dragged = false, gesture = false;
+    std::unique_ptr<juce::TextEditor> typer;
+};
+
+class InputMeter : public juce::Component
+{
+public:
+    explicit InputMeter (MeltdeckProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+private:
+    MeltdeckProcessor& proc;
+};
+
+class CuePad : public juce::Component
+{
+public:
+    CuePad (MeltdeckProcessor& p, int deck, int cue);
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+private:
+    MeltdeckProcessor& proc;
+    int deck, cue;
+    bool down = false;
+};
+
+class ActionButton : public juce::TextButton
+{
+public:
+    ActionButton (MeltdeckProcessor& p, const juce::String& t, int learnTarget) : juce::TextButton (t), proc (p)
+    { getProperties().set ("lt", learnTarget); }
+    void paintOverChildren (juce::Graphics&) override;
+private:
+    MeltdeckProcessor& proc;
+};
+
+// 16-step sequencer grid. Deck version: one row per lane (Stutter, Repeat, Glitch, Chop, Rev, Mash).
+// FX version: a single row for one FX unit. Click or drag to paint steps; click a lane name to clear it.
+class SeqGrid : public juce::Component
+{
+public:
+    SeqGrid (std::atomic<uint32_t>* masks, int numLanes, const char* const* names, std::atomic<int>& playStep, juce::Colour c, const SkinState& s)
+        : masks (masks), lanes (numLanes), names (names), step (playStep), col (c), skin (s) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    int labelW = 56;
+private:
+    bool cellAt (juce::Point<float> p, int& lane, int& st) const;
+    std::atomic<uint32_t>* masks;
+    int lanes;
+    const char* const* names;
+    std::atomic<int>& step;
+    juce::Colour col;
+    const SkinState& skin;
+    bool paintValue = true;
+    int dragLane = -1;
+};
+
+// The deck's sequencer, up front under the waveform. Shows one lane at a time: Slices (each step plays a slice:
+// hit a pad, then click steps to place it; drag up/down or scroll on a step to change its slice) or one effect
+// lane (click/drag to light steps). Patterns run 1-32 bars: the bar strip on top is the whole pattern and
+// fills the same space whatever the length; the cells below are the page you're editing (follows the
+// playhead until you pick a bar).
+class SeqStrip : public juce::Component
+{
+public:
+    SeqStrip (MeltdeckProcessor&, int deck, juce::Colour, const SkinState&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void tick();                                   // follow the playing page, repaint
+    void viewRange (int& first, int& count) const; // steps on screen (shared with the SEQ page)
+    int lane = -1;                                 // -1 = slices, else Params::Lane
+    std::function<void()> onEdit;
+private:
+    juce::Rectangle<float> cellsArea() const;
+    juce::Rectangle<float> barsArea() const;
+    int stepAt (juce::Point<float>) const;         // absolute step, -1 = none
+    int sliceCount() const;
+    int brush (int step) const;                    // slice a click places: AUTO = the slice at that spot, else the last pad hit
+    void dice();                                   // scatter slices over the pattern from Range / Space / Fill
+    float gridLeft() const { return lane < 0 ? 486.f : 296.f; }
+    bool autoBrush = true;
+    int lastHitCount = -1;
+    void setStep (int st, int value);
+    int getStep (int st) const;
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::Colour col;
+    const SkinState& skin;
+    std::unique_ptr<ParamControl> onBtn, lenBox, rateBox, recBtn, trackBtn, rangeKnob, spaceKnob, fillKnob;
+    juce::TextButton diceBtn { "DICE" };
+    juce::ComboBox laneBox;
+    juce::TextButton clearBtn { "CLR" };
+    int page = 0;
+    juce::uint32 manualUntil = 0;
+    int dragMode = 0, dragStep = -1, dragStartVal = 0;   // 1 paint, 2 erase, 3 change slice
+    float dragY0 = 0.f;
+};
+
+// SEQ page: all six effect lanes for the steps on screen in the strip above
+class DeckLaneGrid : public juce::Component
+{
+public:
+    DeckLaneGrid (MeltdeckProcessor& p, int d, SeqStrip& s, juce::Colour c, const SkinState& sk) : proc (p), deck (d), strip (s), col (c), skin (sk) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    int labelW = 56;
+private:
+    bool cellAt (juce::Point<float>, int& lane, int& st) const;
+    MeltdeckProcessor& proc;
+    int deck;
+    SeqStrip& strip;
+    juce::Colour col;
+    const SkinState& skin;
+    bool paintValue = true;
+    int dragLane = -1;
+};
+
+// Drag-out handle: drag it into a DAW / Finder to drop a WAV. makeFile renders or finds the file when the drag starts.
+class DragOut : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    DragOut (juce::Colour c, juce::String lbl = {}) : col (c), label (std::move (lbl)) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
+    std::function<juce::File()> makeFile;
+    std::function<bool()> ready;          // greyed out while false
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { started = false; }
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    juce::Colour col;
+    juce::String label;
+private:
+    bool started = false;
+    juce::uint32 flashUntil = 0;
+};
+
+// Pickwhip socket: drag a cable out of it and drop it on a deck (or the top bar for master).
+class RouteJack : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    RouteJack() { setMouseCursor (juce::MouseCursor::CrosshairCursor); }
+    std::function<void (juce::Point<int> screenPos, bool released)> onWire;
+    std::function<void()> onClick;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { wiring = false; }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! wiring && e.getDistanceFromDragStart() < 4) return;
+        wiring = true;
+        if (onWire) onWire (e.getScreenPosition(), false);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (wiring) { if (onWire) onWire (e.getScreenPosition(), true); }
+        else if (onClick) onClick();
+        wiring = false;
+    }
+    juce::Point<float> socketCentre() const { const float d = socketD(); return { 2.f + d * 0.5f, getHeight() * 0.5f }; }
+    float socketD() const { return juce::jmin ((float) getHeight() - 4.f, 18.f); }
+    juce::Colour col { juce::Colours::white };
+    juce::String label { "OUT" };
+    bool plugged = false;
+private:
+    bool wiring = false;
+};
+
+// KIT page: the track broken down into rows (kick, snare, hat ... vox). Each row: its hit (arrows to pick,
+// click the name to hear it), a dice, 32 steps of the pattern, its chain (vol, pitch, attack, sustain, low /
+// mid / high), mute / solo and a drag-out handle. Click a step to place the row's hit there, click it again to clear.
+class KitPage : public juce::Component
+{
+public:
+    KitPage (MeltdeckProcessor&, int deck, juce::Colour, const SkinState&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void tick();
+    static constexpr int headH = 40, rowH = 26;
+private:
+    struct Cols { float name, hitL, hitName, hitR, dice, grid, gridW, knobs, m, s, drag; };
+    Cols cols() const;
+    juce::Rectangle<float> rowRect (int r) const { return { 0.f, (float) (headH + r * rowH), (float) getWidth(), (float) rowH }; }
+    int pageFirst() const;
+    int totalSteps() const { return proc.kitSteps (deck); }
+    void setSel (int row, int sel, bool audition);
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::Colour col;
+    const SkinState& skin;
+    std::unique_ptr<ParamControl> onBtn, lenBox, trackBtn;
+    juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
+        prevBtn { "<" }, nextBtn { ">" };
+    juce::Label status;
+    juce::OwnedArray<Knob> knobs;                 // numRows x 7
+    juce::OwnedArray<juce::TextButton> muteB, soloB, diceB;
+    juce::OwnedArray<DragOut> drags;
+    DragOut dragAll;
+    juce::Random rnd;
+    int page = 0;
+    juce::uint32 manualUntil = 0;
+    int dragRow = -1, dragVal = 0, lastStep = -1;
+};
+
+class DeckStrip : public Plate, public juce::FileDragAndDropTarget
+{
+public:
+    DeckStrip (MeltdeckProcessor&, int deck, const SkinState&);
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void refresh();
+    // The stack: one deck is open (full console), the others are slim cards. Click a card to open it.
+    void setCollapsed (bool);
+    bool isCollapsed() const { return collapsed; }
+    std::function<void()> onSelect;
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; }
+    void filesDropped (const juce::StringArray& files, int, int) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+
+private:
+    void chooseFile();
+    void setFocus (int page);
+    MeltdeckProcessor& proc;
+    int deck;
+public:
+    // Effect pages: the tab row toggles an effect and shows its controls below
+    enum Page { pgLoop = 0, pgRepeat, pgStutter, pgChop, pgGlitch, pgTime, pgSeq, pgPads, pgKit, pgMore, numPages };
+    int getFocus() const { return focus; }
+    juce::Rectangle<int> getWaveBoundsInParent() const { return wave.getBounds(); }
+    juce::Rectangle<int> getPageBoundsInParent() const { return pageArea; }
+private:
+    int focus = pgChop;
+    juce::Rectangle<int> pageArea;
+    juce::OwnedArray<ParamControl> sideToggles, mixKnobs;
+    juce::OwnedArray<juce::TextButton> tabs;     // view only: lit while that effect is on, underlined while shown
+    std::atomic<float>* tabParam[numPages] {};
+    juce::TextButton moreTab { "MORE" };
+    juce::OwnedArray<ParamControl> pageCtrls[numPages];
+    juce::String pageHelp[numPages];
+    juce::Label helpLabel;
+    std::unique_ptr<SeqStrip> seqStrip;
+    std::unique_ptr<DeckLaneGrid> seqGrid;
+    std::unique_ptr<KitPage> kitPage;
+    juce::TextButton seqClear { "CLEAR" };
+    std::unique_ptr<ParamControl> muteBtn, soloBtn, armBtn, stretchBox;
+    juce::Colour col;
+    juce::Label title, info, trackTitle, trackArtist, stemStatus;
+    ArtView art;
+    Scope scope;
+    juce::TextButton loadBtn { "LOAD" }, stemsBtn { "STEMS" }, gridBtn { "GRID" };
+    BigBpm bpm;
+    Knob zoomKnob;
+    juce::Label zoomLabel;
+    ActionButton playBtn, stopBtn;
+    Waveform wave;
+    juce::OwnedArray<CuePad> pads;
+    juce::OwnedArray<ParamControl> stemKnobs, stemMutes;
+    std::unique_ptr<juce::FileChooser> chooser;
+    bool dragOver = false;
+    bool collapsed = false;
+    VisScreen vis;
+public:
+    RouteJack outJack;                    // where this deck's output goes: master or another deck (daisy chain)
+    DragOut takeDrag { juce::Colours::white, "TAKE" };
+private:
+    void layoutCard (juce::Rectangle<int>);
+    void layoutOpen (juce::Rectangle<int>);
+};
+
+// One FX rack unit: name/on, target buttons (M = master bus, 1-4 = deck inserts, any combination),
+// its knobs, and a 16-step lane that gates it when SEQ is on.
+class FxUnit : public Plate
+{
+public:
+    FxUnit (MeltdeckProcessor&, int unitIndex, const juce::StringArray& ids, const juce::StringArray& labels, juce::Colour, const SkinState&, int seed);
+    void resized() override;
+    void paintOverChildren (juce::Graphics&) override;
+    void refresh();
+private:
+    MeltdeckProcessor& proc;
+    int unit;
+    juce::OwnedArray<ParamControl> controls, targets;
+    std::unique_ptr<ParamControl> seqBtn;
+    std::unique_ptr<SeqGrid> lane;
+    VisScreen vis;
+public:
+    RouteJack outJack;                    // drag onto a deck / the top bar to switch that target on or off
+    void toggleTarget (int t) { if (auto* b = targets[t]->getButton()) b->triggerClick(); }
+};
+
+// Squash: 3-band compressor + clipper on the master bus (after the master inserts)
+class SquashUnit : public Plate
+{
+public:
+    SquashUnit (MeltdeckProcessor&, const SkinState&);
+    void resized() override;
+    void paintOverChildren (juce::Graphics&) override;
+private:
+    MeltdeckProcessor& proc;
+    juce::OwnedArray<ParamControl> controls;
+};
+
+class TopPlate : public Plate
+{
+public:
+    TopPlate (const SkinState& s, MeltdeckProcessor& p) : Plate (s, learn, 99), proc (p) {}
+    void paintOverChildren (juce::Graphics&) override;
+private:
+    MeltdeckProcessor& proc;
+};
+
+// Everything lives on this fixed-size board; the editor scales it to fit the window and shakes it on sub hits.
+class Board : public juce::Component
+{
+public:
+    explicit Board (const SkinState& s) : skin (s) {}
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    std::function<void (juce::Graphics&)> overlay;   // routing cables
+private:
+    const SkinState& skin;
+};
+} // namespace ui
+
+class MeltdeckEditor : public juce::AudioProcessorEditor, private juce::Timer
+{
+public:
+    explicit MeltdeckEditor (MeltdeckProcessor&);
+    ~MeltdeckEditor() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    // Laptop keyboard as pads (KEYS on): left/right 4x4 key grids, see Params::keyLeft / keyRight
+    bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
+    void focusLost (FocusChangeType) override { releaseAllKeys(); }
+
+    static constexpr int designW = 1580, designH = 1070;
+
+private:
+    void timerCallback() override;
+    void openAudioSetup();
+    void showFilesMenu();
+    void updateMeltdown (float dt, double now);
+    void trackActivity (float dt);
+    void applySkin();
+    struct Watched { ui::ParamControl* pc; ui::Plate* plate; float last; };
+    std::vector<Watched> watched;
+    void layoutBoard();
+    void setStackFocus (int deck, bool animate);
+    int stackFocus = 0;
+    juce::Rectangle<int> deckArea;
+    void applyBoardTransform();
+    void releaseAllKeys();
+    bool keysOn() const { return keysBtn.getToggleState(); }
+    int heldKeyCode[32] {};       // keyboard key code held per pad key (0 = up)
+
+    MeltdeckProcessor& proc;
+    ui::LookAndFeel lnf;
+    ui::SkinState skin;
+    ui::Board board { skin };
+    ui::TopPlate topPlate { skin, proc };
+    juce::OwnedArray<ui::DeckStrip> strips;
+    juce::OwnedArray<ui::FxUnit> fxUnits;
+    std::unique_ptr<ui::SquashUnit> squashUnit;
+    ui::DragOut masterDrag { juce::Colour (0xffc4ff4a), "MASTER" };
+    // pickwhip
+    void wire (bool fromFx, int index, juce::Point<int> screenPos, bool released);
+    void drawCables (juce::Graphics&);
+    bool wireLive = false, wireFx = false;
+    int wireSrc = -1;
+    juce::Point<float> wireEnd;
+    juce::String cableKey;
+    juce::OwnedArray<ui::ParamControl> topControls;
+    juce::TextButton learnBtn { "MIDI LEARN" }, clearMapBtn { "CLEAR MAP" }, virtBtn { "VIRTUAL OUT" }, setupBtn { "AUDIO I/O" },
+        folderBtn { "MENU" }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
+        keysBtn { "KEYS" };
+    juce::ComboBox skinBox;
+    juce::Label status, recStatus, takeStatus;
+    ui::Scope masterScope;
+    ui::BigBpm masterBpm;
+    ui::InputMeter inMeter;
+    juce::TooltipWindow tooltips { this, 700 };   // shows the hover help on knobs and buttons
+    int lastLearned = -1, lastHit = 0;
+    juce::Point<float> shakeOffset;
+    float shakeRot = 0.f;
+    double lastTime = 0.0;
+    long long lastPulseBeat[Params::numDecks] {}, lastUnitBeat[Params::numFx] {};
+};

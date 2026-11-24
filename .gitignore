@@ -1,0 +1,8 @@
+build/
+build-test/
+build*/
+build_config.log
+.DS_Store
+*.mlpackage
+Recordings/
+__pycache__/

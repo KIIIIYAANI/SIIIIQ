@@ -1,0 +1,1192 @@
+// Headless test: load a track, separate stems, play through the engine, check stem muting, snapshot the UI.
+#include "../Source/PluginProcessor.h"
+#include "../Source/PluginEditor.h"
+
+static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+static double sinePhase = 0.0;
+static bool feedSine = false;
+
+static double rms (MeltdeckProcessor& p, int blocks)
+{
+    juce::AudioBuffer<float> buf (2, 512);
+    juce::MidiBuffer midi;
+    double sum = 0; long n = 0; bool bad = false;
+    for (int b = 0; b < blocks; ++b)
+    {
+        buf.clear();
+        if (feedSine)   // simulate a mic / audio-interface input
+            for (int i = 0; i < 512; ++i)
+            {
+                const float v = 0.3f * (float) std::sin (sinePhase);
+                sinePhase += juce::MathConstants<double>::twoPi * 440.0 / 44100.0;
+                buf.setSample (0, i, v); buf.setSample (1, i, v);
+            }
+        p.processBlock (buf, midi);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < 512; ++i) { const float v = buf.getSample (c, i); if (! std::isfinite (v)) bad = true; sum += v * v; ++n; }
+    }
+    if (bad) std::cout << "  !! NaN/Inf in output\n";
+    return std::sqrt (sum / (double) juce::jmax (1L, n));
+}
+
+// Fraction of output samples that are (near) silent: the gate's off-steps show up here
+static double silentFraction (MeltdeckProcessor& p, int blocks)
+{
+    juce::AudioBuffer<float> buf (2, 512);
+    juce::MidiBuffer midi;
+    long quiet = 0, n = 0;
+    for (int b = 0; b < blocks; ++b)
+    {
+        buf.clear();
+        p.processBlock (buf, midi);
+        for (int i = 0; i < 512; ++i, ++n)
+            if (std::abs (buf.getSample (0, i)) < 1.0e-4f && std::abs (buf.getSample (1, i)) < 1.0e-4f) ++quiet;
+    }
+    return (double) quiet / (double) juce::jmax (1L, n);
+}
+
+static void setParam (MeltdeckProcessor& p, const juce::String& id, float plain)
+{
+    auto* prm = p.apvts.getParameter (id);
+    prm->setValueNotifyingHost (prm->convertTo0to1 (plain));
+}
+
+// old-style 16-step lane pattern (bit n = step n) into the deck's sequencer
+static void setMask (Deck& d, int lane, uint32_t mask)
+{
+    for (int st = 0; st < Params::maxSeqSteps; ++st) d.seqLit[lane][st].store (st < 16 ? (uint8_t) ((mask >> st) & 1u) : 0);
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    if (argc >= 3 && juce::String (argv[1]) == "beatfit")
+    {
+        // How well does the detected grid sit on a real track? Offset of the attacks nearest each grid beat, per 20 s.
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (juce::String::fromUTF8 (argv[2]))));
+        if (r == nullptr) { std::cout << "can't read\n"; return 1; }
+        SampleData sd;
+        sd.sampleRate = r->sampleRate;
+        const int len = (int) juce::jmin ((juce::int64) (r->sampleRate * 600), r->lengthInSamples);
+        sd.buffer.setSize (2, len);
+        r->read (&sd.buffer, 0, len, 0, true, true);
+        sd.computePeaks();
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        sd.detectBeats();
+        if (argc >= 4 && juce::String (argv[3]) == "linear" && ! sd.beatMap.empty())
+        {   // compare: one straight grid fitted through the map
+            const auto& m = sd.beatMap; const double n = (double) m.size();
+            double sx = 0, sy = 0, sxx = 0, sxy = 0;
+            for (size_t i = 0; i < m.size(); ++i) { sx += (double) i; sy += m[i]; sxx += (double) i * i; sxy += i * m[i]; }
+            const double slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+            sd.detectedAnchor = (sy - slope * sx) / n; sd.detectedBpm = 60.0 * sd.sampleRate / slope; sd.beatMap.clear();
+        }
+        std::cout << "bpm " << sd.detectedBpm << "  anchor " << sd.detectedAnchor / sd.sampleRate << " s  conf " << sd.beatConfidence
+                  << "  (" << (juce::Time::getMillisecondCounterHiRes() - t0) << " ms)";
+        if (! sd.beatMap.empty()) std::cout << "  beat map: " << sd.beatMap.size() << " beats";
+        std::cout << "\n";
+        const double seg = 20.0 * sd.sampleRate;
+        for (double s0 = 0; s0 < len; s0 += seg)
+        {
+            std::vector<double> offs;
+            for (double k = std::ceil (sd.posToBeat (s0)); sd.beatToPos (k) < juce::jmin ((double) len, s0 + seg); k += 1.0)
+            {
+                const double gb = sd.beatToPos (k);
+                const double o = sd.nearestOnset (gb);
+                if (std::abs (o - gb) < 0.06 * sd.sampleRate) offs.push_back ((o - gb) / sd.sampleRate * 1000.0);
+            }
+            if (offs.size() < 4) { std::cout << "  " << (int) (s0 / sd.sampleRate) << "s: (few attacks)\n"; continue; }
+            std::sort (offs.begin(), offs.end());
+            std::cout << "  " << (int) (s0 / sd.sampleRate) << "s: median " << offs[offs.size() / 2] << " ms  (" << offs.size() << " beats with attacks)\n";
+        }
+        return 0;
+    }
+    if (argc >= 4 && juce::String (argv[1]) == "stemparity")
+    {
+        // Native stem engine on its own: separate a file, time it, write the stems for comparison with Demucs
+        juce::ScopedJuceInitialiser_GUI gui;
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (juce::String::fromUTF8 (argv[2]))));
+        if (r == nullptr) { std::cout << "can't read\n"; return 1; }
+        SampleData sd;
+        sd.sampleRate = r->sampleRate;
+        sd.buffer.setSize (2, (int) r->lengthInSamples);
+        r->read (&sd.buffer, 0, (int) r->lengthInSamples, 0, true, true);
+        sd.computePeaks();
+        sd.prepareProgressiveStems();
+        StemEngine eng; juce::String err;
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        int firstReadyMs = -1;
+        const double startPos = argc >= 5 ? juce::String (argv[4]).getDoubleValue() * sd.length() : 0.0;
+        const bool ok = eng.separate (sd, [&] { return startPos; }, [] { return false; },
+            [&] (float) { if (firstReadyMs < 0 && sd.stemReadyAt (startPos)) firstReadyMs = (int) (juce::Time::getMillisecondCounterHiRes() - t0); }, err);
+        const double secs = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+        std::cout << (ok ? "OK" : ("FAIL " + err).toStdString()) << "  track " << sd.length() / sd.sampleRate << " s  took " << secs
+                  << " s  (" << (sd.length() / sd.sampleRate) / secs << "x real time)  stems at playhead after " << firstReadyMs << " ms\n";
+        const juce::File out (juce::String::fromUTF8 (argv[3]));
+        out.createDirectory();
+        const char* names[] { "vocals.wav", "drums.wav", "bass.wav", "music.wav" };
+        juce::WavAudioFormat wav;
+        for (int i = 0; i < 4; ++i)
+        {
+            auto f = out.getChildFile (names[i]); f.deleteFile();
+            std::unique_ptr<juce::FileOutputStream> os (f.createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), sd.sampleRate, 2, 32, {}, 0));
+            os.release();
+            w->writeFromAudioSampleBuffer (sd.stems[(size_t) i], 0, sd.length());
+        }
+        return ok ? 0 : 1;
+    }
+    if (argc < 3) { std::cout << "usage: MeltdeckTest <audio file> <snapshot.png> [noStems]\n"; return 1; }
+    const juce::File file (juce::String::fromUTF8 (argv[1]));
+    const juce::File png (juce::String::fromUTF8 (argv[2]));
+    const bool doStems = argc < 4;
+    int failures = 0;
+    auto check = [&] (bool ok, const juce::String& what) { std::cout << (ok ? "  PASS " : "  FAIL ") << what << "\n"; if (! ok) ++failures; };
+
+    MeltdeckProcessor proc;
+    proc.setPlayConfigDetails (2, 2, 44100.0, 512);
+    proc.prepareToPlay (44100.0, 512);
+
+    check (proc.loadFile (0, file), "load " + file.getFileName());
+    std::cout << "  detected " << proc.apvts.getRawParameterValue (Params::d (0, "sbpm"))->load() << " BPM, first downbeat at "
+              << proc.getDeck (0).gridAnchor.load() / 44100.0 << " s, confidence " << proc.getDeck (0).getSampleForGui()->beatConfidence << "\n";
+    proc.loadFile (1, file);
+    auto s = proc.getDeck (0).getSampleForGui();
+    std::cout << "  title='" << s->info.title << "' artist='" << s->info.artist << "' art=" << (s->info.artwork.isValid() ? "yes" : "no") << "\n";
+
+    setParam (proc, Params::d (0, "wrap"), 1.f);   // keep the 40 s test clip looping for the long tests
+    proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+    const double base = rms (proc, 200);
+    check (base > 0.001, "deck plays (rms " + juce::String (base, 4) + ")");
+
+    proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.5);
+    rms (proc, 1);
+    const double pos = proc.getDeck (0).uiPos.load() / s->length();
+    check (std::abs (pos - 0.5) < 0.05, "seek to 50% (at " + juce::String (pos, 3) + ")");
+
+    if (doStems)
+    {
+        const auto t0 = juce::Time::getMillisecondCounter();
+        proc.requestStems (0);
+        while (proc.getStemSeparator().getState (0) != StemSeparator::done && proc.getStemSeparator().getState (0) != StemSeparator::failed
+               && juce::Time::getMillisecondCounter() - t0 < 900000)
+            pump (200);
+        pump (300);
+        std::cout << "  separation: " << proc.getStemSeparator().getMessage (0) << " in " << (juce::Time::getMillisecondCounter() - t0) / 1000.0 << "s\n";
+        auto st = proc.getDeck (0).getSampleForGui();
+        check (st->hasStems, "deck 0 has stems after separation");
+        if (st->hasStems)
+        {
+            double e[4];
+            for (int k = 0; k < 4; ++k) e[k] = st->stems[(size_t) k].getRMSLevel (0, 0, st->length());
+            std::cout << "  stem rms vox/drm/bass/mus: " << e[0] << " " << e[1] << " " << e[2] << " " << e[3] << "\n";
+            proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);
+            const double full = rms (proc, 150);
+            for (int k = 0; k < 4; ++k) setParam (proc, Params::d (0, Params::stemMuteIDs[k]), k == 0 ? 0.f : 1.f);
+            proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);
+            const double voxOnly = rms (proc, 150);
+            for (int k = 0; k < 4; ++k) setParam (proc, Params::d (0, Params::stemMuteIDs[k]), 1.f);
+            rms (proc, 20);
+            const double none = rms (proc, 100);
+            for (int k = 0; k < 4; ++k) setParam (proc, Params::d (0, Params::stemMuteIDs[k]), 0.f);
+            check (voxOnly < full * 0.95 && voxOnly > 0.0, "vocals-only differs from full mix (" + juce::String (voxOnly, 4) + " vs " + juce::String (full, 4) + ")");
+            check (none < 0.002, "all stems muted = silence (rms " + juce::String (none, 5) + ")");
+            check (StemSeparator::isCached (file), "stems cached on disk");
+        }
+    }
+
+    // ---- Recording ----
+    auto record = [&] (int source, double seconds, bool sine) -> juce::File
+    {
+        setParam (proc, "recSource", (float) source);
+        setParam (proc, "recQuant", 0.f);
+        setParam (proc, "recFormat", 0.f);
+        setParam (proc, "recTarget", 3.f);
+        proc.lastRecordedFile = {};
+        feedSine = sine;
+        setParam (proc, "rec", 1.f);
+        const int blocks = (int) (seconds * 44100.0 / 512.0);
+        for (int b = 0; b < blocks; b += 200) { rms (proc, juce::jmin (200, blocks - b)); pump (1); }
+        setParam (proc, "rec", 0.f);
+        for (int k = 0; k < 400 && (proc.uiRecState.load() != 0 || proc.lastRecordedFile.isEmpty()); ++k) { rms (proc, 2); pump (20); }
+        feedSine = false;
+        return juce::File (proc.lastRecordedFile);
+    };
+    auto fileStats = [&] (const juce::File& f, double& secs) -> double
+    {
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+        if (r == nullptr) { secs = 0; return 0; }
+        secs = r->lengthInSamples / r->sampleRate;
+        const int n = (int) juce::jmin<juce::int64> (r->lengthInSamples, 44100 * 20);
+        juce::AudioBuffer<float> b (2, n);
+        r->read (&b, 0, n, r->lengthInSamples - n, true, true);
+        return b.getRMSLevel (0, 0, n);
+    };
+    {
+        double secs = 0;
+        auto f1 = record (2, 2.0, false);
+        const double r1 = fileStats (f1, secs);
+        check (f1.existsAsFile() && r1 > 0.001, "record master (resample): " + f1.getFileName() + " rms " + juce::String (r1, 4) + ", " + juce::String (secs, 2) + "s");
+        auto f2 = record (0, 2.0, true);
+        const double r2 = fileStats (f2, secs);
+        check (f2.existsAsFile() && r2 > 0.1, "record input (440 Hz test tone): rms " + juce::String (r2, 4) + ", " + juce::String (secs, 2) + "s");
+        auto f3 = record (2, 150.0, false);
+        const double r3 = fileStats (f3, secs);
+        check (secs > 149.0 && r3 > 0.0005, "record past 2 minutes: " + juce::String (secs, 1) + "s, rms " + juce::String (r3, 4));
+        check (proc.getDeck (3).getSampleForGui() != nullptr, "take loaded into target deck 4");
+        for (auto& f : { f1, f2, f3 }) f.deleteFile();
+    }
+
+    // ---- Filters ----
+    {
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);
+        const double dry = rms (proc, 100);
+        setParam (proc, Params::d (0, "filter"), 0.95f);    // high pass, near the top
+        rms (proc, 20);
+        const double hp = rms (proc, 100);
+        setParam (proc, Params::d (0, "filter"), -0.85f);   // low pass, low
+        rms (proc, 20);
+        const double lp = rms (proc, 100);
+        setParam (proc, Params::d (0, "filter"), 0.f);
+        check (hp < dry * 0.6 && lp < dry * 0.95, "DJ filter: HP / LP cut level (" + juce::String (hp, 4) + " / " + juce::String (lp, 4) + " vs " + juce::String (dry, 4) + ")");
+    }
+
+    // ---- Quantised jump keeps phase with the master clock ----
+    {
+        setParam (proc, Params::d (0, "quant"), 1.f);
+        setParam (proc, Params::d (0, "jumpQ"), 4.f);   // 1 bar
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.61);
+        rms (proc, 1);
+        auto st = proc.getDeck (0).getSampleForGui();
+        const double spb = st->sampleRate * 60.0 / proc.apvts.getRawParameterValue (Params::d (0, "sbpm"))->load();
+        const double deckBeat = std::fmod ((proc.getDeck (0).uiPos.load() - proc.getDeck (0).gridAnchor.load()) / spb, 4.0);
+        const double masterBeat = std::fmod (proc.uiBeat.load() + 512.0 * proc.uiBpm.load() / 60.0 / 44100.0, 4.0);
+        double diff = std::abs (deckBeat - masterBeat); diff = juce::jmin (diff, 4.0 - diff);
+        check (diff < 0.05, "quantised seek lands in phase (deck " + juce::String (deckBeat, 3) + " vs master " + juce::String (masterBeat, 3) + " beats)");
+    }
+
+    // ---- Chop window ----
+    {
+        setParam (proc, Params::d (0, "chop"), 1.f);
+        rms (proc, 50);
+        const double cs = proc.getDeck (0).uiChopStart.load(), ce = proc.getDeck (0).uiChopEnd.load();
+        check (ce > cs && cs > -1.0, "chop window reported around playhead");
+        setParam (proc, Params::d (0, "chop"), 0.f);
+    }
+
+    // FX smoke test: every master effect on at once must stay finite and bounded
+    for (auto id : { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on" }) setParam (proc, id, 1.f);
+    for (auto id : { "repeat", "glitch", "tdist", "keylock" }) setParam (proc, Params::d (0, id), 1.f);
+    const double fxr = rms (proc, 300);
+    check (fxr > 0.0005 && fxr < 1.0, "all FX on: output sane (rms " + juce::String (fxr, 4) + ")");
+    for (auto id : { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on" }) setParam (proc, id, 0.f);
+    for (auto id : { "repeat", "glitch", "tdist", "keylock" }) setParam (proc, Params::d (0, id), 0.f);
+
+    // FX targets: the gate on the master bus, as an insert on deck 1, on deck 2 only, and on several at once
+    {
+        auto tgt = [&] (int t, bool on) { setParam (proc, Params::targetID (2, t), on ? 1.f : 0.f); };
+        setParam (proc, "gt_pat", 0.f); setParam (proc, "gt_depth", 1.f); setParam (proc, "gt_rate", 0.5f);
+        setParam (proc, "gt_on", 1.f);
+        tgt (0, true); rms (proc, 700);   // let the previous test's reverb / delay tails die away first
+        const double master = silentFraction (proc, 200);
+        tgt (0, false); tgt (1, true); rms (proc, 20);
+        const double onDeck = silentFraction (proc, 200);
+        tgt (1, false); tgt (2, true); rms (proc, 20);
+        const double otherDeck = silentFraction (proc, 200);
+        tgt (1, true); rms (proc, 20);   // decks 1 and 2 at once
+        const double both = silentFraction (proc, 200);
+        std::cout << "  silent fraction: master " << master << ", deck 1 " << onDeck << ", deck 2 only " << otherDeck << ", decks 1+2 " << both << "\n";
+        check (master > 0.15, "gate targeted at Master gates the mix");
+        check (onDeck > 0.15, "gate targeted at deck 1 gates deck 1");
+        check (otherDeck < 0.1, "gate targeted at deck 2 leaves deck 1 alone");
+        check (both > 0.15, "a unit can target several decks at once");
+        // FX lane: sequenced with no steps lit = never on; all lit = gating again
+        tgt (2, false);
+        setParam (proc, Params::fxSeqID (2), 1.f);
+        proc.fxSeqMask[2].store (0); rms (proc, 20);
+        const double none = silentFraction (proc, 200);
+        proc.fxSeqMask[2].store (0xffff); rms (proc, 20);
+        const double all = silentFraction (proc, 200);
+        check (none < 0.1 && all > 0.15, "FX step lane gates the unit (" + juce::String (none, 2) + " / " + juce::String (all, 2) + ")");
+        setParam (proc, Params::fxSeqID (2), 0.f);
+        setParam (proc, "gt_on", 0.f); tgt (1, false); tgt (0, true);
+        rms (proc, 10);
+        check (proc.getDeck (0).uiPeak.load() > 0.001f, "deck level meter reads the playing deck");
+    }
+
+    // Hot cues start exactly on their marker (quantize on: on the next beat)
+    {
+        auto& dk = proc.getDeck (0);
+        setParam (proc, Params::d (0, "quant"), 1.f);
+        setParam (proc, Params::d (0, "jumpQ"), 4.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueClear, 0, 5);
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.25);
+        rms (proc, 4);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, 0, 5);   // empty pad: set marker here
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, 0, 5);
+        rms (proc, 2);
+        const double marker = dk.cues[5].load();
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.7);
+        rms (proc, 40);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, 0, 5);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, 0, 5);
+        const double before = dk.uiPos.load();
+        double landed = -1.0;
+        const double perBlock = 512.0 * 2.0;   // generous: one block at up to 2x speed
+        for (int b = 0; b < 200 && landed < 0.0; ++b)
+        {
+            rms (proc, 1);
+            const double pnow = dk.uiPos.load();
+            if (std::abs (pnow - before) > perBlock * (b + 2)) landed = pnow;
+        }
+        std::cout << "  cue marker " << marker << " landed " << landed << " (diff " << (landed - marker) << " samples)\n";
+        check (marker > 0.0 && landed >= marker - 1.0 && landed - marker < perBlock, "hot cue (quantized) starts right on its marker");
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);   // stop
+        rms (proc, 2);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, 0, 5);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, 0, 5);
+        for (int b = 0; b < 100 && ! dk.uiPlaying.load(); ++b) rms (proc, 1);   // grid lock: starts on the next beat
+        const double started = dk.uiPos.load();
+        check (dk.uiPlaying.load() && started > marker - 8192.0 && started < marker + perBlock,
+               "hot cue from stopped starts on the beat from its marker (" + juce::String (started - marker, 0) + " samples)");
+    }
+
+    // Glitch modes + telemetry for the Meltdown skin
+    {
+        auto& dk = proc.getDeck (0);
+        setParam (proc, Params::d (0, "glitch"), 1.f);
+        setParam (proc, Params::d (0, "glitchAmt"), 1.f);
+        setParam (proc, Params::d (0, "glitchMode"), 5.f);   // Dropout
+        rms (proc, 30);
+        const double drop = silentFraction (proc, 100);
+        check (drop > 0.6, "glitch mode Dropout silences the deck (" + juce::String (drop, 2) + ")");
+        const int ev0 = dk.uiEventCount.load();
+        setParam (proc, Params::d (0, "glitchMode"), 1.f);   // Stutter
+        setParam (proc, Params::d (0, "glitchGrid"), 0.125f);
+        rms (proc, 60);
+        check (dk.uiEventCount.load() > ev0 + 3 && dk.uiOverKind.load() == Deck::okStutter, "stutter glitches fire on the Glitch Rate grid and report to the UI");
+        setParam (proc, Params::d (0, "glitchMode"), 3.f);   // Oct up
+        rms (proc, 30);
+        check (dk.uiSemis.load() > 10.f, "octave-up glitch reports +12 semitones (" + juce::String (dk.uiSemis.load(), 1) + ")");
+        setParam (proc, Params::d (0, "glitchMode"), 7.f);   // Mash
+        setParam (proc, Params::d (0, "mash"), 1.f);
+        rms (proc, 10);
+        float maxMash = 0.f;
+        for (int b = 0; b < 40; ++b) { rms (proc, 1); maxMash = juce::jmax (maxMash, dk.uiMash.load()); }
+        const double mashRms = rms (proc, 60);
+        check (maxMash > 0.7f && dk.uiOverKind.load() == Deck::okMash && mashRms > 0.001 && mashRms < 1.0,
+               "data mash corrupts the glitch (mash " + juce::String (maxMash, 2) + ", rms " + juce::String (mashRms, 3) + ")");
+        check (dk.uiGlitchEnd.load() > dk.uiGlitchStart.load(), "glitch window reported (mirrors chop)");
+        setParam (proc, Params::d (0, "mash"), 0.f);
+        setParam (proc, Params::d (0, "glitch"), 0.f); setParam (proc, Params::d (0, "glitchMode"), 0.f);
+        setParam (proc, Params::d (0, "glitchGrid"), 0.25f); setParam (proc, Params::d (0, "glitchAmt"), 0.6f);
+        setParam (proc, "ds_on", 1.f); setParam (proc, "ds_drive", 1.f);
+        rms (proc, 40);
+        check (proc.fxImpact[1].load() > 0.2f, "distort impact measured (" + juce::String (proc.fxImpact[1].load(), 2) + ")");
+        setParam (proc, "ds_on", 0.f); setParam (proc, "ds_drive", 0.5f);
+        rms (proc, 200);
+        check (proc.fxImpact[1].load() < 0.05f, "impact falls back when the effect is off");
+    }
+
+    // Stutter: holds a grid slice, rolls faster, reports to the UI
+    {
+        auto& dk = proc.getDeck (0);
+        setParam (proc, Params::d (0, "stutRate"), 0.25f);
+        setParam (proc, Params::d (0, "stutRoll"), 0.f);
+        setParam (proc, Params::d (0, "stutter"), 1.f);
+        rms (proc, 4);
+        double lo = 1e18, hi = -1e18;
+        for (int b = 0; b < 60; ++b) { rms (proc, 1); lo = juce::jmin (lo, dk.uiPos.load()); hi = juce::jmax (hi, dk.uiPos.load()); }
+        auto st = dk.getSampleForGui();
+        const double slice = 0.25 * st->sampleRate * 60.0 / proc.apvts.getRawParameterValue (Params::d (0, "sbpm"))->load();
+        check (dk.uiStutter.load() && hi - lo < slice * 1.6, "stutter repeats one slice (" + juce::String ((hi - lo) / slice, 2) + " slices of travel)");
+        setParam (proc, Params::d (0, "stutter"), 0.f);
+        rms (proc, 4);
+        check (! dk.uiStutter.load(), "stutter lets go");
+    }
+
+    // Step sequencer: Glitch lane with one step of 16 (Dropout) silences ~1/16 of the time; Rev lane reverses
+    {
+        auto& dk = proc.getDeck (0);
+        dk.clearSeq (true, true);
+        setParam (proc, Params::d (0, "seq"), 1.f);
+        setParam (proc, Params::d (0, "seqRate"), 1.f);           // 1/16 notes
+        setParam (proc, Params::d (0, "glitchMode"), 5.f);        // Dropout
+        setParam (proc, Params::d (0, "glitchGrid"), 0.25f);
+        setMask (dk, Params::laneGlitch, 0x0101);              // steps 1 and 9
+        rms (proc, 40);
+        const double frac = silentFraction (proc, 600);
+        check (frac > 0.06 && frac < 0.2, "sequencer glitch lane fires only on lit steps (silent " + juce::String (frac, 3) + ", expect ~0.125)");
+        setMask (dk, Params::laneGlitch, 0);
+        setMask (dk, Params::laneRev, 0xffff);
+        rms (proc, 10);
+        check (dk.uiSpeed.load() < 0.f || dk.uiPlaying.load() == false, "sequencer rev lane plays backwards");
+        setMask (dk, Params::laneRev, 0);
+        check (dk.uiSeqStep.load() >= 0 && dk.uiSeqStep.load() < 16, "sequencer reports its playing step");
+        setParam (proc, Params::d (0, "seq"), 0.f);
+        setParam (proc, Params::d (0, "glitchMode"), 0.f);
+        rms (proc, 4);
+    }
+
+    // Grid lock: knock deck 1 off the beat with quantize off, switch quantize on, it snaps back on the master beat
+    {
+        auto& dk = proc.getDeck (0);
+        if (! dk.uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        setParam (proc, Params::d (0, "sync"), 1.f);
+        setParam (proc, Params::d (0, "quant"), 0.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.4137);
+        rms (proc, 6);
+        setParam (proc, Params::d (0, "quant"), 1.f);
+        rms (proc, 60);
+        const float e = dk.getPhaseError();
+        check (std::abs (e) < 0.02f, "grid lock holds a synced deck on the master beat (error " + juce::String (e, 4) + " beats)");
+    }
+
+    // Keylock: a 440 Hz tone with sample BPM 100 played at master 125 stays at 440 Hz; without keylock it rises to 550
+    {
+        for (int dd = 0; dd < 4; ++dd) if (proc.getDeck (dd).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, dd);
+        rms (proc, 4);
+        auto tone = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("meltdeck_tone440.wav");
+        {
+            juce::AudioBuffer<float> b (2, 44100 * 8);
+            for (int i = 0; i < b.getNumSamples(); ++i) { const float v = 0.4f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / 44100.0); b.setSample (0, i, v); b.setSample (1, i, v); }
+            tone.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (tone), 44100.0, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        check (proc.loadFile (1, tone), "load test tone");
+        setParam (proc, Params::d (1, "sbpm"), 100.f);
+        setParam (proc, Params::d (1, "sync"), 1.f);
+        setParam (proc, Params::d (1, "wrap"), 1.f);
+        setParam (proc, "hostSync", 0.f);
+        setParam (proc, "bpm", 125.f);
+        auto freqOf = [&]
+        {
+            juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi;
+            int crossings = 0; float prev = 0.f; long n = 0;
+            for (int b = 0; b < 120; ++b)
+            {
+                buf.clear(); proc.processBlock (buf, midi);
+                for (int i = 0; i < 512; ++i, ++n) { const float v = buf.getSample (0, i); if (prev <= 0.f && v > 0.f) ++crossings; prev = v; }
+            }
+            return crossings / (n / 44100.0);
+        };
+        setParam (proc, Params::d (1, "keylock"), 1.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
+        rms (proc, 30);
+        const double fk = freqOf();
+        setParam (proc, Params::d (1, "keylock"), 0.f);
+        rms (proc, 20);
+        const double fv = freqOf();
+        std::cout << "  keylock on " << fk << " Hz, off " << fv << " Hz\n";
+        check (std::abs (fk - 440.0) < 6.0, "keylock keeps pitch at tempo x1.25 (" + juce::String (fk, 1) + " Hz)");
+        check (std::abs (fv - 550.0) < 8.0, "without keylock the pitch follows the tempo (" + juce::String (fv, 1) + " Hz)");
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
+        setParam (proc, Params::d (1, "keylock"), 1.f);
+        setParam (proc, "bpm", 120.f);
+        proc.unloadDeck (1);
+        tone.deleteFile();
+        if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        rms (proc, 4);
+    }
+
+    // Beat tracking: synthetic drum patterns at off-grid tempos, starting mid-bar; plus loops staying in time
+    {
+        for (int dd = 0; dd < 4; ++dd) if (proc.getDeck (dd).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, dd);
+        auto makeBeat = [] (double bpm, double offsetSec, const juce::File& f)
+        {
+            const double sr = 44100.0, period = 60.0 / bpm * sr;
+            juce::AudioBuffer<float> b (2, (int) (sr * 40));
+            b.clear();
+            juce::Random rr (3);
+            // first hit is beat 4 of a bar (snare), so the first downbeat is one beat later
+            for (int k = 0; ; ++k)
+            {
+                const int at = (int) std::round (offsetSec * sr + k * period * 0.5);
+                if (at >= b.getNumSamples()) break;
+                const int beatInBar = ((k / 2) + 3) % 4;   // 0 = downbeat
+                const bool onBeat = (k % 2) == 0;
+                for (int i = 0; i < 9000 && at + i < b.getNumSamples(); ++i)
+                {
+                    float v = 0.f;
+                    if (onBeat && beatInBar == 0) v += 0.9f * (float) std::sin (juce::MathConstants<double>::twoPi * 55.0 * i / sr) * std::exp (-i / 3500.f);
+                    if (onBeat && beatInBar == 2) v += 0.5f * (float) std::sin (juce::MathConstants<double>::twoPi * 60.0 * i / sr) * std::exp (-i / 2500.f);
+                    if (onBeat && (beatInBar == 1 || beatInBar == 3)) v += (rr.nextFloat() * 2.f - 1.f) * 0.5f * std::exp (-i / 2000.f);
+                    v += (rr.nextFloat() * 2.f - 1.f) * 0.12f * std::exp (-i / 400.f);   // hats on every 1/8
+                    b.addSample (0, at + i, v); b.addSample (1, at + i, v);
+                }
+            }
+            f.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), sr, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            return offsetSec * sr + period;   // first downbeat
+        };
+        auto bf = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("meltdeck_beat.wav");
+        for (double bpm : { 123.4, 96.0, 141.2 })
+        {
+            const double down = makeBeat (bpm, 0.37, bf);
+            proc.loadFile (2, bf);
+            const double got = proc.apvts.getRawParameterValue (Params::d (2, "sbpm"))->load();
+            const double bar = 4.0 * 60.0 / bpm * 44100.0;
+            double da = std::fmod (proc.getDeck (2).gridAnchor.load() - down, bar);
+            if (da > bar * 0.5) da -= bar;
+            if (da < -bar * 0.5) da += bar;
+            check (std::abs (got - bpm) < 0.03, "beat tracking finds " + juce::String (bpm, 1) + " BPM (" + juce::String (got, 3) + ")");
+            check (std::abs (da) < 0.012 * 44100.0, "grid lands on the downbeat at " + juce::String (bpm, 1) + " BPM (" + juce::String (da / 44.1, 1) + " ms off)");
+        }
+
+        // a DRIFTING track (118 -> 124 BPM over 40 s, like a live drummer): the beat map follows every beat,
+        // and synced playback puts each real beat on the master beat
+        {
+            const double sr = 44100.0;
+            std::vector<double> truth;
+            for (double p = 0.41 * sr; p < sr * 40; p += 60.0 / (118.0 + 6.0 * p / (sr * 40)) * sr) truth.push_back (p);
+            juce::AudioBuffer<float> b (2, (int) (sr * 40)); b.clear();
+            juce::Random rr (5);
+            for (size_t k = 0; k < truth.size(); ++k)
+            {
+                const int at = (int) std::round (truth[k]);
+                for (int i = 0; i < 6000 && at + i < b.getNumSamples(); ++i)
+                {
+                    float v = (rr.nextFloat() * 2.f - 1.f) * 0.6f * std::exp (-i / 300.f);
+                    if (k % 4 == 1) v += 0.9f * (float) std::sin (juce::MathConstants<double>::twoPi * 55.0 * i / sr) * std::exp (-i / 3000.f);
+                    b.addSample (0, at + i, v); b.addSample (1, at + i, v);
+                }
+            }
+            bf.deleteFile();
+            { juce::WavAudioFormat wav;
+              std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (bf), sr, 2, 24, {}, 0));
+              w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); }
+            proc.loadFile (2, bf);
+            auto& dd = proc.getDeck (2);
+            auto sd = dd.getSampleForGui();
+            check (! sd->beatMap.empty() && dd.beatMapActive(), "drifting track gets a beat map (" + juce::String ((int) sd->beatMap.size()) + " beats)");
+            double worst = 0.0, sum = 0.0; int n = 0;
+            for (size_t k = 4; k + 4 < truth.size(); ++k)
+            {
+                const double gb = dd.gridPosAt (std::round (dd.gridBeatAt (truth[k])));
+                worst = juce::jmax (worst, std::abs (gb - truth[k])); sum += std::abs (gb - truth[k]); ++n;
+            }
+            check (worst < 0.004 * sr, "beat map sits on every beat of a drifting track (mean " + juce::String (sum / n / sr * 1000.0, 2) + " ms, worst " + juce::String (worst / sr * 1000.0, 2) + " ms)");
+            // play it synced at master 120: where do the hits come out, relative to the master beat?
+            setParam (proc, "bpm", 120.f);
+            setParam (proc, Params::d (2, "keylock"), 0.f);
+            setParam (proc, Params::d (2, "quant"), 1.f);
+            setParam (proc, Params::d (2, "sync"), 1.f);
+            proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 2);
+            rms (proc, 60);
+            juce::AudioBuffer<float> ob (2, 512); juce::MidiBuffer mb;
+            std::vector<double> offs;
+            float prevAbs = 0.f; int quiet = 0; long sampleN = 0, lastHitN = -100000;
+            for (int blk = 0; blk < 1500; ++blk)
+            {
+                ob.clear(); proc.processBlock (ob, mb);
+                const double beatAt0 = proc.uiBeat.load();
+                for (int i = 0; i < 512; ++i)
+                {
+                    const float a = std::abs (ob.getSample (0, i));
+                    ++sampleN;
+                    if (a > 0.1f && sampleN - lastHitN > 8000)   // a new hit (beats are ~22000 samples apart)
+                    {
+                        // walk back to where the burst starts rising (it opens below the threshold)
+                        lastHitN = sampleN;
+                        double ph = beatAt0 + i / 22050.0;
+                        ph -= std::round (ph);
+                        offs.push_back (ph * 500.0);   // beats -> ms at 120 BPM
+                    }
+                    juce::ignoreUnused (quiet);
+                    prevAbs = a;
+                }
+            }
+            juce::ignoreUnused (prevAbs);
+            double mx = 0.0, mean = 0.0;
+            for (auto o : offs) { mx = juce::jmax (mx, std::abs (o)); mean += std::abs (o); }
+            mean /= (double) std::max<size_t> (1, offs.size());
+            check (offs.size() > 20 && mean < 4.0 && mx < 10.0, "drifting track plays every beat on the master beat (" + juce::String ((int) offs.size()) + " hits, mean "
+                   + juce::String (mean, 2) + " ms, worst " + juce::String (mx, 2) + " ms)");
+            // a 1-bar loop is exactly 4 of the TRACK's beats (cuts on the music)
+            setParam (proc, Params::d (2, "loopLen"), 4.f);
+            setParam (proc, Params::d (2, "loop"), 1.f);
+            rms (proc, 4);
+            const double ls = dd.uiLoopStart.load(), ll = dd.uiLoopLen.load();
+            const double b0 = std::round (dd.gridBeatAt (ls));
+            const double trueLen = dd.gridPosAt (b0 + 4) - dd.gridPosAt (b0);
+            size_t ki = 0; for (size_t k = 0; k < truth.size(); ++k) if (std::abs (truth[k] - ls) < std::abs (truth[ki] - ls)) ki = k;
+            check (std::abs (ls - truth[ki]) < 0.004 * sr && ki + 4 < truth.size() && std::abs (ls + ll - truth[ki + 4]) < 0.004 * sr,
+                   "1-bar loop starts and ends on the track's real beats (" + juce::String ((ls - truth[ki]) / 44.1, 2) + " / "
+                   + juce::String ((ls + ll - truth[ki + 4]) / 44.1, 2) + " ms)");
+            juce::ignoreUnused (trueLen);
+            setParam (proc, Params::d (2, "loop"), 0.f);
+            proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 2);
+            rms (proc, 2);                       // let the stop land before the next test
+            makeBeat (141.2, 0.37, bf);          // back to the steady 141.2 BPM track
+            proc.loadFile (2, bf);
+        }
+
+        // loops of any length stay locked to the master clock (dotted 1/8 = 0.75 beat, at a different tempo)
+        setParam (proc, "bpm", 120.f);
+        setParam (proc, Params::d (2, "keylock"), 0.f);
+        setParam (proc, Params::d (2, "quant"), 1.f);
+        setParam (proc, Params::d (2, "wrap"), 1.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 2);
+        rms (proc, 40);
+        setParam (proc, Params::d (2, "loopLen"), 0.75f);
+        setParam (proc, Params::d (2, "loop"), 1.f);
+        rms (proc, 4);
+        auto& dk = proc.getDeck (2);
+        const double spb = 44100.0 * 60.0 / proc.apvts.getRawParameterValue (Params::d (2, "sbpm"))->load();
+        double minD = 1e9, maxD = -1e9;
+        juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi;
+        for (int b = 0; b < 200; ++b)
+        {
+            buf.clear(); proc.processBlock (buf, midi);
+            const double into = (dk.uiPos.load() - dk.uiLoopStart.load()) / spb;   // beats into the loop
+            const double mb = proc.uiBeat.load() + 512.0 / 22050.0;                // master beat at block end
+            double dph = std::fmod (into - mb, 0.75); if (dph < 0) dph += 0.75;
+            if (b > 0 && dph - minD > 0.375) dph -= 0.75;
+            if (b > 0 && maxD - dph > 0.375) dph += 0.75;
+            minD = juce::jmin (minD, dph); maxD = juce::jmax (maxD, dph);
+            if (b % 10 == 0 && std::getenv ("MD_DEBUG")) std::cout << "    blk " << b << " into " << into << " mb " << mb << " dph " << dph << " pos " << dk.uiPos.load() << " ls " << dk.uiLoopStart.load() << " ll " << dk.uiLoopLen.load() << " err " << dk.getPhaseError() << " playing " << dk.uiPlaying.load() << "\n";
+        }
+        check (maxD - minD < 0.02, "a 3/16 loop stays locked to the master beat over 200 blocks (drift " + juce::String (maxD - minD, 4) + " beats)");
+        setParam (proc, Params::d (2, "loop"), 0.f);
+        setParam (proc, Params::d (2, "keylock"), 1.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 2);
+        proc.unloadDeck (2);
+        bf.deleteFile();
+        if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        rms (proc, 4);
+    }
+
+    // Finger drumming: slices, hits with length / gate / velocity, zero added latency, MIDI and laptop keys
+    {
+        for (int dd = 0; dd < 4; ++dd) if (proc.getDeck (dd).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, dd);
+        rms (proc, 700);   // let FX tails die away
+        // a "drum loop": a hit every 1/8 note at 120 BPM (noise burst) over a steady 220 Hz tone
+        auto loopFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("meltdeck_hits.wav");
+        {
+            juce::AudioBuffer<float> b (2, 44100 * 4);
+            juce::Random rr (7);
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                const int ph = i % 11025;
+                float v = 0.2f * (float) std::sin (juce::MathConstants<double>::twoPi * 220.0 * i / 44100.0);
+                if (i >= 2205) v += (rr.nextFloat() * 2.f - 1.f) * 0.7f * std::exp (-ph / 1500.f);
+                b.setSample (0, i, v); b.setSample (1, i, v);
+            }
+            loopFile.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (loopFile), 44100.0, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        const int dk = 2;
+        check (proc.loadFile (dk, loopFile), "load drum loop");
+        auto& d = proc.getDeck (dk);
+        auto sd = d.getSampleForGui();
+        int good = 0;
+        for (auto o : sd->onsets)
+            for (int k = 1; k < 16; ++k) if (std::abs (o - k * 11025.0) < 0.006 * 44100.0) { ++good; break; }
+        check (good >= 14 && (int) sd->onsets.size() <= 17, "transients found on the hits (" + juce::String (good) + " of 15, " + juce::String ((int) sd->onsets.size()) + " onsets)");
+
+        setParam (proc, Params::d (dk, "sbpm"), 120.f);
+        d.gridAnchor.store (0.0);
+        setParam (proc, "bpm", 120.f);
+        setParam (proc, Params::d (dk, "keylock"), 1.f);
+        setParam (proc, Params::d (dk, "pads"), 1.f);
+        setParam (proc, Params::d (dk, "sliceMode"), 0.f);     // Grid
+        setParam (proc, Params::d (dk, "sliceGrid"), 0.5f);    // 1/8
+        setParam (proc, Params::d (dk, "sliceRange"), 8.f);    // 2 bars -> 16 slices
+        setParam (proc, Params::d (dk, "hitQ"), 0.f);
+        rms (proc, 2);
+        std::vector<double> sl; d.getSlicesForGui (sl);
+        check (sl.size() == 16 && std::abs (sl[3] - 3 * 11025.0) < 2.0, "grid slices are 1/8 notes from the start (slice 4 at " + juce::String (sl.size() > 3 ? sl[3] : -1.0, 0) + ")");
+
+        // play a hit and measure when the sound starts and how long it lasts
+        auto capture = [&] (int blocks, std::function<void (int, juce::MidiBuffer&)> perBlock)
+        {
+            std::vector<float> outv;
+            juce::AudioBuffer<float> buf (2, 512);
+            for (int b = 0; b < blocks; ++b)
+            {
+                juce::MidiBuffer midi;
+                if (perBlock) perBlock (b, midi);
+                buf.clear(); proc.processBlock (buf, midi);
+                for (int i = 0; i < 512; ++i) outv.push_back (std::abs (buf.getSample (0, i)));
+            }
+            return outv;
+        };
+        auto firstLoud = [] (const std::vector<float>& v, float th) { for (size_t i = 0; i < v.size(); ++i) if (v[i] > th) return (int) i; return -1; };
+        auto lastLoud  = [] (const std::vector<float>& v, float th) { for (size_t i = v.size(); i-- > 0;) if (v[i] > th) return (int) i; return -1; };
+
+        setParam (proc, Params::d (dk, "hitLen"), 2.f);   // 1/16 = 0.125 s
+        auto v1 = capture (40, [&] (int b, juce::MidiBuffer&) { if (b == 0) proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 2); });
+        const int start = firstLoud (v1, 0.02f), end = lastLoud (v1, 0.01f);
+        check (start >= 0 && start < 128, "pad hit sounds at once, keylock on (" + juce::String (start) + " samples)");
+        check (end - start > 5000 && end - start < 5900, "Length 1/16 plays 0.125 s (" + juce::String ((end - start) / 44.1, 1) + " ms)");
+        check (! d.uiPlaying.load(), "a one-shot hit leaves a stopped deck stopped");
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, dk, 2);
+
+        // Gate: sound stops when the pad is released
+        setParam (proc, Params::d (dk, "hitMode"), 1.f);
+        setParam (proc, Params::d (dk, "hitLen"), 7.f);   // 2 bars max
+        auto v2 = capture (60, [&] (int b, juce::MidiBuffer&)
+        {
+            if (b == 0) proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 1);
+            if (b == 10) proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, dk, 1);
+        });
+        const int gEnd = lastLoud (v2, 0.01f);
+        check (gEnd > 4800 && gEnd < 5120 + 600, "Gate hit stops on release (" + juce::String (gEnd / 44.1, 1) + " ms)");
+        setParam (proc, Params::d (dk, "hitMode"), 0.f);
+        setParam (proc, Params::d (dk, "hitLen"), 0.f);   // To Next
+
+        // To Next: plays exactly one slice (1/8 = 0.25 s)
+        auto v3 = capture (60, [&] (int b, juce::MidiBuffer&) { if (b == 0) proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 5); });
+        const int tn = lastLoud (v3, 0.01f) - firstLoud (v3, 0.02f);
+        check (tn > 10500 && tn < 11300, "Length To Next plays one slice (" + juce::String (tn / 44.1, 1) + " ms)");
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, dk, 5);
+
+        // MIDI velocity (channel 4 = deck 3)
+        auto peakOf = [] (const std::vector<float>& v) { float m = 0.f; for (auto x : v) m = juce::jmax (m, x); return m; };
+        const float soft = peakOf (capture (30, [&] (int b, juce::MidiBuffer& m) { if (b == 0) m.addEvent (juce::MidiMessage::noteOn (4, 36 + 3, (juce::uint8) 25), 0); }));
+        const float hard = peakOf (capture (30, [&] (int b, juce::MidiBuffer& m) { if (b == 0) m.addEvent (juce::MidiMessage::noteOn (4, 36 + 3, (juce::uint8) 127), 0); }));
+        check (soft > 0.01f && soft < hard * 0.5f, "MIDI hits follow velocity (" + juce::String (soft, 3) + " vs " + juce::String (hard, 3) + ")");
+
+        // Mono chokes, Poly layers
+        auto hitsTwice = [&] { return capture (30, [&] (int b, juce::MidiBuffer& m)
+        { if (b == 0) m.addEvent (juce::MidiMessage::noteOn (4, 36, 1.f), 0); if (b == 2) m.addEvent (juce::MidiMessage::noteOn (4, 36 + 4, 1.f), 0); }); };
+        setParam (proc, Params::d (dk, "hitVoices"), 1.f);
+        const auto poly = hitsTwice();
+        setParam (proc, Params::d (dk, "hitVoices"), 0.f);
+        const auto mono = hitsTwice();
+        check (lastLoud (mono, 0.01f) < lastLoud (poly, 0.01f) + 1 && peakOf (poly) > peakOf (mono) * 0.9f, "Mono chokes the previous hit, Poly lets it ring");
+
+        // Laptop keys: key 0 (Z) plays slice 1 of the left-key deck; MIDI-learnable as channel 16
+        setParam (proc, "keysLeft", (float) dk);
+        auto vk = capture (20, [&] (int b, juce::MidiBuffer&) { if (b == 0) proc.sendKey (0, true); if (b == 5) proc.sendKey (0, false); });
+        check (firstLoud (vk, 0.02f) >= 0 && firstLoud (vk, 0.02f) < 128 && d.uiHitSlice.load() == 0, "laptop key Z plays slice 1 on the chosen deck");
+
+        // Hit quantize: waits for the next 1/16
+        setParam (proc, Params::d (dk, "hitQ"), 2.f);
+        rms (proc, 3);
+        auto vq = capture (30, [&] (int b, juce::MidiBuffer&) { if (b == 0) proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 0); });
+        const double beatAtStart = proc.uiBeat.load() - 29 * 512 / 22050.0;   // uiBeat = start of the last block   // 120 BPM: 2 beats per second
+        const int qStart = firstLoud (vq, 0.02f);
+        const double hitBeat = beatAtStart + qStart / 22050.0;
+        const double off = std::abs (hitBeat * 4.0 - std::round (hitBeat * 4.0));
+        check (qStart >= 0 && off < 0.03, "Hit Quant 1/16 lands the hit on the grid (" + juce::String (off, 3) + " of a step off)");
+        setParam (proc, Params::d (dk, "hitQ"), 0.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, dk, 0);
+
+        // Slip: a hit on a playing, grid-locked deck mutes it briefly; the deck stays on the beat
+        setParam (proc, Params::d (dk, "sync"), 1.f);
+        setParam (proc, Params::d (dk, "quant"), 1.f);
+        setParam (proc, Params::d (dk, "wrap"), 1.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, dk);
+        rms (proc, 40);
+        setParam (proc, Params::d (dk, "hitLen"), 4.f);   // 1/4
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 7);
+        rms (proc, 60);
+        check (d.uiPlaying.load() && std::abs (d.getPhaseError()) < 0.02f, "after a hit the playing deck is still on the beat (slip, error " + juce::String (d.getPhaseError(), 4) + ")");
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, dk, 7);
+        rms (proc, 10);
+
+        // ---- Slice sequencer: each step plays a slice, on the master beat; the track itself goes quiet ----
+        {
+            // hit onsets in the output, as beat-phase offsets (ms at 120 BPM) and absolute beats
+            auto hitsIn = [&] (int blocks, std::vector<double>& offs, std::vector<double>& beats, std::function<void (int)> perBlock = {})
+            {
+                juce::AudioBuffer<float> ob (2, 512); juce::MidiBuffer mb;
+                long n = 0, last = -100000;
+                for (int blk = 0; blk < blocks; ++blk)
+                {
+                    if (perBlock) perBlock (blk);
+                    ob.clear(); proc.processBlock (ob, mb);
+                    const double b0 = proc.uiBeat.load();
+                    for (int i = 0; i < 512; ++i, ++n)
+                        if (std::abs (ob.getSample (0, i)) > 0.3f && n - last > 4000)
+                        {
+                            last = n;
+                            const double bt = b0 + i / 22050.0;
+                            beats.push_back (bt);
+                            offs.push_back ((bt - std::round (bt)) * 500.0);
+                        }
+                }
+            };
+            d.clearSeq (true, true);
+            setParam (proc, Params::d (dk, "hitLen"), 2.f);       // 1/16
+            setParam (proc, Params::d (dk, "seqRate"), 1.f);      // 1/16 steps
+            setParam (proc, Params::d (dk, "seqLen"), 0.f);       // 1 bar
+            setParam (proc, Params::d (dk, "seqTrack"), 0.f);
+            for (int st : { 0, 4, 8, 12 }) d.seqSlice[st].store (3);   // slice 3 on every beat
+            setParam (proc, Params::d (dk, "seq"), 1.f);
+            rms (proc, 20);
+            std::vector<double> offs, beats;
+            hitsIn (345, offs, beats);   // 4 s = 8 beats
+            double worst = 0.0; for (auto o : offs) worst = juce::jmax (worst, std::abs (o));
+            check (offs.size() >= 7 && offs.size() <= 9 && worst < 3.0, "slice steps play on every master beat (" + juce::String ((int) offs.size()) + " hits, worst "
+                   + juce::String (worst, 2) + " ms)");
+            // between hits the track is silent (the 220 Hz tone under the hits is gone)
+            juce::AudioBuffer<float> ob (2, 512); juce::MidiBuffer mb;
+            float between = 0.f;
+            for (int blk = 0; blk < 120; ++blk)
+            {
+                ob.clear(); proc.processBlock (ob, mb);
+                const double b0 = proc.uiBeat.load();
+                for (int i = 0; i < 512; ++i)
+                {
+                    const double ph = b0 + i / 22050.0 - std::floor (b0 + i / 22050.0);
+                    if (ph > 0.4 && ph < 0.9) between = juce::jmax (between, std::abs (ob.getSample (0, i)));
+                }
+            }
+            check (between < 0.02f, "a slice pattern replaces the track (level between hits " + juce::String (between, 4) + ")");
+            setParam (proc, Params::d (dk, "seqTrack"), 1.f);
+            rms (proc, 20);
+            between = 0.f;
+            for (int blk = 0; blk < 60; ++blk)
+            {
+                ob.clear(); proc.processBlock (ob, mb);
+                const double b0 = proc.uiBeat.load();
+                for (int i = 0; i < 512; ++i)
+                {
+                    const double ph = b0 + i / 22050.0 - std::floor (b0 + i / 22050.0);
+                    if (ph > 0.6 && ph < 0.9) between = juce::jmax (between, std::abs (ob.getSample (0, i)));
+                }
+            }
+            check (between > 0.1f, "Track Under Slices keeps the track playing (" + juce::String (between, 3) + ")");
+            setParam (proc, Params::d (dk, "seqTrack"), 0.f);
+
+            // 2-bar pattern with only the first step of bar 2 lit: one hit every 8 beats
+            d.clearSeq (true, true);
+            setParam (proc, Params::d (dk, "seqLen"), 1.f);       // 2 bars = 32 steps
+            check (d.seqSteps() == 32, "2 bars of 1/16 = 32 steps (" + juce::String (d.seqSteps()) + ")");
+            d.seqSlice[16].store (3);
+            rms (proc, 10);
+            offs.clear(); beats.clear();
+            hitsIn (1380, offs, beats);   // 16 s = 32 beats = 4 patterns
+            bool spaced = beats.size() >= 3;
+            for (size_t k = 1; k < beats.size(); ++k) spaced = spaced && std::abs (beats[k] - beats[k - 1] - 8.0) < 0.01;
+            check (beats.size() >= 3 && beats.size() <= 5 && spaced, "a 2-bar pattern repeats every 2 bars (" + juce::String ((int) beats.size()) + " hits)");
+
+            // 32 bars of 1/32 steps fit
+            setParam (proc, Params::d (dk, "seqLen"), 5.f);
+            setParam (proc, Params::d (dk, "seqRate"), 0.f);
+            check (d.seqSteps() == Params::maxSeqSteps, "32 bars of 1/32 = " + juce::String (Params::maxSeqSteps) + " steps");
+            setParam (proc, Params::d (dk, "seqRate"), 1.f);
+            setParam (proc, Params::d (dk, "seqLen"), 0.f);
+
+            // Rec pads: a pad hit while the deck plays is written into the nearest step and plays from there
+            d.clearSeq (true, true);
+            setParam (proc, Params::d (dk, "seqRec"), 1.f);
+            rms (proc, 10);
+            double hitAt = 0.0;
+            offs.clear(); beats.clear();
+            hitsIn (30, offs, beats, [&] (int blk) { if (blk == 3) { hitAt = proc.uiBeat.load() + 512 / 22050.0; proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 5); } });
+            proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, dk, 5);
+            int recStep = -1;
+            for (int st = 0; st < 16; ++st) if (d.seqSlice[st].load() == 6) recStep = st;
+            check (recStep >= 0, "Rec pads writes the hit into a step (step " + juce::String (recStep + 1) + ")");
+            setParam (proc, Params::d (dk, "seqRec"), 0.f);
+            offs.clear(); beats.clear();
+            hitsIn (190, offs, beats);   // > 1 bar
+            // it comes back a whole number of bars later, at the 1/16 nearest where it was played
+            const double back = beats.empty() ? -1.0 : std::fmod (beats[0] - std::round (hitAt * 4.0) / 4.0, 4.0);
+            check (! beats.empty() && (std::abs (back) < 0.01 || std::abs (back - 4.0) < 0.01),
+                   "the recorded step plays on the next pass, on the 1/16 where it was hit (" + juce::String (back, 3) + " beats)");
+            setParam (proc, Params::d (dk, "seq"), 0.f);
+            d.clearSeq (true, true);
+            rms (proc, 10);
+        }
+
+        // ---- Mute / solo ----
+        {
+            auto level = [&] { juce::AudioBuffer<float> ob (2, 512); juce::MidiBuffer mb; float m = 0.f;
+                               for (int k = 0; k < 20; ++k) { ob.clear(); proc.processBlock (ob, mb); m = juce::jmax (m, ob.getMagnitude (0, 0, 512)); } return m; };
+            const float on = level();
+            setParam (proc, Params::d (dk, "mute"), 1.f);
+            rms (proc, 2);
+            const float muted = level();
+            setParam (proc, Params::d (dk, "mute"), 0.f);
+            setParam (proc, Params::d (0, "solo"), 1.f);
+            rms (proc, 2);
+            const float soloOther = level();
+            setParam (proc, Params::d (dk, "solo"), 1.f);
+            rms (proc, 2);
+            const float soloBoth = level();
+            setParam (proc, Params::d (0, "solo"), 0.f); setParam (proc, Params::d (dk, "solo"), 0.f);
+            check (on > 0.1f && muted < 0.001f && soloOther < 0.001f && soloBoth > 0.1f, "mute silences a deck, solo silences the others ("
+                   + juce::String (on, 3) + " / " + juce::String (muted, 4) + " / " + juce::String (soloOther, 4) + " / " + juce::String (soloBoth, 3) + ")");
+        }
+
+        // ---- Loop scrub: slide a running loop by one beat; it stays the same length and on the master beat ----
+        {
+            setParam (proc, Params::d (dk, "loopLen"), 4.f);
+            setParam (proc, Params::d (dk, "loop"), 1.f);
+            rms (proc, 20);
+            const double ls0 = d.uiLoopStart.load(), ll0 = d.uiLoopLen.load();
+            proc.sendCommand (MeltdeckProcessor::CmdType::MoveLoop, dk, 0, ls0 > 30000.0 ? -1.0 : 1.0);
+            rms (proc, 40);
+            const double moved = (d.uiLoopStart.load() - ls0) / 22050.0;
+            check (std::abs (std::abs (moved) - 1.0) < 0.01 && std::abs (d.uiLoopLen.load() - ll0) < 2.0 && std::abs (d.getPhaseError()) < 0.02f,
+                   "dragging the loop moves it by one beat, same length, still on the beat (" + juce::String (moved, 3) + " beats, err " + juce::String (d.getPhaseError(), 4) + ")");
+            setParam (proc, Params::d (dk, "loop"), 0.f);
+        }
+
+        // ---- Take: master + an armed deck, each its own file, same length ----
+        {
+            setParam (proc, "recQuant", 0.f);
+            setParam (proc, "recFormat", 0.f);
+            setParam (proc, "takeMaster", 1.f);
+            setParam (proc, Params::d (dk, "arm"), 1.f);
+            proc.lastTakeFolder = juce::File();
+            setParam (proc, "take", 1.f);
+            rms (proc, 172);   // 2 s
+            setParam (proc, "take", 0.f);
+            for (int k = 0; k < 400 && (proc.uiTakeState.load() != 0 || proc.lastTakeFolder == juce::File()); ++k) { rms (proc, 2); pump (20); }
+            auto folder = proc.lastTakeFolder;
+            auto mf = folder.getChildFile ("Master.wav"), df = folder.getChildFile ("Deck " + juce::String (dk + 1) + ".wav");
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> mr (fm.createReaderFor (mf)), dr (fm.createReaderFor (df));
+            const bool both = mr != nullptr && dr != nullptr;
+            float dl = 0.f;
+            if (both) { juce::AudioBuffer<float> b (2, (int) dr->lengthInSamples); dr->read (&b, 0, b.getNumSamples(), 0, true, true); dl = b.getMagnitude (0, 0, b.getNumSamples()); }
+            check (both && mr->lengthInSamples == dr->lengthInSamples && std::abs (mr->lengthInSamples - 88064) < 2048 && dl > 0.1f && proc.lastTakeFiles.size() == 2,
+                   "a take writes Master.wav + the armed deck, sample-aligned (" + juce::String (both ? (int) mr->lengthInSamples : -1) + " / "
+                   + juce::String (both ? (int) dr->lengthInSamples : -1) + " samples, " + juce::String (proc.lastTakeFiles.size()) + " files)");
+            mr.reset(); dr.reset();
+            folder.deleteRecursively();
+            setParam (proc, Params::d (dk, "arm"), 0.f);
+        }
+
+        // ---- Time stretch: 1/2x plays the deck at half speed, still on the beat ----
+        {
+            setParam (proc, Params::d (dk, "stretch"), 1.f);   // 1/2x
+            rms (proc, 80);
+            const double p0 = d.uiPos.load();
+            rms (proc, 86);   // 1 s
+            double moved = d.uiPos.load() - p0; if (moved < 0) moved += d.getSampleForGui()->length();
+            check (std::abs (moved / 22050.0 - 1.0) < 0.05 && std::abs (d.getPhaseError()) < 0.03f,
+                   "stretch 1/2x plays at half speed, still grid-locked (" + juce::String (moved / 44100.0, 3) + " s of audio per s, err " + juce::String (d.getPhaseError(), 4) + ")");
+            setParam (proc, Params::d (dk, "stretch"), 3.f);
+            rms (proc, 20);
+        }
+
+        // ---- Slices: Range / Space ----
+        {
+            setParam (proc, Params::d (dk, "sliceMode"), 0.f);
+            setParam (proc, Params::d (dk, "sliceRange"), 4.f);
+            setParam (proc, Params::d (dk, "sliceGrid"), 0.5f);
+            std::vector<double> gs; d.getSlicesForGui (gs);
+            check (gs.size() == 8 && d.sliceCount() == 8, "Grid slices = Range / Space (1 bar / 1/8 = " + juce::String ((int) gs.size()) + ")");
+            setParam (proc, Params::d (dk, "sliceMode"), 1.f);
+            setParam (proc, Params::d (dk, "sliceGrid"), 1.f);   // transients at least a beat apart
+            std::vector<double> ts; d.getSlicesForGui (ts);
+            bool apart = ts.size() >= 2;
+            for (size_t k = 1; k < ts.size(); ++k) apart = apart && ts[k] - ts[k - 1] >= 22050.0 - 2.0;
+            check (apart && ts.size() <= 4, "transient slices stay Space apart within Range (" + juce::String ((int) ts.size()) + " in 1 bar, 1 beat apart)");
+            setParam (proc, Params::d (dk, "sliceMode"), 0.f);
+            setParam (proc, Params::d (dk, "sliceRange"), 8.f);
+            setParam (proc, Params::d (dk, "sliceGrid"), 0.5f);
+        }
+
+        // ---- Transient slices snap to the 1/16 grid ----
+        {
+            setParam (proc, Params::d (dk, "sliceMode"), 1.f);
+            setParam (proc, Params::d (dk, "sliceSnap"), 1.f);
+            std::vector<double> ts; d.getSlicesForGui (ts);
+            double worst = 0.0; int n = 0;
+            for (auto p : ts) if (p >= 0.0) { worst = juce::jmax (worst, std::abs (p / 5512.5 - std::round (p / 5512.5))); ++n; }
+            check (n >= 8 && worst < 0.002, "transient slices start on the 1/16 grid (" + juce::String (n) + " slices, worst " + juce::String (worst * 125.0, 2) + " ms)");
+            setParam (proc, Params::d (dk, "sliceMode"), 0.f);
+        }
+
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, dk);
+        rms (proc, 60);
+        {
+            // a stretched hit: 1/16 at 1/2x lasts twice as long, pitch kept (keylock on)
+            setParam (proc, Params::d (dk, "stretch"), 1.f);
+            setParam (proc, Params::d (dk, "hitLen"), 2.f);
+            auto vs = capture (60, [&] (int b, juce::MidiBuffer&) { if (b == 0) proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 2); });
+            proc.sendCommand (MeltdeckProcessor::CmdType::CueUp, dk, 2);
+            const int s0 = firstLoud (vs, 0.02f), s1 = lastLoud (vs, 0.01f);
+            check (s0 >= 0 && s0 < 128 && s1 - s0 > 10500 && s1 - s0 < 11700, "a hit on a 1/2x deck is stretched to twice the length, starting at once ("
+                   + juce::String ((s1 - s0) / 44.1, 1) + " ms)");
+            setParam (proc, Params::d (dk, "stretch"), 3.f);
+        }
+        setParam (proc, Params::d (dk, "pads"), 0.f); setParam (proc, Params::d (dk, "hitLen"), 0.f);
+        setParam (proc, "keysLeft", 0.f);
+        proc.unloadDeck (dk);
+        loopFile.deleteFile();
+        if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        rms (proc, 4);
+    }
+
+    // Stem auto-delete: an old stamped folder goes, a fresh one stays (uses the user's current setting)
+    {
+        const int hours = StemSeparator::getRetentionHours();
+        auto root = StemSeparator::stemsRoot();
+        auto oldDir = root.getChildFile ("zz_meltdeck_selftest_old"), newDir = root.getChildFile ("zz_meltdeck_selftest_new");
+        oldDir.createDirectory(); newDir.createDirectory();
+        oldDir.getChildFile (".meltdeck_created").replaceWithText (juce::String (juce::Time::currentTimeMillis() - (juce::int64) 49 * 3600 * 1000));
+        newDir.getChildFile (".meltdeck_created").replaceWithText (juce::String (juce::Time::currentTimeMillis()));
+        StemSeparator::cleanupExpired();
+        if (hours > 0) check (! oldDir.exists(), "stems older than " + juce::String (hours) + " h are deleted");
+        else           check (oldDir.exists(), "retention 'never' keeps old stems");
+        check (newDir.exists(), "fresh stems are kept");
+        oldDir.deleteRecursively(); newDir.deleteRecursively();
+        check (StemSeparator::getRetentionHours() == hours, "retention setting unchanged by test");
+    }
+
+    // ---- Breakdown kit, routing, Squash ----
+    {
+        std::cout << "Breakdown / routing / squash\n";
+        proc.loadFile (0, file);
+        for (int d = 1; d < Params::numDecks; ++d) setParam (proc, Params::d (d, "mute"), 1.f);
+        auto& kit = proc.getKit (0);
+        for (int i = 0; i < 600 && ! (kit.uiState.load() == 2 && kit.analysedFrom == proc.getDeck (0).getSampleForGui()); ++i) pump (25);
+        check (kit.uiState.load() == 2 && kit.getKitForGui() != nullptr, "breakdown runs by itself when a track loads");
+        int rowsWithHits = 0, hits = 0, lit = 0;
+        if (auto k = kit.getKitForGui())
+            for (int r = 0; r < bd::numRows; ++r)
+            {
+                rowsWithHits += k->rows[r].empty() ? 0 : 1; hits += (int) k->rows[r].size();
+                std::cout << "    " << bd::rowNames[r] << ": " << k->rows[r].size() << " hits";
+                if (! k->rows[r].empty()) std::cout << " (" << k->rows[r][0].name << ")";
+                std::cout << "\n";
+            }
+        for (auto& r : kit.pat) for (auto& st : r) lit += st.load() != 0 ? 1 : 0;
+        check (rowsWithHits >= 2 && hits >= 4, "breakdown finds labelled hits on several rows (" + juce::String (rowsWithHits) + " rows, " + juce::String (hits) + " hits)");
+        check (lit > 0, "the default pattern is the track's own groove (" + juce::String (lit) + " steps)");
+
+        if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        rms (proc, 4);
+        setParam (proc, Params::d (0, "kit"), 1.f);
+        rms (proc, 20);
+        const double kitLevel = rms (proc, 60);
+        check (kitLevel > 1.0e-3, "kit plays its pattern (rms " + juce::String (kitLevel, 4) + ")");
+        // the kit replaces the track: an empty pattern is (near) silent
+        std::vector<int8_t> saved;
+        for (auto& r : kit.pat) for (auto& st : r) saved.push_back (st.load());
+        kit.clearPattern();
+        rms (proc, 60);
+        const double empty = rms (proc, 40);
+        check (empty < kitLevel * 0.1, "kit replaces the track (empty pattern rms " + juce::String (empty, 5) + ")");
+        setParam (proc, Params::d (0, "kitTrack"), 1.f);
+        const double under = rms (proc, 40);
+        check (under > empty * 4.0 + 1.0e-4, "Track On keeps the track under the kit");
+        setParam (proc, Params::d (0, "kitTrack"), 0.f);
+        { size_t q = 0; for (auto& r : kit.pat) for (auto& st : r) st.store (saved[q++]); }
+        // dice changes the part but keeps hits valid
+        juce::Random rnd (7);
+        for (int r = 0; r < bd::numRows; ++r) kit.randomizeRow (r, proc.kitSteps (0), rnd);
+        bool valid = true; int diced = 0;
+        if (auto k = kit.getKitForGui())
+            for (int r = 0; r < bd::numRows; ++r)
+                for (auto& st : kit.pat[r]) { const int v = st.load(); diced += v != 0; valid &= v >= 0 && v <= (int) k->rows[r].size(); }
+        check (valid && diced > 0, "dice rolls a part from each row's own hits");
+        // drag-out: exactly the pattern length at the master tempo
+        auto wav = proc.renderKitToFile (0, (1 << bd::numRows) - 1, "Test");
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (wav));
+        const double expect = proc.kitSteps (0) * 0.25 * 60.0 / proc.uiBpm.load() * proc.getSampleRate();
+        check (rd != nullptr && std::abs ((double) rd->lengthInSamples - expect) <= 1.0, "kit drag-out WAV is exactly the loop length");
+        rd.reset(); wav.deleteFile();
+        auto rowWav = proc.renderKitToFile (0, 1 << bd::kick, "kick");
+        check (rowWav.existsAsFile(), "single-row drag-out renders");
+        rowWav.deleteFile();
+        setParam (proc, Params::d (0, "kit"), 0.f);
+
+        // routing: deck 1 -> deck 2 means deck 2's mute silences deck 1; loops fall back to master
+        setParam (proc, Params::d (1, "mute"), 0.f);
+        setParam (proc, Params::d (0, "route"), 2.f);
+        check (proc.routeOf (0) == 1, "deck 1 routed into deck 2");
+        setParam (proc, Params::d (1, "route"), 1.f);
+        check (proc.routeOf (0) == -1 && proc.routeOf (1) == -1, "a routing loop falls back to master");
+        setParam (proc, Params::d (1, "route"), 0.f);
+        setParam (proc, Params::d (0, "route"), 0.f);
+        setParam (proc, Params::d (0, "route"), 0.f);
+        setParam (proc, Params::d (0, "route"), 2.f);
+        setParam (proc, Params::d (0, "route"), 2.f);
+        check (proc.routeOf (0) == 1, "route stays after clearing the loop");
+        rms (proc, 4);
+        const double routed = rms (proc, 30);
+        setParam (proc, Params::d (1, "mute"), 1.f);
+        rms (proc, 4);
+        const double destMuted = rms (proc, 30);
+        check (routed > 1.0e-3 && destMuted < routed * 0.05, "a routed deck goes through its destination (dest muted -> silent)");
+        setParam (proc, Params::d (0, "route"), 0.f);
+        rms (proc, 4);
+        check (rms (proc, 30) > 1.0e-3, "back to master: heard again");
+
+        // Squash: heavy settings pull the level in and report gain reduction
+        const double dry = rms (proc, 40);
+        setParam (proc, "mb_on", 1.f); setParam (proc, "mb_amt", 1.f);
+        rms (proc, 20);
+        const double sq = rms (proc, 40);
+        const float gr = juce::jmax (proc.squash.uiGr[0].load(), proc.squash.uiGr[1].load(), proc.squash.uiGr[2].load());
+        check (gr > 0.5f, "Squash reports gain reduction (" + juce::String (gr, 1) + " dB)");
+        check (sq > 1.0e-3 && std::isfinite (sq), "Squash output is sane (rms " + juce::String (sq, 4) + " vs " + juce::String (dry, 4) + ")");
+        setParam (proc, "mb_clip", 1.f); setParam (proc, "mb_high", 12.f);
+        check (std::isfinite (rms (proc, 20)), "Squash clip + band gain stay finite");
+        setParam (proc, "mb_on", 0.f); setParam (proc, "mb_clip", 0.f); setParam (proc, "mb_high", 0.f); setParam (proc, "mb_amt", 0.4f);
+        for (int d = 1; d < Params::numDecks; ++d) setParam (proc, Params::d (d, "mute"), 0.f);
+        // for the snapshot: deck 1's kit on, deck 3 routed into deck 2 (a cable)
+        setParam (proc, Params::d (0, "kit"), 1.f);
+        setParam (proc, Params::d (2, "route"), 2.f);
+    }
+
+    // UI snapshots, one per skin. Deck 1 gets a pile of effects so Meltdown has something to melt.
+    for (auto id : { "loop", "glitch", "chop", "tdist", "rev" }) setParam (proc, Params::d (0, id), 1.f);
+    setParam (proc, Params::d (0, "glitchAmt"), 1.f); setParam (proc, Params::d (0, "glitchMode"), 1.f);
+    setParam (proc, "ml_on", 1.f); setParam (proc, Params::targetID (3, 0), 0.f); setParam (proc, Params::targetID (3, 1), 1.f);
+    setParam (proc, "rv_on", 1.f); setParam (proc, Params::targetID (6, 0), 0.f); setParam (proc, Params::targetID (6, 1), 1.f);
+    setParam (proc, "fz_on", 1.f); setParam (proc, Params::targetID (4, 0), 0.f); setParam (proc, Params::targetID (4, 2), 1.f);
+    setParam (proc, Params::d (0, "seq"), 1.f);
+    setMask (proc.getDeck (0), Params::laneStutter, 0x1010);
+    setMask (proc.getDeck (0), Params::laneGlitch, 0x4444);
+    setMask (proc.getDeck (0), Params::laneChop, 0x0303);
+    proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
+    // the Cockpit UI (archived skins are no longer snapshotted)
+    const char* skinNames[] { "cockpit" };
+    for (int sk = 0; sk < 1; ++sk)
+    {
+        // show a few different pages: deck 1 sequencer, deck 2 glitch, deck 3 stutter
+        proc.apvts.state.setProperty ("focus0", 8, nullptr);   // deck 1: the KIT page
+        proc.apvts.state.setProperty ("focus1", 4, nullptr);
+        proc.apvts.state.setProperty ("focus2", 2, nullptr);
+        proc.apvts.state.setProperty ("focus3", 7, nullptr);   // deck 4: finger-drum pads page
+        proc.apvts.state.setProperty ("seqLane0", (int) Params::laneChop, nullptr);   // deck 1 strip: an effect lane
+        { auto& d4 = proc.getDeck (3); const int pat[] { 1, 0, 0, 3, 0, 0, 5, 0, 2, 0, 7, 0, 1, 0, 6, 4 };
+          for (int st = 0; st < 32; ++st) d4.seqSlice[st].store ((int8_t) pat[st % 16]);
+          setParam (proc, Params::d (3, "seq"), 1.f); setParam (proc, Params::d (3, "seqLen"), 2.f); }
+        proc.apvts.state.setProperty ("keys", true, nullptr);
+        setParam (proc, Params::d (3, "pads"), 1.f);
+        setParam (proc, Params::d (3, "sliceMode"), 2.f);
+        setParam (proc, "keysLeft", 3.f);
+        setParam (proc, Params::d (3, "hitLen"), 6.f);
+        proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, 3, 2);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (MeltdeckEditor::designW, MeltdeckEditor::designH);
+        for (int i = 0; i < 20; ++i)
+        {
+            // twiddle a few knobs like a user would, so the skins' reactive animations show
+            setParam (proc, Params::d (1, "gain"), 0.5f + 0.4f * (float) std::sin (i * 0.7));
+            setParam (proc, Params::d (2, "pitch"), (float) (i % 7) - 3.f);
+            setParam (proc, "pd_semi", (float) (i % 9) - 4.f);
+            rms (proc, 4); pump (33);
+        }
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        auto out = sk == 0 ? png : png.getSiblingFile (png.getFileNameWithoutExtension() + "_" + skinNames[sk] + ".png");
+        out.deleteFile();
+        juce::FileOutputStream os (out);
+        juce::PNGImageFormat().writeImageToStream (img, os);
+        check (out.existsAsFile(), juce::String ("UI snapshot (") + skinNames[sk] + ") " + out.getFileName());
+    }
+    std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
+    return failures;
+}
