@@ -170,8 +170,9 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
     const double sr = s->sampleRate;
     kit->fromStems = s->hasStems && s->stemProgress.load() >= 0.999f;
     const int drumStem = kit->fromStems ? 1 : -1;
+    const int bassStem = kit->fromStems ? 2 : -1, musStem = kit->fromStems ? 3 : -1, voxStem = kit->fromStems ? 0 : -1;
     const int stemFor[numRows] { drumStem, drumStem, drumStem, drumStem, drumStem, drumStem, drumStem,
-                                 kit->fromStems ? 2 : -1, kit->fromStems ? 3 : -1, kit->fromStems ? 0 : -1 };
+                                 bassStem, bassStem, musStem, voxStem, voxStem, musStem };
     for (int r = 0; r < numRows; ++r) kit->stemOf[r] = stemFor[r];
     auto buf = [&] (int stem) -> const juce::AudioBuffer<float>& { return stem >= 0 ? s->stems[(size_t) stem] : s->buffer; };
     const double framesPerSec = sr / hop;
@@ -253,38 +254,109 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         }
     }
 
-    // ---- tonal rows: bass notes, music notes, vocal phrases ----
-    struct Tonal { int row, stem; float lo, hi, gap, maxSec; bool pitched; };
-    const Tonal tonal[] { { bass, stemFor[bass], 30.f, 300.f, 0.09f, 1.5f, true },
-                          { notes, stemFor[notes], 80.f, 1500.f, 0.1f, 2.f, true },
-                          { vox, stemFor[vox], 80.f, 1000.f, 0.25f, 2.5f, false } };
-    for (auto& tn : tonal)
+    // ---- tonal rows: sub bass, mid bass, music notes (pitched) ----
+    struct Tonal { int row, band; float lo, hi, gap, maxSec; };   // band: 0 low curve, 1 mid curve, 2 all
+    const Tonal tonal[] { { sub, 0, 25.f, 120.f, 0.09f, 1.5f },
+                          { midb, 1, 55.f, 400.f, 0.09f, 1.5f },
+                          { notes, 2, 80.f, 1500.f, 0.1f, 2.f } };
+    auto addHits = [&] (int row, std::vector<Cand>& c, bool byPitch, float maxSec, float minSec, const juce::String& prefix)
     {
-        if (! kit->fromStems && tn.row == vox) continue;   // no vocal phrases without stems
-        const auto fr = bandFrames (buf (tn.stem), sr);
-        const auto& curve = (tn.row == bass && ! kit->fromStems) ? fr.lo : fr.tot;
-        const auto on = onsetFrames (curve, (int) (tn.gap * framesPerSec), tn.row == vox ? 0.08f : 0.06f);
-        std::vector<Cand> c;
-        for (int t : on)
-        {
-            const double p = toPos (t);
-            const float hz = tn.pitched ? detectPitch (buf (tn.stem), p, sr, tn.lo, tn.hi) : 0.f;
-            if (tn.pitched && hz <= 0.f) continue;
-            c.push_back ({ p, std::sqrt (sumRange (curve, t, t + 4) / (4 * hop)), tn.row, hz });
-        }
         std::vector<double> starts;
         for (auto& x : c) starts.push_back (x.start);
-        for (int i : pickHits (c, tn.pitched))
+        for (int i : pickHits (c, byPitch))
         {
             const auto& x = c[(size_t) i];
             auto it = std::upper_bound (starts.begin(), starts.end(), x.start + 1.0);
             const double nxt = it == starts.end() ? (double) s->length() : *it;
-            Hit h; h.start = x.start; h.len = juce::jmax (0.05 * sr, juce::jmin (tn.maxSec * sr, nxt - x.start)); h.level = x.level; h.hz = x.hz;
-            h.name = tn.pitched ? noteName (x.hz) : "VOX " + juce::String ((int) kit->rows[tn.row].size() + 1);
-            kit->rows[tn.row].push_back (h);
+            Hit h; h.start = x.start; h.len = juce::jmax ((double) minSec * sr, juce::jmin ((double) maxSec * sr, nxt - x.start)); h.level = x.level; h.hz = x.hz;
+            h.name = byPitch ? prefix + noteName (x.hz) : prefix + juce::String ((int) kit->rows[row].size() + 1);
+            kit->rows[row].push_back (h);
         }
-        // the groove for this row: every onset mapped to the selected hit nearest in pitch / level
-        for (auto& x : c) { juce::ignoreUnused (x); }
+    };
+    for (auto& tn : tonal)
+    {
+        if (! kit->fromStems && tn.row == midb) continue;   // the mix's mid band is everything: no mid bass without stems
+        const int stem = stemFor[tn.row];
+        const auto fr = bandFrames (buf (stem), sr);
+        const auto& curve = tn.band == 0 ? fr.lo : (tn.band == 1 ? fr.mid : fr.tot);
+        const auto on = onsetFrames (curve, (int) (tn.gap * framesPerSec), 0.06f);
+        std::vector<Cand> c;
+        for (int t : on)
+        {
+            const double p = toPos (t);
+            const float hz = detectPitch (buf (stem), p, sr, tn.lo, tn.hi);
+            if (hz <= 0.f) continue;
+            c.push_back ({ p, std::sqrt (sumRange (curve, t, t + 4) / (4 * hop)), tn.row, hz });
+        }
+        addHits (tn.row, c, true, tn.maxSec, 0.05f, tn.row == sub ? "SUB " : "");
+    }
+
+    // ---- vocals: long phrases (VOX) and short shouts / one-word ad-libs (ADLIB), by how long each one sounds ----
+    if (kit->fromStems)
+    {
+        const auto fr = bandFrames (buf (voxStem), sr);
+        const auto on = onsetFrames (fr.tot, (int) (0.12 * framesPerSec), 0.07f);
+        std::vector<Cand> phrases, shouts;
+        for (size_t k = 0; k < on.size(); ++k)
+        {
+            const int t = on[k];
+            const int lim = k + 1 < on.size() ? on[k + 1] : (int) fr.tot.size();
+            float pk = 0.f;
+            for (int i = t; i < juce::jmin (lim, t + (int) (0.1 * framesPerSec)); ++i) pk = juce::jmax (pk, fr.tot[(size_t) i]);
+            int e = t;
+            while (e < lim && fr.tot[(size_t) e] > pk * 0.03f) ++e;   // -15 dB
+            const double secs = (e - t) / framesPerSec;
+            const float lvl = std::sqrt (pk / hop);
+            if (secs < 0.07) continue;
+            (secs < 0.9 ? shouts : phrases).push_back ({ toPos (t), lvl, secs < 0.9 ? adlib : vox, (float) secs });
+        }
+        for (auto& x : phrases) x.hz = 0.f;
+        addHits (vox, phrases, false, 2.5f, 0.25f, "VOX ");
+        for (auto& x : shouts) x.hz = 0.f;
+        addHits (adlib, shouts, false, 0.9f, 0.08f, "AD ");
+    }
+
+    // ---- unique: the sounds in the music that are least like the rest (a riser, a stab, a sweep, a one-off FX) ----
+    {
+        const auto fr = bandFrames (buf (musStem), sr);
+        const auto on = onsetFrames (fr.tot, (int) (0.2 * framesPerSec), 0.05f);
+        struct F { double pos; float f[5]; float lvl; };
+        std::vector<F> fs;
+        for (int t : on)
+        {
+            const int a = (int) (0.05 * framesPerSec), b2 = (int) (0.4 * framesPerSec);
+            const float L = sumRange (fr.lo, t, t + a), M = sumRange (fr.mid, t, t + a), H = sumRange (fr.hi, t, t + a);
+            const float sum = L + M + H + 1.0e-9f;
+            const float tail = sumRange (fr.tot, t + a, t + b2) / (sumRange (fr.tot, t, t + a) + 1.0e-9f);
+            const float lvl = std::sqrt (sumRange (fr.tot, t, t + 4) / (4 * hop));
+            if (lvl < 1.0e-4f) continue;
+            fs.push_back ({ toPos (t), { L / sum, M / sum, H / sum, std::log (tail + 1.0e-3f), std::log (lvl) }, lvl });
+        }
+        if (fs.size() >= 4)
+        {
+            float mean[5] {}, sd[5] {};
+            for (auto& x : fs) for (int k = 0; k < 5; ++k) mean[k] += x.f[k] / (float) fs.size();
+            for (auto& x : fs) for (int k = 0; k < 5; ++k) sd[k] += (x.f[k] - mean[k]) * (x.f[k] - mean[k]) / (float) fs.size();
+            for (auto& v : sd) v = std::sqrt (v) + 1.0e-3f;
+            std::vector<Cand> c;
+            for (size_t i = 0; i < fs.size(); ++i)
+            {
+                float z = 0.f;
+                for (int k = 0; k < 5; ++k) { const float d = (fs[i].f[k] - mean[k]) / sd[k]; z += d * d; }
+                // rarity: few other events sound like this one
+                int alike = 0;
+                for (size_t j = 0; j < fs.size(); ++j)
+                {
+                    if (j == i) continue;
+                    float d2 = 0.f;
+                    for (int k = 0; k < 5; ++k) { const float d = (fs[i].f[k] - fs[j].f[k]) / sd[k]; d2 += d * d; }
+                    alike += d2 < 1.0f ? 1 : 0;
+                }
+                const float score = z / (1.f + (float) alike);
+                if (score > 1.5f) c.push_back ({ fs[i].pos, score, uniq, 0.f });
+            }
+            addHits (uniq, c, false, 1.5f, 0.1f, "FX ");
+        }
     }
 
     // ---- the track's own groove: its busiest 4 bars, every onset placed on the nearest 1/16 ----
@@ -313,7 +385,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
     };
     for (int r = kick; r <= perc; ++r)
         for (auto& c : cand[r]) place (r, c.start, c.level, 0.f);
-    for (int r : { bass, notes, vox })
+    for (int r : { (int) sub, (int) midb, (int) notes, (int) vox, (int) adlib })
         for (auto& h : kit->rows[r]) place (r, h.start, h.level, h.hz);
     for (int k = 0; k < (int) kit->rows[fill].size(); ++k)   // a fill at the end of the 4-bar groove if one is there
     {
@@ -324,16 +396,18 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 }
 
 //==============================================================================
-void RowEngine::trigger (const Hit& h, double speed)
+void RowEngine::trigger (const Hit& h, double speed, float velGain, double gateSamples, double srcLen)
 {
     for (auto& vc : v) if (vc.active && vc.fadeStep == 0.f) vc.fadeStep = 1.f / 96.f;   // the previous hit fades out (no click)
     auto& nv = v[next];
     next ^= 1;
-    nv.active = true; nv.pos = h.start; nv.end = h.start + h.len; nv.speed = speed; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0;
+    nv.active = true; nv.pos = h.start; nv.speed = speed; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
+    nv.gate = gateSamples;
+    nv.end = gateSamples > 0.0 ? srcLen : h.start + h.len;   // a gate plays on through the source past the slice
 }
 
-void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, float gL, float gR,
-                        const std::vector<int>& trigAt, const std::vector<int>& trigHit, float* sL, float* sR)
+void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, double spStep,
+                        float gL, float gR, const std::vector<int>& trigAt, const std::vector<int>& trigHit, float* sL, float* sR)
 {
     const auto& hits = kit.rows[row];
     const auto& b = kit.bufferFor (row);
@@ -341,16 +415,21 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
     const float* dl = b.getReadPointer (0);
     const float* dr = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
     const double speed = std::pow (2.0, rs.pitch.load() / 12.0) * kit.src->sampleRate / outRate;
-    const float atk = rs.attack.load(), sus = rs.sustain.load();
+    const float atk = rs.attack.load();
+    const int susIdx = juce::jlimit (0, numSus - 1, (int) std::round (rs.sustain.load()));
+    const double gate = susSteps[susIdx] * spStep;
     size_t ti = 0;
     bool any = v[0].active || v[1].active || ! trigAt.empty();
     if (! any) { level *= 0.5f; return; }
+    const float relStep = (float) (1.0 / (0.008 * outRate));
     for (int i = 0; i < n; ++i)
     {
         while (ti < trigAt.size() && trigAt[ti] <= i)
         {
-            const int h = trigHit[ti++];
-            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed);
+            const int code = trigHit[ti++];
+            const int h = code & 0xff, vl = (code >> 8) & 0x7f;
+            const float vg = vl > 0 ? std::pow ((float) vl / (float) defVel, 1.4f) : 1.f;
+            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, vg, gate, (double) len);
         }
         float l = 0.f, r = 0.f;
         for (auto& vc : v)
@@ -360,14 +439,14 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             if (ip < 0 || ip + 1 >= len || vc.pos >= vc.end || vc.fade <= 0.f) { vc.active = false; continue; }
             const float fr = (float) (vc.pos - ip);
             float xl = dl[ip] + (dl[ip + 1] - dl[ip]) * fr, xr = dr[ip] + (dr[ip + 1] - dr[ip]) * fr;
-            // transient shaper on the hit's own clock: attack lifts / softens the first 20 ms, sustain stretches / cuts the tail
+            // transient shaper on the hit's own clock: attack lifts / softens the first 20 ms
             const double t = vc.t;
-            float g = 1.f;
+            float g = vc.vg;
             if (t < 0.02) g *= 1.f + atk * (float) (1.0 - t / 0.02);
-            if (t > 0.03)
+            if (vc.gate > 0.0)
             {
-                if (sus < 0.f) g *= (float) std::exp (-(t - 0.03) / (0.02 + 0.6 * (1.0 + sus)));
-                else g *= 1.f + sus * (float) juce::jmin (1.0, (t - 0.03) / 0.05);
+                vc.gate -= 1.0;
+                if (vc.gate <= 0.0 && vc.fadeStep == 0.f) vc.fadeStep = relStep;   // gate closed: short release
             }
             const double left = (vc.end - vc.pos) / juce::jmax (1.0e-6, vc.speed);
             if (left < 96.0) g *= (float) (left / 96.0);             // fade at the end of the slice
@@ -378,6 +457,17 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             vc.t += 1.0 / outRate;
         }
         sL[i] = l; sR[i] = r;
+    }
+    // SUB BASS keeps only the sub (24 dB/oct low-pass at 110 Hz), MID BASS cuts it (high-pass at 100 Hz)
+    if (row == sub || row == midb)
+    {
+        if (bandRate != outRate)
+        {
+            for (auto& f : band) { f.set (row == sub ? 3 : 4, outRate, row == sub ? 110.0 : 100.0, 0.707, 0.0); f.reset(); }
+            bandRate = outRate;
+        }
+        for (int i = 0; i < n; ++i)
+            for (auto& f : band) { sL[i] = f.process (sL[i], 0); sR[i] = f.process (sR[i], 1); }
     }
     // EQ (only when it isn't flat)
     const float gains[3] { rs.low.load(), rs.mid.load(), rs.high.load() };
@@ -401,7 +491,12 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
 //==============================================================================
 KitPlayer::KitPlayer()
 {
-    for (auto& r : pat) for (auto& s : r) s.store (0);
+    clearPattern (-2);
+    for (int p = 0; p < numPats; ++p) { lenIdx[p].store (2); reps[p].store (1); }
+    const int defRows[numPads] { kick, snare, hat, cym, perc, sub, midb, vox, adlib };   // pad 1 = bottom left
+    for (int i = 0; i < numPads; ++i) { padRow[i].store (defRows[i]); padHit[i].store (-1); padMidi[i].store (9 * 128 + 36 + i); }
+    for (auto& s : skipAbs) s = LLONG_MIN;
+    padEvts.reserve (64);
 }
 
 void KitPlayer::prepare (double sampleRate, int maxBlock)
@@ -421,61 +516,101 @@ void KitPlayer::setKit (std::shared_ptr<KitData> k, bool keepPattern)
     guiKit = k;   // the old kit is released here, on the message thread
     if (k == nullptr) return;
     for (int r = 0; r < numRows; ++r) rs[r].sel.store (juce::jlimit (0, juce::jmax (0, (int) k->rows[r].size() - 1), rs[r].sel.load()));
-    if (! keepPattern) loadGroove();
+    if (! keepPattern) { clearPattern (-2); loadGroove (0); }
 }
 
-void KitPlayer::clearPattern() { for (auto& r : pat) for (auto& s : r) s.store (0); }
+// p: -1 = the edited pattern, -2 = all patterns
+void KitPlayer::clearPattern (int p)
+{
+    for (int q = 0; q < numPats; ++q)
+        if (p == -2 || q == (p < 0 ? editPat.load() : p))
+            for (int r = 0; r < numRows; ++r) for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); vel[q][r][s].store ((uint8_t) defVel); }
+}
 
-void KitPlayer::loadGroove()
+void KitPlayer::clearRow (int r, int p)
+{
+    const int q = p < 0 ? editPat.load() : p;
+    for (int s = 0; s < maxSteps; ++s) pat[q][r][s].store (0);
+}
+
+void KitPlayer::copyPattern (int from, int to)
+{
+    if (from == to) return;
+    for (int r = 0; r < numRows; ++r)
+        for (int s = 0; s < maxSteps; ++s) { vel[to][r][s].store (vel[from][r][s].load()); pat[to][r][s].store (pat[from][r][s].load()); }
+    lenIdx[to].store (lenIdx[from].load());
+}
+
+bool KitPlayer::patternHasNotes (int p) const
+{
+    const int n = patSteps (p);
+    for (int r = 0; r < numRows; ++r) for (int s = 0; s < n; ++s) if (pat[p][r][s].load (std::memory_order_relaxed) != 0) return true;
+    return false;
+}
+
+void KitPlayer::loadGroove (int p)
 {
     auto k = guiKit;
-    clearPattern();
+    const int q = p < 0 ? editPat.load() : p;
+    clearPattern (q);
     if (k == nullptr) return;
     for (int r = 0; r < numRows; ++r)
-        for (int st = 0; st < maxSteps; ++st) pat[r][st].store (k->groove[r][st % grooveSteps]);
+        for (int st = 0; st < maxSteps; ++st) setStep (q, r, st, k->groove[r][st % grooveSteps]);
+}
+
+void KitPlayer::selectPattern (int p, bool playingNow)
+{
+    p = juce::jlimit (0, numPats - 1, p);
+    editPat.store (p);
+    if (playingNow) cuedPat.store (p);
+    else { playPat.store (p); cuedPat.store (-1); }
 }
 
 void KitPlayer::randomizeRow (int r, int steps, juce::Random& rnd)
 {
     auto k = guiKit;
     if (k == nullptr) return;
+    const int q = editPat.load();
     const int nh = (int) k->rows[r].size();
     juce::ignoreUnused (steps);
     steps = maxSteps;   // fill the whole pattern, so a longer Length later still has a part
-    for (int st = 0; st < maxSteps; ++st) pat[r][st].store (0);
+    clearRow (r, q);
     if (nh == 0) return;
     auto pick = [&] { return (int8_t) (1 + rnd.nextInt (nh)); };
+    auto put = [&] (int st, int v) { setStep (q, r, st, v, v != 0 ? 80 + rnd.nextInt (40) : defVel); };
     if (r == fill)          // a fill closing some phrases
     {
         for (int bar = 0; bar * stepsPerBar < steps; ++bar)
             if ((bar % 4 == 3 && rnd.nextFloat() < 0.75f) || rnd.nextFloat() < 0.12f)
-                pat[r][juce::jmin (steps - 1, bar * stepsPerBar + (rnd.nextBool() ? 12 : 8))].store (pick());
+                put (juce::jmin (steps - 1, bar * stepsPerBar + (rnd.nextBool() ? 12 : 8)), pick());
         return;
     }
-    if (r == brk)           // whole-bar breaks on some bars
+    if (r == brk || r == uniq)   // whole-bar breaks / a one-off sound on some bars
     {
         for (int bar = 0; bar * stepsPerBar < steps; ++bar)
-            if (rnd.nextFloat() < 0.4f) pat[r][bar * stepsPerBar].store (pick());
+            if (rnd.nextFloat() < (r == brk ? 0.4f : 0.25f)) put (bar * stepsPerBar + (r == brk ? 0 : 4 * rnd.nextInt (4)), pick());
         return;
     }
     int lit = 0;
     for (int st = 0; st < grooveSteps; ++st) lit += k->groove[r][st] != 0 ? 1 : 0;
     const float density = juce::jmax (r <= perc ? 0.08f : 0.05f, (float) lit / (float) grooveSteps);
-    const bool tonal = r >= bass;
+    const bool tonal = r >= sub;
     // a one-bar motif, varied per bar: keeps groove hits mostly, adds ghost hits, swaps which hit plays
     int8_t motif[stepsPerBar] {};
+    uint8_t mv[stepsPerBar] {};
     const int gBar = rnd.nextInt (grooveSteps / stepsPerBar) * stepsPerBar;
     for (int st = 0; st < stepsPerBar; ++st)
     {
         const bool inGroove = k->groove[r][gBar + st] != 0;
         const bool on = inGroove ? rnd.nextFloat() < 0.85f : rnd.nextFloat() < density * (st % 2 == 0 ? 0.6f : 0.3f);
         if (on) motif[st] = (inGroove && ! tonal && rnd.nextFloat() < 0.5f) ? k->groove[r][gBar + st] : pick();
+        mv[st] = (uint8_t) (inGroove ? 95 + rnd.nextInt (32) : 55 + rnd.nextInt (35));   // ghost hits are softer
     }
     for (int st = 0; st < steps; ++st)
     {
         int8_t v = motif[st % stepsPerBar];
         if (st / stepsPerBar % 2 == 1 && rnd.nextFloat() < 0.08f) v = v != 0 ? 0 : pick();   // small variation every other bar
-        pat[r][st].store (v);
+        setStep (q, r, st, v, mv[st % stepsPerBar]);
     }
 }
 
@@ -483,36 +618,165 @@ void KitPlayer::audition (int row, int hit) { pendingAudition.store (row * 256 +
 
 float KitPlayer::rowGain (int r, bool anySolo) const
 {
-    if (rs[r].mute.load() || (anySolo && ! rs[r].solo.load())) return 0.f;
-    return rs[r].vol.load();
+    const auto& s = rs[r];
+    if (s.mute.load() || (anySolo && ! s.solo.load())) return 0.f;
+    return s.vol.load();
 }
 
-void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, int steps, float gain, float pan)
+int KitPlayer::padTarget (int pad, int& row) const
+{
+    row = juce::jlimit (0, numRows - 1, padRow[pad].load());
+    const int h = padHit[pad].load();
+    return h >= 0 ? h : rs[row].sel.load();
+}
+
+void KitPlayer::padDown (int pad, int velocity)
+{
+    if (pad < 0 || pad >= numPads) return;
+    if (padEvts.size() < 64) padEvts.push_back ({ pad, juce::jlimit (1, 127, velocity) });
+}
+
+void KitPlayer::padUp (int pad)
+{
+    if (pad >= 0 && pad < numPads) held &= ~(1u << pad);
+}
+
+int KitPlayer::padForNote (int ch, int note) const
+{
+    const int key = ch * 128 + note;
+    for (int i = 0; i < numPads; ++i) if (padMidi[i].load() == key) return i;
+    return -1;
+}
+
+// the playing pattern ended at step a: play it again, the cued one, or the next one in the chain
+void KitPlayer::nextPattern (long long a)
+{
+    ++repCount;
+    int next = curPat;
+    if (const int c = cuedPat.exchange (-1); c >= 0) { next = c; repCount = 0; }
+    else if (chain.load() && repCount >= juce::jmax (1, reps[curPat].load()))
+    {
+        for (int k = 1; k <= numPats; ++k)
+        {
+            const int q = (curPat + k) % numPats;
+            if (reps[q].load() > 0 && patternHasNotes (q)) { next = q; break; }
+        }
+        repCount = 0;
+    }
+    if (next != curPat) { curPat = next; playPat.store (next); }
+    patStartAbs = a;
+}
+
+void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan)
 {
     const juce::SpinLock::ScopedTryLockType tl (lock);
-    if (! tl.isLocked() || kit == nullptr) { uiStep.store (-1); return; }
+    if (! tl.isLocked() || kit == nullptr) { uiStep.store (-1); padEvts.clear(); return; }
     if (n > (int) scratchL.size()) n = (int) scratchL.size();
     for (int r = 0; r < numRows; ++r) { trigAt[r].clear(); trigHit[r].clear(); }
     if (const int a = pendingAudition.exchange (-1); a >= 0)
     {
         const int r = juce::jlimit (0, numRows - 1, a / 256);
-        trigAt[r].push_back (0); trigHit[r].push_back (a % 256);
+        trigAt[r].push_back (0); trigHit[r].push_back ((a % 256) | (defVel << 8));
     }
-    steps = juce::jlimit (1, maxSteps, steps);
-    if (on && playing)
+    const bool run = on && playing;
+    const double spStep = 0.25 / juce::jmax (1.0e-9, ctx.beatsPerSample);
+    // pads: play now; REC writes the hit into the playing pattern on the nearest 1/16
+    for (auto& e : padEvts)
     {
-        for (int i = 0; i < n; ++i)
+        int r = 0;
+        const int h = padTarget (e.pad, r);
+        const int v = fullLevel.load() ? 127 : e.vel;
+        held |= 1u << e.pad;
+        heldVel[e.pad] = v;
+        uiPadFlash[e.pad].store (1.f);
+        if (kit->rows[r].empty() || h < 0 || h >= (int) kit->rows[r].size()) continue;
+        if (erase.load()) continue;   // ERASE + pad: removes the pad's row as the steps go by (below)
+        trigAt[r].push_back (0); trigHit[r].push_back (h | (v << 8));
+        if (run && padRec.load() && lastStepAbs != LLONG_MIN)
         {
-            const long long a = (long long) std::floor ((ctx.beatPos + i * ctx.beatsPerSample) * 4.0 + 1.0e-9);
-            if (a == lastStepAbs) continue;
-            lastStepAbs = a;
-            const int st = (int) (((a % steps) + steps) % steps);
-            uiStep.store (st);
-            for (int r = 0; r < numRows; ++r)
-                if (const int v = pat[r][st].load (std::memory_order_relaxed); v > 0) { trigAt[r].push_back (i); trigHit[r].push_back (v - 1); }
+            const long long aR = (long long) std::llround (ctx.beatPos * 4.0);
+            const int len = patSteps (curPat);
+            const int st = (int) ((((aR - patStartAbs) % len) + len) % len);
+            setStep (curPat, r, st, h + 1, v);
+            if (aR > lastStepAbs) skipAbs[r] = aR;   // that step hasn't played yet: don't play it twice
         }
     }
-    else { lastStepAbs = LLONG_MIN; uiStep.store (-1); }
+    padEvts.clear();
+    if (run)
+    {
+        const int nrStep = nrRate32[juce::jlimit (0, 3, nrRate.load())];
+        for (int i = 0; i < n; ++i)
+        {
+            const double bp = ctx.beatPos + i * ctx.beatsPerSample;
+            const long long a32 = (long long) std::floor (bp * 8.0 + 1.0e-9);
+            if (a32 == last32) continue;
+            last32 = a32;
+            // note repeat: held pads retrigger on the rate grid (and record with REC)
+            if (noteRepeat.load() && held != 0 && a32 % nrStep == 0)
+                for (int pd = 0; pd < numPads; ++pd)
+                    if (((held >> pd) & 1u) != 0 && ! erase.load())
+                    {
+                        int r = 0;
+                        const int h = padTarget (pd, r);
+                        if (h < 0 || h >= (int) kit->rows[r].size()) continue;
+                        if (a32 % 2 == 0 && padRec.load() && lastStepAbs != LLONG_MIN) continue;   // on a 1/16: written + played below
+                        trigAt[r].push_back (i); trigHit[r].push_back (h | (heldVel[pd] << 8));
+                    }
+            if (a32 % 2 != 0) continue;
+            const long long a = a32 / 2;
+            if (a == lastStepAbs) continue;
+            if (lastStepAbs == LLONG_MIN)
+            {
+                // starting: chain from its first pattern, else the chosen one; lined up with the master bars
+                curPat = juce::jlimit (0, numPats - 1, playPat.load());
+                if (chain.load())
+                    for (int q = 0; q < numPats; ++q) if (reps[q].load() > 0 && patternHasNotes (q)) { curPat = q; break; }
+                if (const int c = cuedPat.exchange (-1); c >= 0) curPat = c;
+                const int len = patSteps (curPat);
+                patStartAbs = chain.load() ? a - (((a % 16) + 16) % 16) : a - (((a % len) + len) % len);
+                repCount = 0;
+            }
+            lastStepAbs = a;
+            if (a < patStartAbs) patStartAbs = a - (((a % patSteps (curPat)) + patSteps (curPat)) % patSteps (curPat));   // the clock jumped back
+            if (a - patStartAbs >= patSteps (curPat)) nextPattern (a);
+            const int st = (int) (a - patStartAbs);
+            uiStep.store (st);
+            uiPat.store (curPat);
+            uiRep.store (repCount);
+            for (int r = 0; r < numRows; ++r)
+            {
+                if (erase.load())
+                    for (int pd = 0; pd < numPads; ++pd)
+                        if (((held >> pd) & 1u) != 0 && padRow[pd].load() == r) pat[curPat][r][st].store (0);
+                if (skipAbs[r] == a) { skipAbs[r] = LLONG_MIN; continue; }
+                if (const int v = pat[curPat][r][st].load (std::memory_order_relaxed); v > 0)
+                {
+                    trigAt[r].push_back (i); trigHit[r].push_back ((v - 1) | (vel[curPat][r][st].load (std::memory_order_relaxed) << 8));
+                }
+            }
+            // note repeat + REC: held pads are written on each 1/16 they land on
+            if (noteRepeat.load() && padRec.load() && held != 0 && a32 % nrStep == 0 && ! erase.load())
+                for (int pd = 0; pd < numPads; ++pd)
+                    if (((held >> pd) & 1u) != 0)
+                    {
+                        int r = 0;
+                        const int h = padTarget (pd, r);
+                        if (h < 0 || h >= (int) kit->rows[r].size()) continue;
+                        setStep (curPat, r, st, h + 1, heldVel[pd]);
+                        trigAt[r].push_back (i); trigHit[r].push_back (h | (heldVel[pd] << 8));
+                    }
+        }
+    }
+    else { lastStepAbs = LLONG_MIN; last32 = LLONG_MIN; uiStep.store (-1); }
+    for (auto& f : uiPadFlash) f.store (f.load() * 0.85f);
+    for (int r = 0; r < numRows; ++r)
+        if (trigAt[r].size() > 1)   // pads + steps in one block: keep them in time order
+        {
+            std::vector<std::pair<int, int>> tmp;
+            for (size_t k = 0; k < trigAt[r].size(); ++k) tmp.push_back ({ trigAt[r][k], trigHit[r][k] });
+            std::stable_sort (tmp.begin(), tmp.end(), [] (auto& x, auto& y) { return x.first < y.first; });
+            for (size_t k = 0; k < tmp.size(); ++k) { trigAt[r][k] = tmp[k].first; trigHit[r][k] = tmp[k].second; }
+        }
 
     bool anySolo = false;
     for (auto& s : rs) anySolo |= s.solo.load();
@@ -522,15 +786,16 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
     for (int r = 0; r < numRows; ++r)
     {
         const float rg = rowGain (r, anySolo);
-        rows[r].render (*kit, r, rs[r], L, R, n, outRate, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
+        rows[r].render (*kit, r, rs[r], L, R, n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
         uiRowLevel[r].store (rows[r].level);
     }
 }
 
-void KitPlayer::renderOffline (int rowMask, int steps, double bpm, double sampleRate, juce::AudioBuffer<float>& out)
+void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate, juce::AudioBuffer<float>& out)
 {
     auto k = guiKit;
-    steps = juce::jlimit (1, maxSteps, steps);
+    p = juce::jlimit (0, numPats - 1, p);
+    const int steps = patSteps (p);
     const double spStep = 0.25 * 60.0 / bpm * sampleRate;
     const int total = (int) std::round (steps * spStep);
     out.setSize (2, juce::jmax (1, total));
@@ -555,7 +820,7 @@ void KitPlayer::renderOffline (int rowMask, int steps, double bpm, double sample
                 const int off = juce::jmax (0, (int) std::round (nextStep * spStep) - pos);
                 for (int r = 0; r < numRows; ++r)
                     if (((rowMask >> r) & 1) != 0)
-                        if (const int v = pat[r][nextStep].load(); v > 0) { at[r].push_back (off); hit[r].push_back (v - 1); }
+                        if (const int v = pat[p][r][nextStep].load(); v > 0) { at[r].push_back (off); hit[r].push_back ((v - 1) | (vel[p][r][nextStep].load() << 8)); }
                 ++nextStep;
             }
             juce::AudioBuffer<float> tmp (2, n);
@@ -564,7 +829,7 @@ void KitPlayer::renderOffline (int rowMask, int steps, double bpm, double sample
             {
                 if (((rowMask >> r) & 1) == 0) continue;
                 const float g = rowGain (r, anySolo);
-                eng[(size_t) r].render (*k, r, rs[r], tmp.getWritePointer (0), tmp.getWritePointer (1), n, sampleRate, g, g, at[r], hit[r], sl.data(), sr2.data());
+                eng[(size_t) r].render (*k, r, rs[r], tmp.getWritePointer (0), tmp.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());
             }
             if (pass == 1) { out.copyFrom (0, pos, tmp, 0, 0, n); out.copyFrom (1, pos, tmp, 1, 0, n); }
         }

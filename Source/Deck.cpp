@@ -1584,7 +1584,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     uiMash = (glitchHolding && playing) ? mashNow : 0.f;
     if (chopOn) { uiChopStart = main.pos - chopLenSrc * (1.0 - chopPos) * 0.5; uiChopEnd = uiChopStart.load() + chopLenSrc; }
     else { uiChopStart = -1.0; uiChopEnd = -1.0; }
-    scope.push (L, R, numSamples);
+    // (the scope is fed by the processor with the deck's whole output: track + kit + inserts)
     // what you hear lags the engine by the keylock latency
     const double klBack = keylock ? klLatency * headSpeed * dir * tdSpeed : 0.0;
     uiPos = over.active ? wrapPos (over.pos - klBack) : wrapPos (main.pos - klBack);

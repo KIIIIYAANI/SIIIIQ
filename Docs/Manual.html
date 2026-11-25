@@ -147,11 +147,11 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>Pads 1–8 (set)</td><td>Tap to play from <b>exactly that marker</b>. If the deck is stopped it starts instantly, or on the next master beat when it's synced with Quant on. If it's playing with Quant on, the jump happens on the next beat (or the next Jump Grid step, if that's shorter) so it stays in time. With Quant off, it jumps instantly. A cue also cancels any Repeat/Chop/Glitch slice that's sounding, and moves an active loop so it starts at the cue.</td></tr>
 <tr><td>Shift-click / right-click pad</td><td>Clears that cue.</td></tr>
 <tr><td>Cue Mode menu</td><td><b>Trigger</b>: tap and it keeps playing. <b>Gate</b>: plays only while you hold the pad (or MIDI note).</td></tr>
-<tr><td>PADS tab</td><td>Turns the pads into slice pads for finger drumming: see <a href="#pads">Finger drumming</a>.</td></tr>
+<tr><td>Slices On (MORE)</td><td>Turns the pads into slice pads for finger drumming: see <a href="#pads">Finger drumming</a>.</td></tr>
 </table>
 
 <h2 id="toggles">Deck layout &amp; toggles</h2>
-<p>Each deck has one tab row: <b>LOOP · REPEAT · STUTTER · CHOP · GLITCH · TIME · SEQ · PADS · MORE</b>. Clicking a tab only <b>shows</b> that effect's page (knobs plus a one-line explanation); it never switches anything, so you can check a running loop without losing its start point. Each page starts with the effect's own <b>ON</b> switch. A tab is <b>lit</b> while its effect is on, and <b>underlined</b> while its page is shown. Shift-click a tab to switch its effect on or off without leaving the page you're on.</p>
+<p>Each deck has one tab row: <b>LOOP · REPEAT · STUTTER · CHOP · GLITCH · TIME · KIT · MORE</b>. The step sequencer is always under the waveform, and the slice-pad settings are on the MORE page. Clicking a tab only <b>shows</b> that effect's page (knobs plus a one-line explanation); it never switches anything, so you can check a running loop without losing its start point. Each page starts with the effect's own <b>ON</b> switch. A tab is <b>lit</b> while its effect is on, and <b>underlined</b> while its page is shown. Shift-click a tab to switch its effect on or off without leaving the page you're on.</p>
 <table>
 <tr><th>Toggle</th><th>What it does</th></tr>
 <tr><td>KEY</td><td>Keylock (on by default): change tempo without changing pitch. Uses the Signalsmith Stretch phase vocoder, so it stays clean at any ratio with no grainy warble. Its ~100 ms processing delay is compensated, so keylocked decks still land on the beat.</td></tr>
@@ -206,7 +206,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 </ul>
 
 <h2 id="pads">Finger drumming (PADS)</h2>
-<p>Light the <b>PADS</b> tab and the deck turns into a slicer: pads 1–8, MIDI notes and laptop keys play <b>slices</b> of the sample as drum hits. Slice markers are numbered along the bottom of the waveform; the pad and marker of the sounding slice light up, and the hit gets its own playhead.</p>
+<p>Switch on <b>Slices On</b> (MORE page) and the deck turns into a slicer: pads 1–8, MIDI notes and laptop keys play <b>slices</b> of the sample as drum hits. Slice markers are numbered along the bottom of the waveform; the pad and marker of the sounding slice light up, and the hit gets its own playhead.</p>
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>Slice By</td><td><b>Grid</b>: a slice every <i>Grid</i> note value, starting at hot cue 1 (or at the grid downbeat if cue 1 is at the very start). <b>Transients</b>: a slice on each detected hit, from cue 1. With <b>Snap</b> on (default) each slice starts on the nearest 1/16 so chops play in time; off, it starts 1 ms before the attack. <b>Track</b>: the whole track in equal parts. <b>Hot Cues</b>: your 8 cue points are the slices.</td></tr>
@@ -221,7 +221,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <ul>
   <li>Hits are mixed after keylock, so there's no keylock delay: they sound the instant you hit. They play at the sample's own tempo (with Pitch applied); with keylock off they follow the deck's tempo like a turntable.</li>
   <li>On a <b>playing</b> deck, a hit mutes the track while it sounds and the track keeps running underneath (slip), so it comes back on the beat.</li>
-  <li><b>MIDI</b>: channels 2–5 play decks 1–4, from C2 (note 36) = slice 1 upward, velocity-sensitive; note-off ends Gate hits. On channel 1, the hot-cue notes play slices 1–8 on any deck with PADS on.</li>
+  <li><b>MIDI</b>: channels 2–5 play decks 1–4, from C2 (note 36) = slice 1 upward, velocity-sensitive; note-off ends Gate hits. On channel 1, the hot-cue notes play slices 1–8 on any deck with Slices On.</li>
 </ul>
 
 <h2 id="keys">Laptop keyboard (KEYS)</h2>
@@ -233,7 +233,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td><code>A S D F</code></td><td><code>J K L ;</code></td><td>5–8</td></tr>
 <tr><td><code>Z X C V</code></td><td><code>M , . /</code></td><td>1–4</td></tr>
 </table>
-<p>With PADS on, keys play slices 1–16; with PADS off, keys 1–8 play the hot cues. Holding a key is a held pad (for Gate). Keys arrive as MIDI notes on channel 16, so <b>MIDI LEARN</b> works with them: click any control, then press a key. Shortcuts with Cmd, Ctrl or Alt still work. In a DAW, click Meltdeck's window first, and switch off the host's own computer-keyboard MIDI if it grabs the keys.</p>
+<p>With Slices On, keys play slices 1–16; with it off, keys 1–8 play the hot cues. Holding a key is a held pad (for Gate). Keys arrive as MIDI notes on channel 16, so <b>MIDI LEARN</b> works with them: click any control, then press a key. Shortcuts with Cmd, Ctrl or Alt still work. In a DAW, click Meltdeck's window first, and switch off the host's own computer-keyboard MIDI if it grabs the keys.</p>
 
 <h2 id="chop">Chop, explained</h2>
 <p>Chop is a live re-arranger. While it's on, every <b>Chop Step</b> Meltdeck plays a different beat-aligned chunk of the track instead of what's under the playhead. It picks those chunks at random from a <b>window</b> around the playhead.</p>
@@ -341,24 +341,48 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <p>Separation is <b>native</b>: the htdemucs network runs inside Meltdeck through Apple CoreML on the GPU, with the spectrogram and segment blending done in C++ exactly as Demucs does them. It's about 7× faster than real time and <b>progressive</b>: it starts at the playhead, so the stems are live where you're playing within about 1.5 seconds while the rest fills in. The button shows <code>STEMS n%</code>; parts of the track that aren't split yet play the full mix through every stem. The model is stored in <code>~/Library/Application Support/Meltdeck/models/</code>. If it's missing, Meltdeck falls back to Python Demucs.</p><p> Separated tracks are cached, so loading the same file again brings its stems back instantly (until they're auto-deleted). WAVs of each stem are saved in <code>~/Music/Meltdeck/Stems/&lt;track&gt;/</code> for dragging into Ableton.</p>
 
 <h2 id="kit">Breakdown (KIT tab)</h2>
-<p>Every track you load is taken apart into labelled hits on ten rows: <b>KICK, SNARE, HAT, CYMBAL, PERC, FILL</b> (fills and snare rolls), <b>BREAK</b> (whole bars), <b>BASS</b> and <b>NOTES</b> (named by pitch, e.g. G1, D#3) and <b>VOX</b>. It runs by itself in the background: first from the mix, and again from the stems once they're finished (drums from the drum stem, bass notes from the bass stem and so on). The status on the KIT page says which (FROM MIX / FROM STEMS) and how many hits it found. Your pattern stays when it re-scans the same track.</p>
-<p>Open the <b>KIT</b> tab. The screen shrinks and the rows take over. Each row's pattern starts as the groove the track itself plays (its busiest four bars), repeated over the Length.</p>
+<p>Every track you load is cut into labelled hits on 13 rows: <b>KICK, SNARE, HAT, CYMBAL, PERC, FILL</b> (fills and rolls), <b>BREAK</b> (whole bars), <b>SUB BASS</b> (only the sub, low-passed at 110 Hz, named by note), <b>MID BASS</b> (the bass above 100 Hz, from the bass stem), <b>NOTES</b> (music, named by pitch), <b>VOX</b> (long vocal phrases), <b>ADLIB</b> (short vocal shouts and single words) and <b>UNIQUE</b> (the sounds in the music that are least like the rest: risers, stabs, one-off FX). It runs by itself: first from the mix, then again from the stems. MID BASS, VOX and ADLIB need stems. Your patterns stay when it scans the same track again.</p>
+<h3>Patterns and the chain</h3>
+<p>Each kit has four patterns, <b>A B C D</b>. Each pattern has its own length (1–32 bars). Use them for the parts of a song: a body, an alternative, a hook or chorus, an intro or outro.</p>
+<ul>
+<li>Click a letter to edit that pattern. While the kit plays, the click also <b>cues</b> it: the letter blinks, and the pattern starts when the playing one ends.</li>
+<li>Right-click a letter: <i>Copy to</i> another letter, <i>Clear</i>, or <i>Chain: plays ×N</i>.</li>
+<li><b>CHAIN</b> on: the patterns play in order (A → B → C → D → A), each for its count. A count of 0, or an empty pattern, is skipped. Scroll on a letter to change its count. A cue still works: the chain goes on from the cued pattern.</li>
+</ul>
+<h3>Steps</h3>
+<table>
+<tr><th>Do this</th><th>Result</th></tr>
+<tr><td>Click an empty step</td><td>Places the row's current hit at velocity 100. Drag to place more.</td></tr>
+<tr><td>Click a lit step</td><td>Clears it. Drag sideways to clear more. Alt-click puts the row's current hit there instead.</td></tr>
+<tr><td>Drag a lit step up / down</td><td><b>VEL</b> mode: sets its velocity (1–127). <b>HIT</b> mode: picks which hit of the row it plays, one hit per 10 px. Hold Cmd to use the other mode.</td></tr>
+<tr><td>AUDITION</td><td>On: you hear the hit when you place it or change it (while the kit is stopped). Off: silent editing.</td></tr>
+<tr><td>SELECT, or shift-drag</td><td>Draws a box over steps. COPY (Cmd+C) · PASTE at the last step you clicked (Cmd+V; one copied row pastes into the clicked row) · DUP (Cmd+D) pastes the box right after itself and selects the copy · Delete clears the box · Esc drops it.</td></tr>
+</table>
+<p>The bar under a lit step shows its velocity. The number shows which hit plays.</p>
+<h3>Rows</h3>
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
-<tr><td>KIT ON</td><td>Plays the kit in place of the track. It follows this deck's PLAY / PAUSE and the master tempo, so it's always in time.</td></tr>
-<tr><td>TRACK</td><td>Keeps the track playing under the kit.</td></tr>
-<tr><td>Length</td><td>Pattern length, 1–32 bars. The grid shows 2 bars at a time and follows the playhead; &lt; and &gt; flip pages, the strip above shows where you are.</td></tr>
-<tr><td>&lt; hit &gt;</td><td>The row's hit (e.g. <i>KICK 3 · 3/16</i>). Arrows or the scroll wheel flip through the row's hits; click the name to hear it.</td></tr>
-<tr><td>Steps</td><td>Click a step to place the row's current hit there; click it again to clear. Drag to paint. Numbers on steps show which hit plays.</td></tr>
-<tr><td>? (dice)</td><td>Rolls a new part for that row from the track's own groove and hits: keeps most of the groove, adds ghost hits, swaps hits, varies every other bar. Fills land at phrase ends, breaks on whole bars.</td></tr>
-<tr><td>VOL PIT ATK SUS</td><td>Row volume, pitch (±24 semitones), attack (soften / punch the first 20 ms) and sustain (shorten / stretch the tail). Double-click resets.</td></tr>
-<tr><td>LO MID HI</td><td>Row EQ: low shelf 150 Hz, mid peak 1 kHz, high shelf 6 kHz (±15 dB).</td></tr>
-<tr><td>M / S</td><td>Mute / solo the row.</td></tr>
-<tr><td>Arrow (row end)</td><td>Drag the row out as a WAV (see <a href="#dragout">Drag-out</a>).</td></tr>
-<tr><td>GROOVE · DICE ALL · CLEAR · RESCAN</td><td>Back to the track's own groove · dice every row · clear every row · break the track down again (keeps your pattern).</td></tr>
-<tr><td>DRAG KIT OUT</td><td>Drag the whole kit out as one WAV.</td></tr>
+<tr><td>&lt; hit &gt;</td><td>The hit that new steps use. Click the name for the full list (pick any hit, steps already placed keep theirs). Arrows or the scroll wheel step through. Click the row name to hear it.</td></tr>
+<tr><td>? · ×</td><td>Dice: a new part for the row from the track's groove. Clear: empties the row in this pattern.</td></tr>
+<tr><td>VOL PIT ATK</td><td>Row volume, pitch (±24 semitones), attack (soften / punch the first 20 ms).</td></tr>
+<tr><td>SUS</td><td><b>ONE SHOT</b> plays the slice as it was cut. <b>1/16 … 4 BARS</b> holds the note that long: it plays on through the stem past the slice end. A new hit on the same row cuts the note.</td></tr>
+<tr><td>LO MID HI · M / S · arrow</td><td>Row EQ (±15 dB) · mute / solo · drag the row out as a WAV.</td></tr>
+<tr><td>KIT ON · TRACK</td><td>Play the kit in place of the track · keep the track under it.</td></tr>
+<tr><td>GROOVE · DICE ALL · CLEAR · RESCAN</td><td>The track's own groove into this pattern · dice every row · clear this pattern · cut the track again.</td></tr>
+<tr><td>DRAG KIT OUT</td><td>Drag the pattern you edit out as one WAV.</td></tr>
 </table>
-<p>The kit goes through the deck's own volume, pan, inserts, mute and routing, like the track does. Patterns and row settings are saved with the session.</p>
+<h3>Pad view (PADS)</h3>
+<p>Click <b>PADS</b> to change the grid to 9 pads, as on an MPC: pad 1 is at the bottom left, pad 9 at the top right.</p>
+<ul>
+<li>Click a pad to play it. Click higher on the pad for a harder hit.</li>
+<li>Right-click a pad to pick its row and hit. <i>Follow the row's hit</i> (shown with *) uses the row's current hit.</li>
+<li><b>REC</b>: while the kit plays, pad hits are written into the playing pattern on the nearest 1/16 (overdub).</li>
+<li><b>NOTE REPEAT</b>: a held pad plays again on every step of the rate (1/4, 1/8, 1/16, 1/32). With REC, the repeats are recorded.</li>
+<li><b>FULL LEVEL</b>: every pad hit plays at velocity 127.</li>
+<li><b>ERASE</b>: hold a pad while the pattern plays to remove its row's steps as they pass.</li>
+<li><b>LEARN MIDI</b>: click it, then hit a pad on your controller. That note now plays the selected pad. Default: notes 36–44 on channel 10 = pads 1–9. MIDI pads play the kit of the deck that is open.</li>
+</ul>
+<p>The kit goes through the deck's own volume, pan, inserts, mute and routing. The deck's scope shows the kit too. Patterns, pads and row settings are saved with the session.</p>
 
 <h2 id="routing">Routing (pickwhip / daisy chain)</h2>
 <p>Every deck has an <b>OUT</b> socket (in its header, and on its card). Drag a cable out of it and drop it on another deck: this deck now plays <i>into</i> that deck, through its inserts, mute / solo and on to master. Chain as many as you like (1 → 2 → 3). Drop it on the top bar, or on its own deck, or just click the socket, to send it back to master. A loop (1 → 2 → 1) is refused. Cables glow in the source deck's colour.</p>
@@ -370,7 +394,8 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>Squash</td><td>On / off (fades, no click).</td></tr>
 <tr><td>Amount</td><td>How hard all three bands are squashed: lowers the threshold, raises the ratio and adds makeup gain together.</td></tr>
-<tr><td>Low · Mid · High</td><td>Level of each band, ±12 dB.</td></tr>
+<tr><td>Low · Mid · High</td><td>Level of each band after squashing, ±12 dB.</td></tr>
+<tr><td>Band screen</td><td>Frequency from left (20 Hz) to right (20 kHz). The two lines are the crossovers: drag them (60–500 Hz and 1–10 kHz). In each band: the bar is the level going in, the dashed line is the threshold (set by Amount), and the glow from the top is the gain reduction in dB. Under each band: its level trim and its gain reduction. The top line shows the threshold, ratio, clip drive and the output level (red near 0 dB).</td></tr>
 <tr><td>Clip</td><td>Drive into the soft clipper (up to +18 dB): loudness and bite.</td></tr>
 <tr><td>GR meters</td><td>Gain reduction per band (orange low, lime mid, cyan high).</td></tr>
 </table>
@@ -450,7 +475,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 
 <h2 id="skins">Layout and look</h2>
 <h3>The deck stack</h3>
-<p>One deck is <b>open</b> as a full console; the other three are slim <b>cards</b> above and below it, in deck order. Click a card, or drop a track on it, to open that deck.</p>
+<p>One deck is <b>open</b> as a full console; the other three are slim <b>cards</b> above and below it, in deck order. Click <b>OPEN ▾</b> on a card, or click anywhere on the card that is not a button (the name, the art, the waveform, the screen), or drop a track on it, to open that deck. The card buttons (PLAY, STOP, M, S, the pads, the tempo) still work without opening it. The small scope on each deck shows everything the deck plays: track, kit, decks routed into it and its inserts.</p>
 <table>
 <tr><th>Part</th><th>What's on it</th></tr>
 <tr><td>Card</td><td>Artwork, name, PLAY / STOP, M / S, waveform, the 8 pads, tempo and a mini VIS screen.</td></tr>

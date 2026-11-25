@@ -291,6 +291,8 @@ void MeltdeckProcessor::handleCommands (const BeatContext& ctx)
             case CmdType::SetGrid:    d.setGridAnchorHere(); break;
             case CmdType::MoveLoop:   d.moveLoop (c.value); break;
             case CmdType::KitHit:     kits[(size_t) c.deck].audition (c.idx / 256, c.idx % 256); break;
+            case CmdType::KitPad:     kits[(size_t) c.deck].padDown (c.idx / 256, c.idx % 256); break;
+            case CmdType::KitPadUp:   kits[(size_t) c.deck].padUp (c.idx); break;
             case CmdType::Key:
                 handleMidi (c.value > 0.5 ? juce::MidiMessage::noteOn (Params::keyMidiChannel, c.idx, 1.f)
                                           : juce::MidiMessage::noteOff (Params::keyMidiChannel, c.idx), ctx);
@@ -374,6 +376,26 @@ void MeltdeckProcessor::handleMidi (const juce::MidiMessage& m, const BeatContex
     if (! isCC && ! isNote) return;
     const int num = isCC ? m.getControllerNumber() : m.getNoteNumber();
     const size_t key = (size_t) (ch * 128 + num);
+
+    // kit pads (the open deck's kit): learn a pad's note, then pads play
+    if (isNote)
+    {
+        auto& kit = kits[(size_t) juce::jlimit (0, Params::numDecks - 1, kitFocusDeck.load())];
+        if (const int pl = kit.padLearn.load(); pl >= 0 && m.isNoteOn())
+        {
+            for (int i = 0; i < bd::numPads; ++i) if (kit.padMidi[i].load() == (int) key) kit.padMidi[i].store (-1);
+            kit.padMidi[pl].store ((int) key);
+            kit.padLearn.store (-1);
+            return;
+        }
+        if (learnTarget.load() < 0)
+            if (const int pd = kit.padForNote (ch, num); pd >= 0)
+            {
+                if (m.isNoteOn()) kit.padDown (pd, m.getVelocity());
+                else kit.padUp (pd);
+                return;
+            }
+    }
 
     // MIDI learn: the first CC or note-on after selecting a control gets bound to it
     const int lt = learnTarget.load();
@@ -552,8 +574,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         const bool kitOn = pKit[i]->load() > 0.5f && kit.uiState.load() == 2;
         decks[(size_t) i]->kitReplaces.store (kitOn && pKitTrack[i]->load() < 0.5f);
         decks[(size_t) i]->render (db, n, ctx);
-        const int bars = Params::seqLenBars[juce::jlimit (0, 5, (int) pKitLen[i]->load())];
-        kit.render (db, n, ctx, kitOn, decks[(size_t) i]->uiPlaying.load(), bars * bd::stepsPerBar, pGainD[i]->load(), pPanD[i]->load());
+        kit.render (db, n, ctx, kitOn, decks[(size_t) i]->uiPlaying.load(), pGainD[i]->load(), pPanD[i]->load());
     }
     int depth[Params::numDecks] {};
     for (int i = 0; i < Params::numDecks; ++i)
@@ -579,6 +600,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             }
         }
         decks[(size_t) i]->uiPeak.store (juce::jmax (db.getMagnitude (0, 0, n), db.getMagnitude (1, 0, n)));
+        decks[(size_t) i]->scope.push (db.getReadPointer (0), db.getReadPointer (1), n);   // all of the deck: track, kit, routed-in decks, inserts
         auto& dest = routeOf (i) >= 0 ? deckBufs[(size_t) routeOf (i)] : fxBus;
         dest.addFrom (0, 0, db, 0, 0, n);
         dest.addFrom (1, 0, db, 1, 0, n);
@@ -975,24 +997,43 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
         }
         dx->setAttribute ("seqSlices", sl.joinIntoString (","));
         dx->setAttribute ("seqLanes", lanes.joinIntoString ("|"));
-        // breakdown kit: pattern as "step:hit" per row, row chains, and the file it belongs to
+        // breakdown kit (v2): 4 patterns as "step:hit:vel" per row, lengths, chain, pads, row chains, and the file it belongs to
         auto& kit = kits[(size_t) i];
         if (kit.sourceFile.isNotEmpty())
         {
-            juce::StringArray kp, kr;
+            dx->setAttribute ("kitV", 2);
+            for (int p = 0; p < bd::numPats; ++p)
+            {
+                juce::StringArray kp;
+                for (int r = 0; r < bd::numRows; ++r)
+                {
+                    juce::StringArray st;
+                    for (int k = 0; k < bd::maxSteps; ++k)
+                        if (const int v = kit.hitAt (p, r, k); v > 0) st.add (juce::String (k) + ":" + juce::String (v) + ":" + juce::String (kit.velAt (p, r, k)));
+                    kp.add (st.joinIntoString ("."));
+                }
+                dx->setAttribute ("kitPat" + juce::String (p), kp.joinIntoString ("|"));
+            }
+            juce::StringArray lens, reps, pads, kr;
+            for (int p = 0; p < bd::numPats; ++p) { lens.add (juce::String (kit.lenIdx[p].load())); reps.add (juce::String (kit.reps[p].load())); }
+            for (int pd = 0; pd < bd::numPads; ++pd)
+                pads.add (juce::String (kit.padRow[pd].load()) + ":" + juce::String (kit.padHit[pd].load()) + ":" + juce::String (kit.padMidi[pd].load()));
             for (int r = 0; r < bd::numRows; ++r)
             {
-                juce::StringArray st;
-                for (int k = 0; k < bd::maxSteps; ++k) if (const int v = kit.pat[r][k].load(); v > 0) st.add (juce::String (k) + ":" + juce::String (v));
-                kp.add (st.joinIntoString ("."));
                 auto& q = kit.rs[r];
                 kr.add (juce::StringArray { juce::String (q.vol.load()), juce::String (q.pitch.load()), juce::String (q.attack.load()),
                                             juce::String (q.sustain.load()), juce::String (q.low.load()), juce::String (q.mid.load()),
                                             juce::String (q.high.load()), juce::String ((int) q.mute.load()), juce::String ((int) q.solo.load()),
                                             juce::String (q.sel.load()) }.joinIntoString (","));
             }
+            dx->setAttribute ("kitLens", lens.joinIntoString (","));
+            dx->setAttribute ("kitReps", reps.joinIntoString (","));
+            dx->setAttribute ("kitChain", (int) kit.chain.load());
+            dx->setAttribute ("kitEdit", kit.editPat.load());
+            dx->setAttribute ("kitPads", pads.joinIntoString (","));
+            dx->setAttribute ("kitPadOpts", juce::String ((int) kit.noteRepeat.load()) + "," + juce::String (kit.nrRate.load()) + ","
+                                              + juce::String ((int) kit.fullLevel.load()));
             dx->setAttribute ("kitFile", kit.sourceFile);
-            dx->setAttribute ("kitPat", kp.joinIntoString ("|"));
             dx->setAttribute ("kitRows", kr.joinIntoString ("|"));
         }
     }
@@ -1075,25 +1116,63 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
             }
             {
                 auto& kit = kits[(size_t) i];
-                kit.clearPattern();
+                kit.clearPattern (-2);
                 restoredKitFile[i] = dx->getStringAttribute ("kitFile");
-                juce::StringArray kp, kr;
-                kp.addTokens (dx->getStringAttribute ("kitPat"), "|", {});
-                kr.addTokens (dx->getStringAttribute ("kitRows"), "|", {});
-                for (int r = 0; r < juce::jmin (kp.size(), (int) bd::numRows); ++r)
+                const bool v2 = dx->getIntAttribute ("kitV") >= 2;
+                auto rowOf = [v2] (int r) { return v2 ? r : (r < 10 ? bd::oldRowMap[r] : -1); };
+                auto readPat = [&] (int p, const juce::String& text)
                 {
-                    juce::StringArray st; st.addTokens (kp[r], ".", {});
-                    for (auto& t : st)
-                        if (t.contains (":"))
-                            kit.pat[r][juce::jlimit (0, bd::maxSteps - 1, t.upToFirstOccurrenceOf (":", false, false).getIntValue())]
-                                .store ((int8_t) juce::jlimit (0, bd::maxHits, t.fromFirstOccurrenceOf (":", false, false).getIntValue()));
+                    juce::StringArray kp; kp.addTokens (text, "|", {});
+                    for (int r0 = 0; r0 < kp.size(); ++r0)
+                    {
+                        const int r = rowOf (r0);
+                        if (r < 0 || r >= bd::numRows) continue;
+                        juce::StringArray st; st.addTokens (kp[r0], ".", {});
+                        for (auto& t : st)
+                        {
+                            juce::StringArray f; f.addTokens (t, ":", {});
+                            if (f.size() < 2) continue;
+                            kit.setStep (p, r, juce::jlimit (0, bd::maxSteps - 1, f[0].getIntValue()), f[1].getIntValue(),
+                                         f.size() > 2 ? f[2].getIntValue() : bd::defVel);
+                        }
+                    }
+                };
+                if (v2) for (int p = 0; p < bd::numPats; ++p) readPat (p, dx->getStringAttribute ("kitPat" + juce::String (p)));
+                else readPat (0, dx->getStringAttribute ("kitPat"));
+                {
+                    juce::StringArray lens, reps, pads, opts;
+                    lens.addTokens (dx->getStringAttribute ("kitLens"), ",", {});
+                    reps.addTokens (dx->getStringAttribute ("kitReps"), ",", {});
+                    pads.addTokens (dx->getStringAttribute ("kitPads"), ",", {});
+                    opts.addTokens (dx->getStringAttribute ("kitPadOpts"), ",", {});
+                    for (int p = 0; p < bd::numPats; ++p)
+                    {
+                        kit.lenIdx[p].store (p < lens.size() ? juce::jlimit (0, 5, lens[p].getIntValue()) : juce::jlimit (0, 5, (int) pKitLen[i]->load()));
+                        kit.reps[p].store (p < reps.size() ? juce::jlimit (0, 16, reps[p].getIntValue()) : 1);
+                    }
+                    for (int pd = 0; pd < juce::jmin (pads.size(), (int) bd::numPads); ++pd)
+                    {
+                        juce::StringArray f; f.addTokens (pads[pd], ":", {});
+                        if (f.size() < 3) continue;
+                        kit.padRow[pd].store (juce::jlimit (0, bd::numRows - 1, f[0].getIntValue()));
+                        kit.padHit[pd].store (f[1].getIntValue());
+                        kit.padMidi[pd].store (f[2].getIntValue());
+                    }
+                    if (opts.size() >= 3) { kit.noteRepeat.store (opts[0].getIntValue() != 0); kit.nrRate.store (juce::jlimit (0, 3, opts[1].getIntValue())); kit.fullLevel.store (opts[2].getIntValue() != 0); }
+                    kit.chain.store (dx->getIntAttribute ("kitChain") != 0);
+                    const int ep = juce::jlimit (0, bd::numPats - 1, dx->getIntAttribute ("kitEdit"));
+                    kit.editPat.store (ep); kit.playPat.store (ep);
                 }
-                for (int r = 0; r < juce::jmin (kr.size(), (int) bd::numRows); ++r)
+                juce::StringArray kr;
+                kr.addTokens (dx->getStringAttribute ("kitRows"), "|", {});
+                for (int r0 = 0; r0 < kr.size(); ++r0)
                 {
-                    juce::StringArray v; v.addTokens (kr[r], ",", {});
-                    if (v.size() < 10) continue;
+                    const int r = rowOf (r0);
+                    juce::StringArray v; v.addTokens (kr[r0], ",", {});
+                    if (r < 0 || r >= bd::numRows || v.size() < 10) continue;
                     auto& q = kit.rs[r];
-                    q.vol = v[0].getFloatValue(); q.pitch = v[1].getFloatValue(); q.attack = v[2].getFloatValue(); q.sustain = v[3].getFloatValue();
+                    q.vol = v[0].getFloatValue(); q.pitch = v[1].getFloatValue(); q.attack = v[2].getFloatValue();
+                    q.sustain = v2 ? juce::jlimit (0.f, (float) (bd::numSus - 1), v[3].getFloatValue()) : 0.f;   // old sustain was a tail shaper
                     q.low = v[4].getFloatValue(); q.mid = v[5].getFloatValue(); q.high = v[6].getFloatValue();
                     q.mute = v[7].getIntValue() != 0; q.solo = v[8].getIntValue() != 0; q.sel = v[9].getIntValue();
                 }
@@ -1150,7 +1229,8 @@ int MeltdeckProcessor::routeOf (int deck) const
 
 int MeltdeckProcessor::kitSteps (int deck) const
 {
-    return Params::seqLenBars[juce::jlimit (0, 5, (int) pKitLen[deck]->load())] * bd::stepsPerBar;
+    auto& k = kits[(size_t) deck];
+    return k.patSteps (k.editPat.load());
 }
 
 // Breakdown runs by itself: when a track is loaded (from the mix), and again once its stems are finished.
@@ -1187,7 +1267,7 @@ void MeltdeckProcessor::breakDown (int deck)
             if (k.analysedFrom != s) return;   // a newer track is being analysed
             const bool sameFile = k.sourceFile == s->file.getFullPathName() && k.getKitForGui() != nullptr;
             bool anyPattern = false;
-            for (auto& r : k.pat) for (auto& st : r) if (st.load() != 0) { anyPattern = true; break; }
+            for (int q = 0; q < bd::numPats && ! anyPattern; ++q) anyPattern = k.patternHasNotes (q);
             k.setKit (result, sameFile || (restoredKitFile[deck] == s->file.getFullPathName() && anyPattern));
             restoredKitFile[deck].clear();
             k.sourceFile = s->file.getFullPathName();
@@ -1199,7 +1279,7 @@ void MeltdeckProcessor::breakDown (int deck)
 juce::File MeltdeckProcessor::renderKitToFile (int deck, int rowMask, const juce::String& label)
 {
     juce::AudioBuffer<float> buf;
-    kits[(size_t) deck].renderOffline (rowMask, kitSteps (deck), uiBpm.load(), sr, buf);
+    kits[(size_t) deck].renderOffline (rowMask, kits[(size_t) deck].editPat.load(), uiBpm.load(), sr, buf);
     auto dir = getRecordingsFolder().getChildFile ("Breakdown");
     dir.createDirectory();
     auto s = decks[(size_t) deck]->getSampleForGui();

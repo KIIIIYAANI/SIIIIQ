@@ -39,7 +39,7 @@ public:
     bool loadFile (int deck, const juce::File& f);
     void unloadDeck (int deck);
 
-    enum class CmdType { CueDown, CueUp, CueClear, PlayToggle, Stop, Slice, Seek, SetGrid, Key, MoveLoop, KitHit };
+    enum class CmdType { CueDown, CueUp, CueClear, PlayToggle, Stop, Slice, Seek, SetGrid, Key, MoveLoop, KitHit, KitPad, KitPadUp };
     // Laptop keyboard pads: key index 0-31 (Params::keyLeft then keyRight) arrives as a note on channel 16
     void sendKey (int keyIndex, bool down) { sendCommand (CmdType::Key, 0, keyIndex, down ? 1.0 : 0.0); }
     void sendCommand (CmdType t, int deck, int idx = 0, double value = 0.0);
@@ -93,6 +93,7 @@ public:
 
     // Breakdown kits (one per deck) + the master Squash
     bd::KitPlayer& getKit (int i) { return kits[(size_t) i]; }
+    std::atomic<int> kitFocusDeck { 0 };            // MIDI kit pads play this deck's kit (the open deck)
     void breakDown (int deck);                       // (re)analyse the deck's track now (background thread)
     int kitSteps (int deck) const;                   // pattern length in 1/16 steps
     // Drag-out: renders kit rows (bit mask) for the kit length at the master tempo into Recordings/Breakdown

@@ -7,8 +7,21 @@
 // mute / solo, and can be rendered to a WAV (drag-out). The default pattern is the groove the track itself plays.
 namespace bd
 {
-enum Row { kick = 0, snare, hat, cym, perc, fill, brk, bass, notes, vox, numRows };
-inline const char* rowNames[] { "KICK", "SNARE", "HAT", "CYMBAL", "PERC", "FILL", "BREAK", "BASS", "NOTES", "VOX" };
+enum Row { kick = 0, snare, hat, cym, perc, fill, brk, sub, midb, notes, vox, adlib, uniq, numRows };
+inline const char* rowNames[] { "KICK", "SNARE", "HAT", "CYMBAL", "PERC", "FILL", "BREAK", "SUB BASS", "MID BASS", "NOTES", "VOX", "ADLIB", "UNIQUE" };
+// sessions saved with the old 10 rows: old row -> new row
+inline const int oldRowMap[] { kick, snare, hat, cym, perc, fill, brk, sub, notes, vox };
+constexpr int numPats = 4;                            // patterns A-D per kit
+constexpr int numPads = 9;                            // 3 x 3 pad mode
+constexpr int defVel = 100;
+inline const int lenBars[] { 1, 2, 4, 8, 16, 32 };
+// SUS: one shot (the slice as cut) or a gate length; a gate plays on through the stem past the slice end
+constexpr int numSus = 8;
+inline const int susSteps[] { 0, 1, 2, 4, 8, 16, 32, 64 };
+inline const char* susNames[] { "ONE SHOT", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS" };
+// note repeat rates, in 1/32 steps
+inline const int nrRate32[] { 8, 4, 2, 1 };
+inline const char* nrNames[] { "1/4", "1/8", "1/16", "1/32" };
 constexpr int maxHits = 16;
 constexpr int stepsPerBar = 16;                       // 1/16 steps
 constexpr int maxSteps = 32 * stepsPerBar;            // 32 bars
@@ -42,7 +55,7 @@ juce::String noteName (float hz);
 // Per-row settings, shared by the GUI and the audio thread (saved with the session)
 struct RowSettings
 {
-    std::atomic<float> vol { 1.f }, pitch { 0.f }, attack { 0.f }, sustain { 0.f }, low { 0.f }, mid { 0.f }, high { 0.f };
+    std::atomic<float> vol { 1.f }, pitch { 0.f }, attack { 0.f }, sustain { 0.f } /* 0..numSus-1 */, low { 0.f }, mid { 0.f }, high { 0.f };
     std::atomic<bool> mute { false }, solo { false };
     std::atomic<int> sel { 0 };   // hit the GUI paints with
 };
@@ -64,16 +77,18 @@ struct Biquad
 // One row's playback: two voices (a new hit crossfades the old one out), shaper, EQ
 struct RowEngine
 {
-    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f; double t = 0.0; };
+    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f, vg = 1.f; double t = 0.0, gate = -1.0; };
     Voice v[2];
     int next = 0;
-    Biquad eq[3];
+    Biquad eq[3], band[2];                    // SUB BASS: low-pass, MID BASS: high-pass (fixed, before the EQ)
+    double bandRate = 0.0;
     float eqKey[3] { 1e9f, 1e9f, 1e9f };
     float level = 0.f;
-    void trigger (const Hit& h, double speed);
-    // adds this row into L/R (n samples); gain includes row volume, mute/solo and the deck gain
-    void render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, float gainL, float gainR,
-                 const std::vector<int>& trigAt, const std::vector<int>& trigHit, float* scratchL, float* scratchR);
+    void trigger (const Hit& h, double speed, float velGain, double gateSamples, double srcLen);
+    // adds this row into L/R (n samples); gain includes row volume, mute/solo and the deck gain.
+    // trigHit: hit index | velocity << 8
+    void render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, double samplesPerStep,
+                 float gainL, float gainR, const std::vector<int>& trigAt, const std::vector<int>& trigHit, float* scratchL, float* scratchR);
 };
 
 class KitPlayer
@@ -84,19 +99,50 @@ public:
     // message thread
     void setKit (std::shared_ptr<KitData> k, bool keepPattern);
     std::shared_ptr<KitData> getKitForGui() const { return guiKit; }
-    void clearPattern();
-    void loadGroove();   // the track's own groove, repeated over the whole pattern
-    // dice: a new take on this row's part (over `steps` steps), drawn from the track's groove and its hits
+    // pattern edits work on the pattern being edited (editPat) unless p is given
+    void clearPattern (int p = -1);
+    void clearRow (int row, int p = -1);
+    void copyPattern (int from, int to);
+    void loadGroove (int p = -1);   // the track's own groove, repeated over the whole pattern
+    // dice: a new take on this row's part, drawn from the track's groove and its hits
     void randomizeRow (int row, int steps, juce::Random& rnd);
     bool rowHasHits (int row) const { auto k = guiKit; return k != nullptr && ! k->rows[row].empty(); }
+    bool patternHasNotes (int p) const;
+    int patSteps (int p) const { return lenBars[juce::jlimit (0, 5, lenIdx[juce::jlimit (0, numPats - 1, p)].load())] * stepsPerBar; }
+    int hitAt (int p, int r, int s) const { return pat[p][r][s].load (std::memory_order_relaxed); }
+    int velAt (int p, int r, int s) const { return vel[p][r][s].load (std::memory_order_relaxed); }
+    void setStep (int p, int r, int s, int hit, int v = defVel)
+    {
+        vel[p][r][s].store ((uint8_t) juce::jlimit (1, 127, v));
+        pat[p][r][s].store ((int8_t) juce::jlimit (0, maxHits, hit));
+    }
+    // the GUI picks a pattern: edit it, and play it next (cued to the end of the playing pattern while playing)
+    void selectPattern (int p, bool playingNow);
     // audio thread
-    void render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, int steps, float gain, float pan);
+    void render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan);
     void audition (int row, int hit);
-    // message thread: render rows (bit mask) for `steps` steps at bpm, exactly loop length
-    void renderOffline (int rowMask, int steps, double bpm, double sampleRate, juce::AudioBuffer<float>& out);
+    void padDown (int pad, int velocity);   // audio thread (commands / MIDI)
+    void padUp (int pad);
+    // MIDI note (channel 0-15, note) -> pad, or -1. Learn: the next note-on goes to padLearn.
+    int padForNote (int ch, int note) const;
+    // message thread: render rows (bit mask) of pattern p at bpm, exactly the pattern length
+    void renderOffline (int rowMask, int p, double bpm, double sampleRate, juce::AudioBuffer<float>& out);
 
     RowSettings rs[numRows];
-    std::atomic<int8_t> pat[numRows][maxSteps];
+    std::atomic<int8_t> pat[numPats][numRows][maxSteps];
+    std::atomic<uint8_t> vel[numPats][numRows][maxSteps];
+    std::atomic<int> lenIdx[numPats];            // index into lenBars
+    std::atomic<int> reps[numPats];              // chain: times each pattern plays (0 = skipped)
+    std::atomic<bool> chain { false };
+    std::atomic<int> editPat { 0 }, playPat { 0 }, cuedPat { -1 };
+    std::atomic<int> uiPat { 0 }, uiRep { 0 };
+    // pads
+    std::atomic<int> padRow[numPads], padHit[numPads];   // padHit -1 = the row's selected hit
+    std::atomic<int> padMidi[numPads];                   // channel * 128 + note
+    std::atomic<int> padLearn { -1 };
+    std::atomic<bool> padRec { false }, noteRepeat { false }, fullLevel { false }, erase { false };
+    std::atomic<int> nrRate { 2 };
+    std::atomic<float> uiPadFlash[numPads] {};
     std::atomic<int> uiStep { -1 };
     std::atomic<float> uiRowLevel[numRows] {};
     std::atomic<int> uiState { 0 };          // 0 nothing, 1 analysing, 2 ready
@@ -110,7 +156,14 @@ private:
     std::shared_ptr<KitData> guiKit;
     RowEngine rows[numRows];
     double outRate = 44100.0;
-    long long lastStepAbs = LLONG_MIN;
+    long long lastStepAbs = LLONG_MIN, last32 = LLONG_MIN, patStartAbs = 0, skipAbs[numRows];
+    int curPat = 0, repCount = 0;
+    uint32_t held = 0;
+    int heldVel[numPads] {};
+    struct PadEvt { int pad, vel; };
+    std::vector<PadEvt> padEvts;   // audio thread only
+    int padTarget (int pad, int& row) const;
+    void nextPattern (long long a);
     std::vector<int> trigAt[numRows], trigHit[numRows];
     std::vector<float> scratchL, scratchR;
     std::atomic<int> pendingAudition { -1 };

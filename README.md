@@ -24,16 +24,19 @@ Runs as a standalone Mac app and as a VST3 / AU plugin (JUCE 8, C++).
 |---|---|
 | **1. First build** (4 decks, hot cues, stem mixer, FX rack) | **2. Meltdown skin** (tempo display, deck FX tabs, per-unit FX targets) |
 | ![First build](Docs/progress/01-first-build.png) | ![Meltdown skin](Docs/progress/02-meltdown-skin.png) |
-| **3. Sequencer, pads and themes** (step sequencer under every deck, slice pads, laptop keys) | **4. Now: cockpit layout + Breakdown kit** (stacked decks, KIT tab, pickwhip routing, Squash) |
-| ![Sequencer and pads](Docs/progress/03-sequencer-and-pads.png) | ![Current UI](Docs/progress/04-now-cockpit-kit.png) |
+| **3. Sequencer, pads and themes** (step sequencer under every deck, slice pads, laptop keys) | **4. Cockpit layout + Breakdown kit** (stacked decks, KIT tab, pickwhip routing, Squash) |
+| ![Sequencer and pads](Docs/progress/03-sequencer-and-pads.png) | ![Cockpit](Docs/progress/04-now-cockpit-kit.png) |
+| **5. Now: kit patterns A–D, velocity, 13 rows** (chain, select / copy, Squash band screen) | **6. Now: 9-pad MPC-style mode** (note repeat, REC, full level, MIDI learn) |
+| ![Kit patterns](Docs/progress/05-kit-patterns.png) | ![Pad mode](Docs/progress/06-kit-pads.png) |
 
 Themes: [Ink](Docs/progress/theme-ink.png) · [Forest](Docs/progress/theme-forest.png) · [Rainbro](Docs/progress/theme-rainbro.png)
 
 ### Done so far
-Hot cues and gate cues · beat grid, sync and keylock (Signalsmith Stretch) · on-device stem separation (Demucs / Core ML) · loop, repeat, stutter, chop, glitch, time-distortion and mash effects · per-deck step sequencer and slice pads · 7-unit FX rack with deck targets and FX sequencing · MIDI learn and laptop-keyboard play · bar-synced recording and resampling · Breakdown kit (KIT tab) · drag-out to a DAW · pickwhip routing between decks · Squash multiband compressor and clipper · headless test suite (97 checks).
+Hot cues and gate cues · beat grid, sync and keylock (Signalsmith Stretch) · on-device stem separation (Demucs / Core ML) · loop, repeat, stutter, chop, glitch, time-distortion and mash effects · per-deck step sequencer and slice pads · 7-unit FX rack with deck targets and FX sequencing · MIDI learn and laptop-keyboard play · bar-synced recording and resampling · Breakdown kit (KIT tab) · drag-out to a DAW · pickwhip routing between decks · Squash multiband compressor and clipper with a band screen · kit patterns A–D with chain · step velocity, hit drag, box select / copy / duplicate · sub / mid bass, adlib and unique rows · 9-pad MPC-style mode with note repeat and MIDI learn · decks open with a click on the card · headless test suite (110 checks).
 
 ### Next
-- Try drag-out and cable patching by hand in Ableton and tune from real use
+- Try drag-out, cable patching and the kit pads by hand (Ableton, a MIDI pad controller) and tune from real use
+- Check the new rows (mid bass, adlib, unique) on more tracks with stems
 - More look tuning toward the reference art
 - Signed / notarized builds and an installer
 - Windows build
@@ -71,7 +74,7 @@ The same **Audio I/O** window sets an *input* (mic or audio interface) for recor
 - 8 hot cues per deck: tap an empty pad to set a cue, tap a set pad to play from exactly that marker (on the next beat when playing with QUANT on), shift-click or right-click to clear. **Cue Mode = Gate** plays only while the pad is held.
 - **Sync** locks the deck to master BPM using **Smp BPM**, which is estimated when a file loads. Turn Sync off to use **Rate** instead.
 - **KEY** (keylock, on by default) changes tempo without changing pitch, using the Signalsmith Stretch phase-vocoder: clean, no grain warble, at any tempo ratio. Its ~100 ms latency is compensated so the deck stays on the beat.
-- Deck layout: a tab row (**LOOP · REPEAT · STUTTER · CHOP · GLITCH · TIME · SEQ · PADS · MORE**). Clicking a tab only **shows** that effect's page (so looking at Loop never resets a running loop). Each page has its own **ON** switch; a tab is lit while its effect is on. Shift-click a tab to switch its effect on/off without leaving the page you're on.
+- Deck layout: a tab row (**LOOP · REPEAT · STUTTER · CHOP · GLITCH · TIME · KIT · MORE**; the slice-pad settings are in MORE, the step sequencer is under the waveform). Clicking a tab only **shows** that effect's page (so looking at Loop never resets a running loop). Each page has its own **ON** switch; a tab is lit while its effect is on. Shift-click a tab to switch its effect on/off without leaving the page you're on.
   Beside the tabs: **KEY · REV · QUANT**. Mixer knobs: Volume, Pan, Pitch, **Filter**, Rate (greyed while synced), Jump Grid.
 - Per-deck playhead FX: **LOOP**, **REPEAT** (beat repeat with slip), **STUTTER** (retriggers one grid slice: Rate 1/16 … 2 beats, Roll speeds it up while held, Decay fades each hit), **CHOP** (tempo-synced random slice jumps), **GLITCH** (mirrors Chop: Glitch Step/Len/Pos pick where each hit grabs from, Chance rolls each step, modes Stutter/Reverse/Oct Up/Oct Down/Dropout/Jump/Mash, plus a **Mash** knob for data-mashing: smear, bit damage, byte swap, decimate), **TIME DIST** (tape stop, wobble, half time, warp, rewind).
 - **Filter**: one knob. Left of centre is a low-pass (down to 80 Hz), right of centre a high-pass (up to 8 kHz), centre = off.
@@ -86,7 +89,7 @@ The same **Audio I/O** window sets an *input* (mic or audio interface) for recor
 - **MENU → User Manual** opens the full manual explaining every control.
 
 ## Finger drumming (slice pads)
-Light **PADS** on a deck and its pads, MIDI and laptop keys play **slices** of the sample as drum hits.
+Switch on **Slices On** (MORE page) on a deck and its pads, MIDI and laptop keys play **slices** of the sample as drum hits.
 - **Slice By**: **Grid** (every *Grid* note value, e.g. 1/8, from hot cue 1, or from the grid downbeat if cue 1 is at the very start), **Transients** (detected hits, sample-accurate, from cue 1), **Track** (whole track in equal parts) or **Hot Cues** (your 8 cues are the slices). **Slices**: 4, 8, 16 or 32.
 - **Length**: **To Next** (exactly one slice), 1/32 … 2 bars, or **Hold** (One-Shot: the deck plays on from the slice; Gate: plays until you let go).
 - **Trigger**: **One-Shot** plays the full length, **Gate** stops when you release the pad/key/note.
@@ -95,7 +98,7 @@ Light **PADS** on a deck and its pads, MIDI and laptop keys play **slices** of t
 - **Velocity** (MORE page): hits follow how hard you play.
 - Hits are mixed after keylock, so they sound instantly (no keylock delay), at the sample's own tempo with Pitch applied. On a playing deck a hit mutes the track while it sounds and the track carries on underneath (slip), still grid-locked.
 - Slice markers are numbered along the bottom of the waveform; the sounding slice lights up and gets its own playhead.
-- **MIDI**: channels 2–5 = decks 1–4, note C2 (36) = slice 1 upward, velocity-sensitive, note-off ends Gate hits. On channel 1, the hot-cue notes play slices 1–8 on decks in PADS mode.
+- **MIDI**: channels 2–5 = decks 1–4, note C2 (36) = slice 1 upward, velocity-sensitive, note-off ends Gate hits. On channel 1, the hot-cue notes play slices 1–8 on decks with Slices On.
 
 ### Laptop keyboard (KEYS)
 Press **KEYS** in the top bar to play from the computer keyboard. Each hand gets a 4×4 grid, bottom row = pads 1–4 (MPC order):
@@ -106,7 +109,7 @@ Q W E R    9-12        U I O P    9-12
 A S D F    5-8         J K L ;    5-8
 Z X C V    1-4         M , . /    1-4
 ```
-**Keys L / Keys R** choose the deck for each grid. With PADS on, keys play slices 1–16; with PADS off, keys 1–8 play hot cues. The key letter shows on each pad.
+**Keys L / Keys R** choose the deck for each grid. With Slices On, keys play slices 1–16; with it off, keys 1–8 play hot cues. The key letter shows on each pad.
 Keys are sent as MIDI notes on channel 16, so **MIDI LEARN** works with them: click a control, press a key. Cmd/Ctrl/Alt shortcuts pass through untouched. In a DAW, click the Meltdeck window first (and turn off the host's own computer-keyboard MIDI if it grabs the keys).
 
 ## Stems
@@ -184,13 +187,22 @@ Each deck has a **VIS** screen (a small one on each card and FX unit) whose scie
 The old skins (Gonzo, Rainbro, Sewerpunx, Soppy Forest, Ink) are archived: still in the code (`Skin.h`, `SkinFx.h`, `SkinThemes.h`) but not selectable.
 
 ## Breakdown (KIT tab)
-Every loaded track is broken down into labelled hits on ten rows: kick, snare, hat, cymbal, perc, fill / roll, break (whole bars), bass notes, music notes (named by pitch) and vox. It runs in the background from the mix, then again from the stems once they're done. The KIT tab shows the rows: pick a row's hit (arrows / scroll, click to hear), paint steps, roll a dice per row (or DICE ALL), and shape each row with volume, pitch, attack, sustain and low / mid / high EQ, mute and solo. The default pattern is the track's own groove. KIT ON plays the kit instead of the track (TRACK keeps the track underneath); it follows the deck's play / pause and the master tempo. Code: `Source/Breakdown.h/.cpp`.
+Every loaded track is cut into labelled hits on 13 rows: kick, snare, hat, cymbal, perc, fill / roll, break (whole bars), **sub bass** (low-passed, named by note), **mid bass** (high-passed, from the bass stem), music notes, vox (long phrases), **adlib** (short vocal shouts) and **unique** (the sounds in the music least like the rest: risers, stabs, one-off FX). It runs from the mix first, then again from the stems.
+
+- **Patterns A–D**: click a letter to edit it. While the kit plays, the click cues it: it starts when the playing pattern ends. Right-click a letter to copy it to another letter, clear it, or set its chain count. **CHAIN** plays A → B → C → D, each for its count (0 = skip). Each pattern has its own length (1–32 bars).
+- **Steps**: click an empty step to place the row's hit. Click a lit step to clear it. Drag a lit step up / down: **VEL** mode sets its velocity, **HIT** mode picks which hit it plays (Cmd flips the mode). The bar under a step shows its velocity; the number shows its hit.
+- **AUDITION**: on = you hear a hit when you place or change it (while the kit is stopped).
+- **SELECT** (or shift-drag): draw a box over steps. **COPY** (Cmd+C), **PASTE** at the last clicked step (Cmd+V), **DUP** pastes the box right after itself (Cmd+D), Delete clears it.
+- Per row: `< hit >` (click the name for the full list), dice **?**, clear **×**, VOL, PIT, ATK, **SUS** (ONE SHOT, or a gate of 1/16 to 4 BARS that plays on through the stem), LO / MID / HI, M / S, drag-out.
+- **PADS view**: 9 MPC-style pads (pad 1 bottom left). Click high on a pad for a hard hit. Right-click: pick the pad's row and hit. **REC** writes hits into the playing pattern on the nearest 1/16. **NOTE REPEAT** (1/4–1/32) repeats a held pad. **FULL LEVEL** plays every hit at 127. **ERASE** + hold a pad removes its row's steps as they pass. **LEARN MIDI** maps a controller pad; the default is notes 36–44 on channel 10. MIDI pads play the open deck's kit.
+
+Code: `Source/Breakdown.h/.cpp`.
 
 ## Routing (pickwhip)
 Drag a cable from a deck's **OUT** socket onto another deck to feed it into that deck (its inserts, mute, volume), and chain as many as you like. Drop on the top bar or click the socket for master. Loops are refused. FX units have a socket too: drop it on a deck / the top bar to toggle that target.
 
 ## Squash
-3-band compressor + soft clipper on the master (8th plate in the FX row): Amount, Low / Mid / High level, Clip, and gain-reduction meters.
+3-band compressor + soft clipper on the master (8th plate in the FX row): Amount, Low / Mid / High level, Clip. The band screen shows frequency left to right. The two lines are the crossovers (drag them). In each band the bar is the level going in, the dashed line is the threshold set by Amount, and the glow from the top is the gain reduction. The top line reads the threshold, ratio, clip drive and output level.
 
 ## Drag-out
 Drag WAVs straight into a DAW: each kit row or the whole kit (exactly the pattern length at the master tempo, rendered to `~/Music/Meltdeck/Recordings/Breakdown/`), the master from the last TAKE (top bar), or a deck's file from the last TAKE (deck header).

@@ -290,9 +290,13 @@ private:
     bool wiring = false;
 };
 
-// KIT page: the track broken down into rows (kick, snare, hat ... vox). Each row: its hit (arrows to pick,
-// click the name to hear it), a dice, 32 steps of the pattern, its chain (vol, pitch, attack, sustain, low /
-// mid / high), mute / solo and a drag-out handle. Click a step to place the row's hit there, click it again to clear.
+// KIT page: the track broken down into rows (kick, snare, hat ... sub bass, mid bass ... adlib, unique). Each row: its
+// hit (arrows, or click the name for the full list), a dice, a clear, the steps of the pattern, its chain (vol, pitch,
+// attack, sustain, low / mid / high), mute / solo and a drag-out handle.
+// Steps: click an empty step to place the row's hit, click a lit step to clear it, drag a lit step up / down to set its
+// velocity (VEL) or to choose which hit it plays (HIT). SELECT (or shift-drag) draws a box: copy, paste, duplicate.
+// Patterns A-D: click to edit (and play it next); CHAIN plays them in order, each for its repeat count.
+// PADS view: 9 MPC-style pads (pad 1 bottom left) with REC, note repeat, full level, erase and MIDI learn.
 class KitPage : public juce::Component
 {
 public:
@@ -301,32 +305,66 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;
     void tick();
-    static constexpr int headH = 40, rowH = 26;
+    static constexpr int headH = 64, rowH = 20;
 private:
-    struct Cols { float name, hitL, hitName, hitR, dice, grid, gridW, knobs, m, s, drag; };
+    struct Cols { float name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, m, s, drag; };
     Cols cols() const;
     juce::Rectangle<float> rowRect (int r) const { return { 0.f, (float) (headH + r * rowH), (float) getWidth(), (float) rowH }; }
+    juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }
+    juce::Rectangle<float> padRect (int pad) const;
+    juce::Rectangle<float> cellRect (int r, int kk) const;
     int pageFirst() const;
     int totalSteps() const { return proc.kitSteps (deck); }
+    int stepAt (float x) const;
     void setSel (int row, int sel, bool audition);
+    void hitMenu (int row);
+    void patternMenu (int p);
+    void padMenu (int pad);
+    void audition (int row, int hit);
+    bool auditionOn() const { return audBtn.getToggleState(); }
+    void copySel();
+    void pasteAt (int step, int row);
+    void duplicateSel();
+    void deleteSel();
+    void setView (bool pads);
     MeltdeckProcessor& proc;
     int deck;
     juce::Colour col;
     const SkinState& skin;
-    std::unique_ptr<ParamControl> onBtn, lenBox, trackBtn;
+    std::unique_ptr<ParamControl> onBtn, trackBtn;
+    juce::ComboBox lenCombo, nrCombo;
+    juce::TextButton chainBtn { "CHAIN" }, stepsBtn { "STEPS" }, padsBtn { "PADS" }, audBtn { "AUDITION" }, velBtn { "VEL" }, hitBtn { "HIT" },
+        selBtn { "SELECT" };
     juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
-        prevBtn { "<" }, nextBtn { ">" };
+        copyBtn { "COPY" }, pasteBtn { "PASTE" }, dupBtn { "DUP" }, prevBtn { "<" }, nextBtn { ">" };
+    juce::TextButton recBtn { "REC" }, nrBtn { "NOTE REPEAT" }, fullBtn { "FULL LEVEL" }, eraseBtn { "ERASE" }, learnBtn { "LEARN MIDI" };
     juce::Label status;
     juce::OwnedArray<Knob> knobs;                 // numRows x 7
-    juce::OwnedArray<juce::TextButton> muteB, soloB, diceB;
+    juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB;
     juce::OwnedArray<DragOut> drags;
     DragOut dragAll;
     juce::Random rnd;
+    float patX = 0.f;
+    bool padView = false;
     int page = 0;
     juce::uint32 manualUntil = 0;
+    // mouse
+    enum class Drag { none, paint, cell, marquee, pad };
+    Drag drag = Drag::none;
     int dragRow = -1, dragVal = 0, lastStep = -1;
+    int cellR = -1, cellSt = -1, startVel = 0, startHit = 0, axis = 0;
+    float downX = 0.f, downY = 0.f;
+    juce::String dragInfo;
+    // selection (rows / steps, inclusive) and the cursor (paste point)
+    bool hasSel = false;
+    int selR0 = 0, selR1 = 0, selS0 = 0, selS1 = 0, anchorR = 0, anchorS = 0, cursorR = 0, cursorSt = 0;
+    struct Clip { int row0 = 0, rows = 0, steps = 0; std::vector<int> hit, vel; };
+    static Clip clip;
+    int padSel = 0, padDownIdx = -1;
 };
 
 class DeckStrip : public Plate, public juce::FileDragAndDropTarget
@@ -378,6 +416,7 @@ private:
     ArtView art;
     Scope scope;
     juce::TextButton loadBtn { "LOAD" }, stemsBtn { "STEMS" }, gridBtn { "GRID" };
+    juce::TextButton expandBtn { juce::CharPointer_UTF8 ("OPEN \xe2\x96\xbe") };
     BigBpm bpm;
     Knob zoomKnob;
     juce::Label zoomLabel;
@@ -425,9 +464,19 @@ public:
     SquashUnit (MeltdeckProcessor&, const SkinState&);
     void resized() override;
     void paintOverChildren (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
 private:
+    // the band screen: frequency left to right (log), crossovers you can drag, each band's level, threshold and squash
+    float xOf (float hz) const;
+    float hzOf (float x) const;
+    int lineNear (float x) const;
     MeltdeckProcessor& proc;
     juce::OwnedArray<ParamControl> controls;
+    juce::Rectangle<float> screen;
+    int dragLine = -1;
 };
 
 class TopPlate : public Plate

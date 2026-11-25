@@ -280,6 +280,8 @@ struct Multiband
     LR x1, x2, apLow;
     float env[3] {}, grNow[3] {};
     std::atomic<float> uiGr[3] {};   // gain reduction per band, dB (positive)
+    std::atomic<float> uiLvl[3] { -100.f, -100.f, -100.f };   // level going in per band, dB (peak envelope)
+    std::atomic<float> uiOut { -100.f };                       // after the bands and the clipper, dB
     Ramp ramp;
     double sr = 44100.0;
     std::vector<float> bl[3], br[3];
@@ -297,7 +299,7 @@ struct Multiband
     }
     void process (float* L, float* R, int n, bool on, float squash, float lowDb, float midDb, float highDb, float clip, float xo1, float xo2)
     {
-        if (ramp.idle (on)) { for (auto& g : uiGr) g.store (0.f); return; }
+        if (ramp.idle (on)) { for (auto& g : uiGr) g.store (0.f); for (auto& l : uiLvl) l.store (-100.f); uiOut.store (-100.f); return; }
         n = juce::jmin (n, (int) bl[0].size());
         x1.lp.setCutoffFrequency (xo1); x1.hp.setCutoffFrequency (xo1);
         x2.lp.setCutoffFrequency (xo2); x2.hp.setCutoffFrequency (xo2);
@@ -308,7 +310,7 @@ struct Multiband
         const float trims[3] { lowDb, midDb, highDb };
         // clipper drive: clip 0 = clean, 1 = +18 dB into tanh
         const float drive = juce::Decibels::decibelsToGain (18.f * clip);
-        float grMax[3] {};
+        float grMax[3] {}, envMax[3] {}, outPk = 0.f;
         for (int i = 0; i < n; ++i)
         {
             float x[2] { L[i], R[i] }, b[3][2];
@@ -329,6 +331,7 @@ struct Multiband
                 if (over > knee * 0.5f) gr = over * (1.f - 1.f / ratio);
                 else if (over > -knee * 0.5f) { const float t = over + knee * 0.5f; gr = (1.f - 1.f / ratio) * t * t / (2.f * knee); }
                 grMax[k] = juce::jmax (grMax[k], gr);
+                envMax[k] = juce::jmax (envMax[k], env[k]);
                 const float g = juce::Decibels::decibelsToGain (makeup + trims[k] - gr);
                 yl += b[k][0] * g; yr += b[k][1] * g;
             }
@@ -336,8 +339,14 @@ struct Multiband
             const float w = ramp.next (on);
             L[i] = L[i] + (yl - L[i]) * w;
             R[i] = R[i] + (yr - R[i]) * w;
+            outPk = juce::jmax (outPk, std::abs (L[i]), std::abs (R[i]));
         }
-        for (int k = 0; k < 3; ++k) { grNow[k] = juce::jmax (grMax[k], grNow[k] * 0.8f); uiGr[k].store (grNow[k]); }
+        for (int k = 0; k < 3; ++k)
+        {
+            grNow[k] = juce::jmax (grMax[k], grNow[k] * 0.8f); uiGr[k].store (grNow[k]);
+            uiLvl[k].store (juce::jmax (juce::Decibels::gainToDecibels (envMax[k] + 1.0e-9f), uiLvl[k].load() - 1.5f));
+        }
+        uiOut.store (juce::jmax (juce::Decibels::gainToDecibels (outPk + 1.0e-9f), uiOut.load() - 1.5f));
     }
 };
 } // namespace fx

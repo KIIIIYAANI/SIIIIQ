@@ -1059,7 +1059,7 @@ int main (int argc, char** argv)
                 if (! k->rows[r].empty()) std::cout << " (" << k->rows[r][0].name << ")";
                 std::cout << "\n";
             }
-        for (auto& r : kit.pat) for (auto& st : r) lit += st.load() != 0 ? 1 : 0;
+        for (auto& r : kit.pat[0]) for (auto& st : r) lit += st.load() != 0 ? 1 : 0;
         check (rowsWithHits >= 2 && hits >= 4, "breakdown finds labelled hits on several rows (" + juce::String (rowsWithHits) + " rows, " + juce::String (hits) + " hits)");
         check (lit > 0, "the default pattern is the track's own groove (" + juce::String (lit) + " steps)");
 
@@ -1071,7 +1071,7 @@ int main (int argc, char** argv)
         check (kitLevel > 1.0e-3, "kit plays its pattern (rms " + juce::String (kitLevel, 4) + ")");
         // the kit replaces the track: an empty pattern is (near) silent
         std::vector<int8_t> saved;
-        for (auto& r : kit.pat) for (auto& st : r) saved.push_back (st.load());
+        for (auto& r : kit.pat[0]) for (auto& st : r) saved.push_back (st.load());
         kit.clearPattern();
         rms (proc, 60);
         const double empty = rms (proc, 40);
@@ -1080,15 +1080,104 @@ int main (int argc, char** argv)
         const double under = rms (proc, 40);
         check (under > empty * 4.0 + 1.0e-4, "Track On keeps the track under the kit");
         setParam (proc, Params::d (0, "kitTrack"), 0.f);
-        { size_t q = 0; for (auto& r : kit.pat) for (auto& st : r) st.store (saved[q++]); }
+        { size_t q = 0; for (auto& r : kit.pat[0]) for (auto& st : r) st.store (saved[q++]); }
         // dice changes the part but keeps hits valid
         juce::Random rnd (7);
         for (int r = 0; r < bd::numRows; ++r) kit.randomizeRow (r, proc.kitSteps (0), rnd);
         bool valid = true; int diced = 0;
         if (auto k = kit.getKitForGui())
             for (int r = 0; r < bd::numRows; ++r)
-                for (auto& st : kit.pat[r]) { const int v = st.load(); diced += v != 0; valid &= v >= 0 && v <= (int) k->rows[r].size(); }
+                for (auto& st : kit.pat[0][r]) { const int v = st.load(); diced += v != 0; valid &= v >= 0 && v <= (int) k->rows[r].size(); }
         check (valid && diced > 0, "dice rolls a part from each row's own hits");
+
+        // velocity, sustain (gate) and patterns: offline renders of pattern D (1 bar, one kick on step 0)
+        {
+            const double sr = proc.getSampleRate(), bpm = 120.0;
+            auto energy = [] (const juce::AudioBuffer<float>& b, int from, int to)
+            {
+                double e = 0; to = juce::jmin (to, b.getNumSamples());
+                for (int i = from; i < to; ++i) e += (double) b.getSample (0, i) * b.getSample (0, i);
+                return e;
+            };
+            const int D = 3;
+            kit.clearPattern (D);
+            kit.lenIdx[D].store (0);
+            int kr = bd::kick;
+            if (auto k = kit.getKitForGui()) for (int r = 0; r < bd::numRows; ++r) if (! k->rows[r].empty()) { kr = r; break; }
+            juce::AudioBuffer<float> loud, soft, held;
+            kit.setStep (D, kr, 0, 1, 127);
+            kit.renderOffline (1 << kr, D, bpm, sr, loud);
+            kit.setStep (D, kr, 0, 1, 30);
+            kit.renderOffline (1 << kr, D, bpm, sr, soft);
+            const double eL = energy (loud, 0, loud.getNumSamples()), eS = energy (soft, 0, soft.getNumSamples());
+            check (eL > eS * 4.0 && eS > 0.0, "velocity sets how loud a step plays (" + juce::String (eL / juce::jmax (1e-12, eS), 1) + "x)");
+            kit.setStep (D, kr, 0, 1, bd::defVel);
+            kit.rs[kr].sustain.store (0.f);
+            kit.renderOffline (1 << kr, D, bpm, sr, soft);
+            kit.rs[kr].sustain.store ((float) (bd::numSus - 1));   // 4 bars
+            kit.renderOffline (1 << kr, D, bpm, sr, held);
+            kit.rs[kr].sustain.store (0.f);
+            const int late = (int) (1.2 * sr);
+            check (energy (held, late, held.getNumSamples()) > energy (soft, late, soft.getNumSamples()) * 2.0 + 1e-9,
+                   "SUS 4 BARS holds the note past the slice (ONE SHOT stops)");
+            kit.copyPattern (D, 2);
+            check (kit.hitAt (2, kr, 0) == 1 && kit.patSteps (2) == 16, "copy pattern D -> C (steps and length)");
+            kit.clearPattern (2);
+            kit.clearRow (kr, D);
+            check (! kit.patternHasNotes (D), "clear row empties it");
+        }
+        // pattern cue: B (empty, 1 bar) cued while A plays -> after A ends, B plays and the kit goes quiet
+        {
+            kit.lenIdx[0].store (0); kit.lenIdx[1].store (0);
+            kit.clearPattern (1);
+            kit.selectPattern (0, false);
+            rms (proc, 200);
+            check (kit.uiPat.load() == 0 && kit.uiStep.load() >= 0, "pattern A plays");
+            kit.selectPattern (1, true);
+            check (kit.cuedPat.load() == 1 && kit.uiPat.load() == 0, "B is cued, A keeps playing until its end");
+            rms (proc, 200);
+            check (kit.uiPat.load() == 1 && kit.cuedPat.load() < 0, "B plays after A ends");
+            const double q = rms (proc, 60);
+            check (q < kitLevel * 0.2, "empty pattern B is quiet (rms " + juce::String (q, 5) + ")");
+            // chain: A x1 then B x1 (B gets a copy of A), round and round
+            kit.copyPattern (0, 1);
+            kit.reps[0].store (1); kit.reps[1].store (1); kit.reps[2].store (1); kit.reps[3].store (1);
+            kit.chain.store (true);
+            int seenA = 0, seenB = 0;
+            for (int i = 0; i < 40; ++i) { rms (proc, 20); seenA += kit.uiPat.load() == 0; seenB += kit.uiPat.load() == 1; }
+            check (seenA > 3 && seenB > 3, "CHAIN plays A then B in turn (" + juce::String (seenA) + " / " + juce::String (seenB) + ")");
+            kit.chain.store (false);
+            kit.selectPattern (0, true);
+            rms (proc, 200);
+            kit.lenIdx[0].store (2); kit.lenIdx[1].store (2);
+        }
+        // pads + REC: a pad hit while the kit plays is written into the playing pattern
+        {
+            const int pr = kit.padRow[0].load();
+            if (auto k = kit.getKitForGui(); k != nullptr && ! k->rows[pr].empty())
+            {
+                kit.clearRow (pr, kit.uiPat.load());
+                kit.padRec.store (true);
+                proc.sendCommand (MeltdeckProcessor::CmdType::KitPad, 0, 0 * 256 + 110);
+                rms (proc, 4);
+                proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, 0, 0);
+                rms (proc, 4);
+                kit.padRec.store (false);
+                int written = 0, v = 0;
+                for (int st = 0; st < kit.patSteps (kit.uiPat.load()); ++st)
+                    if (kit.hitAt (kit.uiPat.load(), pr, st) != 0) { ++written; v = kit.velAt (kit.uiPat.load(), pr, st); }
+                check (written == 1 && v == 110, "pad + REC records one hit with its velocity (" + juce::String (written) + ", vel " + juce::String (v) + ")");
+                // MIDI: pad 1 = note 36 on channel 10
+                juce::MidiBuffer mb; mb.addEvent (juce::MidiMessage::noteOn (10, 36, (juce::uint8) 100), 0);
+                juce::AudioBuffer<float> b (2, 512); b.clear();
+                proc.kitFocusDeck.store (0);
+                const float before = kit.uiPadFlash[0].load();
+                proc.processBlock (b, mb);
+                check (kit.uiPadFlash[0].load() > 0.5f || before > 0.5f, "MIDI note 36 ch 10 plays pad 1");
+                mb.clear(); mb.addEvent (juce::MidiMessage::noteOff (10, 36), 0); proc.processBlock (b, mb);
+            }
+            kit.loadGroove (kit.uiPat.load());
+        }
         // drag-out: exactly the pattern length at the master tempo
         auto wav = proc.renderKitToFile (0, (1 << bd::numRows) - 1, "Test");
         juce::AudioFormatManager fm; fm.registerBasicFormats();
@@ -1130,6 +1219,7 @@ int main (int argc, char** argv)
         const double sq = rms (proc, 40);
         const float gr = juce::jmax (proc.squash.uiGr[0].load(), proc.squash.uiGr[1].load(), proc.squash.uiGr[2].load());
         check (gr > 0.5f, "Squash reports gain reduction (" + juce::String (gr, 1) + " dB)");
+        check (proc.squash.uiLvl[0].load() > -100.f || proc.squash.uiLvl[1].load() > -100.f, "Squash reports band levels for its screen");
         check (sq > 1.0e-3 && std::isfinite (sq), "Squash output is sane (rms " + juce::String (sq, 4) + " vs " + juce::String (dry, 4) + ")");
         setParam (proc, "mb_clip", 1.f); setParam (proc, "mb_high", 12.f);
         check (std::isfinite (rms (proc, 20)), "Squash clip + band gain stay finite");
@@ -1186,6 +1276,21 @@ int main (int argc, char** argv)
         juce::FileOutputStream os (out);
         juce::PNGImageFormat().writeImageToStream (img, os);
         check (out.existsAsFile(), juce::String ("UI snapshot (") + skinNames[sk] + ") " + out.getFileName());
+        ed.reset();
+        // second snapshot: deck 1's kit in pad view, squash working
+        proc.apvts.state.setProperty ("kitPads0", true, nullptr);
+        setParam (proc, "mb_on", 1.f); setParam (proc, "mb_amt", 0.8f); setParam (proc, "mb_low", 3.f);
+        proc.getKit (0).chain.store (true);
+        std::unique_ptr<juce::AudioProcessorEditor> ed2 (proc.createEditor());
+        ed2->setSize (MeltdeckEditor::designW, MeltdeckEditor::designH);
+        for (int i = 0; i < 20; ++i) { if (i == 15) proc.sendCommand (MeltdeckProcessor::CmdType::KitPad, 0, 1 * 256 + 120); rms (proc, 4); pump (33); }
+        auto img2 = ed2->createComponentSnapshot (ed2->getLocalBounds(), true, 1.0f);
+        auto out2 = png.getSiblingFile (png.getFileNameWithoutExtension() + "_pads.png");
+        out2.deleteFile();
+        juce::FileOutputStream os2 (out2);
+        juce::PNGImageFormat().writeImageToStream (img2, os2);
+        check (out2.existsAsFile(), "UI snapshot (pad view) " + out2.getFileName());
+        proc.apvts.state.setProperty ("kitPads0", false, nullptr);
     }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;
