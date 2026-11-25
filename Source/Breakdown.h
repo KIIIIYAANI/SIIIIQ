@@ -7,11 +7,32 @@
 // mute / solo, and can be rendered to a WAV (drag-out). The default pattern is the groove the track itself plays.
 namespace bd
 {
-enum Row { kick = 0, snare, hat, cym, perc, fill, brk, bass, sub, midb, notes, vox, adlib, uniq, numRows };
-inline const char* rowNames[] { "KICK", "SNARE", "HAT", "CYMBAL", "PERC", "FILL", "BREAK", "BASSLINE", "SUB BASS", "MID BASS", "MELODY", "VOX", "ADLIB", "UNIQUE" };
-// older sessions: saved row -> row now (v1: 10 rows, v2: 13 rows)
+// Rows run low to high by the frequency band each one lives in; the broadband rows (whole phrases / one-offs) last
+enum Row { sub = 0, kick, midb, bass, snare, clap, perc, notes, vox, adlib, hat, cym, uniq, fill, brk, numRows };
+inline const char* rowNames[] { "SUB BASS", "KICK", "MID BASS", "BASSLINE", "SNARE", "CLAP", "PERC", "MELODY", "VOX", "ADLIB",
+                                "HAT", "CYMBAL", "UNIQUE", "FILL", "BREAK" };
+// each row's band (Hz; 0 = open). It picks which sounds belong in the row and, with BANDS on, filters how the row
+// plays (24 dB/oct), so every row is its own layer of the track
+struct RowBand { float hp, lp; };
+inline const RowBand rowBand[numRows] { { 0.f, 80.f },      // SUB BASS: the prominent stuff under 80 Hz
+                                         { 30.f, 8000.f },   // KICK: low end + punch + beater click
+                                         { 80.f, 300.f },    // MID BASS
+                                         { 30.f, 800.f },    // BASSLINE: the whole bass part
+                                         { 150.f, 0.f },     // SNARE: body + crack
+                                         { 400.f, 0.f },     // CLAP: no body, all crack
+                                         { 200.f, 8000.f },  // PERC
+                                         { 250.f, 0.f },     // MELODY: above the bass
+                                         { 120.f, 0.f },     // VOX
+                                         { 150.f, 0.f },     // ADLIB
+                                         { 5000.f, 0.f },    // HAT
+                                         { 3000.f, 0.f },    // CYMBAL
+                                         { 0.f, 0.f }, { 0.f, 0.f }, { 0.f, 0.f } };   // UNIQUE, FILL, BREAK: open
+inline bool isDrumRow (int r) { return r == kick || r == snare || r == clap || r == hat || r == cym || r == perc; }
+inline bool isTonalRow (int r) { return r == sub || r == midb || r == bass || r == notes; }
+// older sessions: saved row -> row now (v1: 10 rows, v2: 13 rows, v3: 14 rows)
 inline const int rowMapV1[] { kick, snare, hat, cym, perc, fill, brk, bass, notes, vox };
 inline const int rowMapV2[] { kick, snare, hat, cym, perc, fill, brk, sub, midb, notes, vox, adlib, uniq };
+inline const int rowMapV3[] { kick, snare, hat, cym, perc, fill, brk, bass, sub, midb, notes, vox, adlib, uniq };
 constexpr int numPats = 4;                            // patterns A-D per kit
 constexpr int numPads = 9;                            // 3 x 3 pad mode
 constexpr int defVel = 100;
@@ -88,8 +109,9 @@ struct RowEngine
     struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; int dir = 1; };
     Voice v[2];
     int next = 0;
-    Biquad eq[3], band[2];                    // SUB BASS: low-pass, MID BASS: high-pass (fixed, before the EQ)
+    Biquad eq[3], bandHp[2], bandLp[2];        // the row's band (rowBand), before the EQ, when bandOn
     double bandRate = 0.0;
+    bool bandOn = true;
     // row FX
     juce::Reverb verb;
     float verbKey = -1.f;
@@ -165,6 +187,7 @@ public:
     std::atomic<int> padMidi[numPads];                   // channel * 128 + note
     std::atomic<int> padLearn { -1 };
     std::atomic<bool> padRec { false }, noteRepeat { false }, fullLevel { false }, erase { false };
+    std::atomic<bool> bands { true };   // BANDS: each row plays through its own frequency band (rowBand)
     std::atomic<int> nrRate { 2 };
     std::atomic<float> uiPadFlash[numPads] {};
     std::atomic<int> uiStep { -1 };

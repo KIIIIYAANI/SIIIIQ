@@ -1063,6 +1063,27 @@ int main (int argc, char** argv)
         for (auto& r : kit.pat[0]) for (auto& st : r) lit += st.load() != 0 ? 1 : 0;
         check (rowsWithHits >= 2 && hits >= 4, "breakdown finds labelled hits on several rows (" + juce::String (rowsWithHits) + " rows, " + juce::String (hits) + " hits)");
         check (lit > 0, "the default pattern is the track's own groove (" + juce::String (lit) + " steps)");
+        {
+            // a sound goes in one row only: no two rows (besides the bassline fallback and the phrase rows) share a slice
+            auto k = kit.getKitForGui();
+            int shared = 0;
+            if (k != nullptr)
+                for (int a = 0; a < bd::numRows; ++a)
+                    for (int b = a + 1; b < bd::numRows; ++b)
+                    {
+                        if (a == bd::fill || a == bd::brk || b == bd::fill || b == bd::brk || a == bd::bass || b == bd::bass) continue;
+                        for (auto& x : k->rows[a]) for (auto& y : k->rows[b])
+                            if (std::abs (x.start - y.start) < 0.02 * k->src->sampleRate) { ++shared; std::cout << "    shared: " << bd::rowNames[a] << " / " << bd::rowNames[b] << "\n"; }
+                    }
+            check (k != nullptr && shared == 0, "no two rows share a slice (" + juce::String (shared) + " shared)");
+            check (k != nullptr && ! k->rows[bd::clap].empty(), "there is a CLAP row with hits");
+            // slices are ordered best first: slice 1 stands out at least as much as the last one
+            bool ordered = true;
+            if (k != nullptr)
+                for (int r = 0; r < bd::numRows; ++r)
+                    if (bd::isDrumRow (r) && k->rows[r].size() > 2) ordered &= k->rows[r].front().level >= k->rows[r].back().level;
+            check (ordered, "each drum row's slice 1 is its most present");
+        }
         if (doStems)
         {
             // with stems: the kit is cut again from them (drums, bass, music, vocals each from its own stem)
@@ -1142,7 +1163,8 @@ int main (int argc, char** argv)
             kit.clearPattern (D);
             kit.lenIdx[D].store (0);
             int kr = bd::kick;
-            if (auto k = kit.getKitForGui()) for (int r = 0; r < bd::numRows; ++r) if (! k->rows[r].empty()) { kr = r; break; }
+            if (auto k = kit.getKitForGui(); k != nullptr && k->rows[bd::kick].empty())
+                for (int r = 0; r < bd::numRows; ++r) if (bd::isDrumRow (r) && ! k->rows[r].empty()) { kr = r; break; }
             juce::AudioBuffer<float> loud, soft, held;
             kit.setStep (D, kr, 0, 1, 127);
             kit.renderOffline (1 << kr, D, bpm, sr, loud);
@@ -1215,6 +1237,32 @@ int main (int argc, char** argv)
                 const double e = energy (wet, 0, wet.getNumSamples());
                 check (std::isfinite (e) && e > 0.0, "row drive / crush / filter stay finite");
                 kit.rs[kr].rev.store (0.f); kit.rs[kr].dly.store (0.f); kit.rs[kr].drive.store (0.f); kit.rs[kr].crush.store (0.f); kit.rs[kr].filt.store (0.f);
+            }
+            {
+                // BANDS: the SUB row plays only its band (little energy above ~200 Hz); off = full range
+                if (auto k = kit.getKitForGui(); k != nullptr && ! k->rows[bd::sub].empty())
+                {
+                    auto hiShare = [&] (const juce::AudioBuffer<float>& b)
+                    {
+                        double e = 0, eh = 0; float z = 0.f, prev = 0.f;
+                        for (int i = 0; i < b.getNumSamples(); ++i)
+                        {
+                            const float x = b.getSample (0, i);
+                            z = 0.97f * (z + x - prev); prev = x;   // simple one-pole high-pass (~200 Hz at 44.1 kHz)
+                            e += (double) x * x; eh += (double) z * z;
+                        }
+                        return eh / juce::jmax (1e-12, e);
+                    };
+                    kit.clearRow (bd::sub, D);
+                    kit.setStep (D, bd::sub, 0, 1, bd::defVel);
+                    juce::AudioBuffer<float> on, off;
+                    kit.bands.store (true);  kit.renderOffline (1 << bd::sub, D, bpm, sr, on);
+                    kit.bands.store (false); kit.renderOffline (1 << bd::sub, D, bpm, sr, off);
+                    kit.bands.store (true);
+                    kit.clearRow (bd::sub, D);
+                    check (hiShare (on) < hiShare (off) * 0.5 + 1e-6 || (hiShare (off) < 0.05 && hiShare (on) <= hiShare (off) + 1e-6), "BANDS: the SUB row plays only under 80 Hz ("
+                           + juce::String (hiShare (on), 3) + " vs " + juce::String (hiShare (off), 3) + " high share)");
+                }
             }
             kit.copyPattern (D, 2);
             check (kit.hitAt (2, kr, 0) == 1 && kit.patSteps (2) == 16, "copy pattern D -> C (steps and length)");

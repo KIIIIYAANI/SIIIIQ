@@ -1027,9 +1027,12 @@ void RouteJack::paint (juce::Graphics& g)
 //==============================================================================
 namespace
 {
-const juce::Colour kitRowCol[] { ck::red, ck::orange, ck::lime, ck::sky, ck::tan, ck::pink, juce::Colour (0xffb98cff),
-                                 ck::cyan, ck::cyan.withRotatedHue (0.05f), ck::cyan.withRotatedHue (-0.06f).brighter (0.3f),
-                                 ck::green.brighter (0.4f), deckCol[0], deckCol[0].withRotatedHue (0.08f).brighter (0.2f), juce::Colour (0xffffe066) };
+// row colours run with frequency, like a spectrum: low rows red / orange, high rows blue / violet; open rows gold / grey
+const juce::Colour kitRowCol[] { juce::Colour (0xffff3355), juce::Colour (0xffff6a3d), juce::Colour (0xffff9a2e), juce::Colour (0xffffc53d),
+                                 juce::Colour (0xffe8ff4a), juce::Colour (0xffa8ff4a), juce::Colour (0xff4affa0), juce::Colour (0xff3dfff0),
+                                 juce::Colour (0xff4ac8ff), juce::Colour (0xff4a8dff), juce::Colour (0xff8c7bff), juce::Colour (0xffc77bff),
+                                 juce::Colour (0xffffe066), juce::Colour (0xffd8dccb), juce::Colour (0xffaab4c4) };
+static_assert (sizeof (kitRowCol) / sizeof (kitRowCol[0]) == bd::numRows, "one colour per kit row");
 const char* kitKnobNames[] { "VOL", "PIT", "ATK", "SUS", "LO", "MID", "HI" };
 const char* kitFxNames[] { "REV", "SIZE", "DLY", "TIME", "DRV", "CRU", "FLT" };
 juce::String midiNoteText (int key)
@@ -1240,6 +1243,14 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     }
     toneBtn.setTooltip ("Row knobs: volume, pitch, attack, sustain, EQ");
     fxBtn.setTooltip ("Row knobs: each row's own reverb, delay, drive, crush and filter");
+    addAndMakeVisible (bandsBtn);
+    bandsBtn.setClickingTogglesState (true);
+    bandsBtn.setColour (juce::TextButton::buttonOnColourId, ck::lime);
+    bandsBtn.setColour (juce::TextButton::textColourOnId, ink);
+    bandsBtn.setToggleState (proc.getKit (d).bands.load(), juce::dontSendNotification);
+    bandsBtn.setTooltip ("BANDS: each row plays only its own frequency band (SUB under 80 Hz, MID BASS 80-300 Hz, HAT over 5 kHz ...). "
+                         "Off: every slice plays full range.");
+    bandsBtn.onClick = [this] { proc.getKit (deck).bands.store (bandsBtn.getToggleState()); };
     toneBtn.onClick = [this] { setBank (false); };
     fxBtn.onClick = [this] { setBank (true); };
     setView ((bool) proc.apvts.state.getProperty ("kitPads" + juce::String (d), false));
@@ -1325,8 +1336,9 @@ void KitPage::resized()
     status.setBounds (rb);
     {
         auto bank = juce::Rectangle<int> ((int) c.knobs, y2, 7 * 25, 22);
-        toneBtn.setBounds (bank.removeFromLeft (bank.getWidth() / 2).reduced (1, 0));
-        fxBtn.setBounds (bank.reduced (1, 0));
+        toneBtn.setBounds (bank.removeFromLeft (58).reduced (1, 0));
+        fxBtn.setBounds (bank.removeFromLeft (46).reduced (1, 0));
+        bandsBtn.setBounds (bank.reduced (1, 0));
     }
     for (int r = 0; r < bd::numRows; ++r)
     {
@@ -1600,6 +1612,7 @@ void KitPage::tick()
         muteB[r]->setToggleState (q.mute.load(), juce::dontSendNotification);
         soloB[r]->setToggleState (q.solo.load(), juce::dontSendNotification);
         revB[r]->setToggleState (q.backward.load(), juce::dontSendNotification);
+        if (r == 0) bandsBtn.setToggleState (kit.bands.load(), juce::dontSendNotification);
         const bool has = k != nullptr && ! k->rows[r].empty();
         for (int kk = 0; kk < 7; ++kk) { knobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f); fxKnobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f); }
         diceB[r]->setEnabled (has);
@@ -2433,7 +2446,7 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     // centre: the big screen, pads, the sequencer, then the effect pages
     // KIT view: a shorter screen and no pads / strip, so the breakdown rows get the room
     const int kitRowsH = KitPage::headH + bd::numRows * KitPage::rowH;
-    wave.setBounds (r.removeFromTop (kitView ? juce::jmax (90, r.getHeight() - kitRowsH - 46) : waveH).reduced (2, 0));
+    wave.setBounds (r.removeFromTop (kitView ? juce::jmax (64, r.getHeight() - kitRowsH - 46) : waveH).reduced (2, 0));
     r.removeFromTop (kitView ? 8 : 12);
     if (! kitView)
     {

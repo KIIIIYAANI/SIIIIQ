@@ -28,13 +28,13 @@ Runs as a standalone Mac app and as a VST3 / AU plugin (JUCE 8, C++).
 | ![First build](Docs/progress/01-first-build.png) | ![Meltdown skin](Docs/progress/02-meltdown-skin.png) |
 | **3. Sequencer, pads and themes** (step sequencer under every deck, slice pads, laptop keys) | **4. Cockpit layout + Breakdown kit** (stacked decks, KIT tab, pickwhip routing, Squash) |
 | ![Sequencer and pads](Docs/progress/03-sequencer-and-pads.png) | ![Cockpit](Docs/progress/04-now-cockpit-kit.png) |
-| **5. Now: kit patterns A–D, velocity, 13 rows** (chain, select / copy, Squash band screen) | **6. Now: 9-pad MPC-style mode** (note repeat, REC, full level, MIDI learn) |
+| **5. Now: kit patterns A–D, velocity, 15 rows** (chain, select / copy, Squash band screen) | **6. Now: 9-pad MPC-style mode** (note repeat, REC, full level, MIDI learn) |
 | ![Kit patterns](Docs/progress/05-kit-patterns.png) | ![Pad mode](Docs/progress/06-kit-pads.png) |
 
 Themes: [Ink](Docs/progress/theme-ink.png) · [Forest](Docs/progress/theme-forest.png) · [Rainbro](Docs/progress/theme-rainbro.png)
 
 ### Done so far
-Hot cues and gate cues · beat grid, sync and keylock (Signalsmith Stretch) · on-device stem separation (Demucs / Core ML) · loop, repeat, stutter, chop, glitch, time-distortion and mash effects · per-deck step sequencer and slice pads · 7-unit FX rack with deck targets and FX sequencing · MIDI learn and laptop-keyboard play · bar-synced recording and resampling · Breakdown kit (KIT tab) · drag-out to a DAW · pickwhip routing between decks · Squash multiband compressor and clipper with a band screen · kit patterns A–D with chain · step velocity, hit drag, box select / copy / duplicate · bassline, sub / mid bass, melody, adlib and unique rows · SUS from stab to 4 bars, real ATK · laptop keys for the kit pads · kit reverse (row or step) · Repeat / Stutter / Chop / Glitch cut the kit too · row FX (reverb, delay, drive, crush, filter per row) · 9-pad MPC-style mode with note repeat and MIDI learn · decks open with a click on the card · headless test suite (120 checks).
+Hot cues and gate cues · beat grid, sync and keylock (Signalsmith Stretch) · on-device stem separation (Demucs / Core ML) · loop, repeat, stutter, chop, glitch, time-distortion and mash effects · per-deck step sequencer and slice pads · 7-unit FX rack with deck targets and FX sequencing · MIDI learn and laptop-keyboard play · bar-synced recording and resampling · Breakdown kit (KIT tab) · drag-out to a DAW · pickwhip routing between decks · Squash multiband compressor and clipper with a band screen · kit patterns A–D with chain · step velocity, hit drag, box select / copy / duplicate · 15 rows by frequency band (sub, kick, mid bass, bassline, snare, clap, perc, melody, vox, adlib, hat, cymbal, unique, fill, break), one slice per row, best slice first, BANDS filter · SUS from stab to 4 bars, real ATK · laptop keys for the kit pads · kit reverse (row or step) · Repeat / Stutter / Chop / Glitch cut the kit too · row FX (reverb, delay, drive, crush, filter per row) · 9-pad MPC-style mode with note repeat and MIDI learn · decks open with a click on the card · headless test suite (124 checks).
 
 ### Next
 - Try drag-out, cable patching and the kit pads by hand (Ableton, a MIDI pad controller) and tune from real use
@@ -189,7 +189,27 @@ Each deck has a **VIS** screen (a small one on each card and FX unit) whose scie
 The old skins (Gonzo, Rainbro, Sewerpunx, Soppy Forest, Ink) are archived: still in the code (`Skin.h`, `SkinFx.h`, `SkinThemes.h`) but not selectable.
 
 ## Breakdown (KIT tab)
-Every loaded track is cut into labelled hits on 14 rows: kick, snare, hat, cymbal, perc, fill / roll, break (whole bars), **bassline** (the whole bass, named by note), **sub bass** (low-passed), **mid bass** (high-passed, from the bass stem), **melody** (named by pitch), vox (long phrases), **adlib** (short vocal shouts) and **unique** (the sounds in the music least like the rest: risers, stabs, one-off FX). It runs from the mix first, then again from the stems.
+Every loaded track is cut into labelled hits on 15 rows. Each row is one layer of the track with its own frequency band, and the rows run low to high:
+
+| Row | Band | What goes in it |
+|---|---|---|
+| SUB BASS | under 80 Hz | bass notes heaviest under 80 Hz (named by note) |
+| KICK | 30 Hz – 8 kHz | low end that jumps and dies fast, beats the 200–500 Hz "mud" band, plus beater click (1.2–6 kHz) |
+| MID BASS | 80 – 300 Hz | bass notes with the most 80–300 Hz (needs stems) |
+| BASSLINE | 30 – 800 Hz | the bass notes left over after SUB and MID BASS |
+| SNARE | over 150 Hz | body (150–400 Hz) + crack |
+| CLAP | over 400 Hz | no body, all crack (1.2–5 kHz), a few quick bursts (the "flam") |
+| PERC | 200 Hz – 8 kHz | the other drum hits |
+| MELODY | over 250 Hz | pitched music notes (named by pitch) |
+| VOX / ADLIB | over 120 / 150 Hz | long vocal phrases / short shouts (need stems) |
+| HAT | over 5 kHz | short air |
+| CYMBAL | over 3 kHz | long air |
+| UNIQUE · FILL · BREAK | open | one-off sounds · rolls · whole bars |
+
+- **A sound goes in one row only**, so two rows never play the same slice.
+- **Slice 1 is the one that stands out most** in its band (with stems: compared with the same band in the full mix), then the next; drum rows put different-sounding hits first.
+- **BANDS** (over the knobs): each row plays only its band (24 dB/oct), so SUB is only sub and HAT is only air. Off: full-range slices.
+- It runs from the mix first, then again from the stems.
 
 - **Patterns A–D**: click a letter to edit it. While the kit plays, the click cues it: it starts when the playing pattern ends. Right-click a letter to copy it to another letter, clear it, or set its chain count. **CHAIN** plays A → B → C → D, each for its count (0 = skip). Each pattern has its own length (1–32 bars).
 - **Steps**: click an empty step to place the row's hit. Click a lit step to clear it. Each step plays its own slice: drag a lit step up / down (**HIT** mode, the default) or scroll on it to pick which slice of the row it plays. **VEL** mode (or Cmd-drag) sets its velocity. The number on a step is its slice; the bar under it is its velocity.

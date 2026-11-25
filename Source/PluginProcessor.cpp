@@ -1087,7 +1087,8 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
         auto& kit = kits[(size_t) i];
         if (kit.sourceFile.isNotEmpty())
         {
-            dx->setAttribute ("kitV", 3);
+            dx->setAttribute ("kitV", 4);
+            dx->setAttribute ("kitBands", (int) kit.bands.load());
             for (int p = 0; p < bd::numPats; ++p)
             {
                 juce::StringArray kp;
@@ -1217,11 +1218,13 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                 auto& kit = kits[(size_t) i];
                 kit.clearPattern (-2);
                 restoredKitFile[i] = dx->getStringAttribute ("kitFile");
+                kit.bands.store (dx->getIntAttribute ("kitBands", 1) != 0);
                 const int ver = dx->getIntAttribute ("kitV");
                 const bool v2 = ver >= 2;
                 auto rowOf = [ver] (int r)
                 {
-                    if (ver >= 3) return r;
+                    if (ver >= 4) return r;
+                    if (ver == 3) return r < 14 ? bd::rowMapV3[r] : -1;
                     if (ver == 2) return r < 13 ? bd::rowMapV2[r] : -1;
                     return r < 10 ? bd::rowMapV1[r] : -1;
                 };
@@ -1259,7 +1262,8 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     {
                         juce::StringArray f; f.addTokens (pads[pd], ":", {});
                         if (f.size() < 3) continue;
-                        kit.padRow[pd].store (juce::jlimit (0, bd::numRows - 1, f[0].getIntValue()));
+                        const int pr = rowOf (f[0].getIntValue());
+                        if (pr >= 0) kit.padRow[pd].store (pr);
                         kit.padHit[pd].store (f[1].getIntValue());
                         kit.padMidi[pd].store (f[2].getIntValue());
                     }

@@ -342,7 +342,23 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <p>Separation is <b>native</b>: the htdemucs network runs inside STEM SIIQ through Apple CoreML on the GPU, with the spectrogram and segment blending done in C++ exactly as Demucs does them. It's about 7× faster than real time and <b>progressive</b>: it starts at the playhead, so the stems are live where you're playing within about 1.5 seconds while the rest fills in. The button shows <code>STEMS n%</code>; parts of the track that aren't split yet play the full mix through every stem. The model is stored in <code>~/Library/Application Support/STEM SIIQ/models/</code>. If it's missing, STEM SIIQ falls back to Python Demucs.</p><p> Separated tracks are cached, so loading the same file again brings its stems back instantly (until they're auto-deleted). WAVs of each stem are saved in <code>~/Music/STEM SIIQ/Stems/&lt;track&gt;/</code> for dragging into Ableton.</p>
 
 <h2 id="kit">Breakdown (KIT tab)</h2>
-<p>Every track you load is cut into labelled hits on 14 rows: <b>KICK, SNARE, HAT, CYMBAL, PERC, FILL</b> (fills and rolls), <b>BREAK</b> (whole bars), <b>BASSLINE</b> (the whole bass, named by note), <b>SUB BASS</b> (only the sub, low-passed at 110 Hz, named by note), <b>MID BASS</b> (the bass above 100 Hz, from the bass stem), <b>MELODY</b> (music notes, named by pitch), <b>VOX</b> (long vocal phrases), <b>ADLIB</b> (short vocal shouts and single words) and <b>UNIQUE</b> (the sounds in the music that are least like the rest: risers, stabs, one-off FX). If the track gives no clear kick, snare or hat, those rows take the hits that sound most like one, so the basics are always there. It runs by itself: first from the mix, then again from the stems. MID BASS, VOX and ADLIB need stems. Your patterns stay when it scans the same track again.</p>
+<p>Every track you load is cut into labelled hits on 15 rows. Each row is one layer of the track with its own frequency band; the rows run from low to high.</p>
+<table>
+<tr><th>Row</th><th>Band</th><th>What goes in it</th></tr>
+<tr><td>SUB BASS</td><td>under 80 Hz</td><td>Bass notes heaviest under 80 Hz, named by note.</td></tr>
+<tr><td>KICK</td><td>30 Hz – 8 kHz</td><td>Low end (40–200 Hz) that jumps and dies fast and beats the 200–500 Hz "mud" band; a beater click (1.2–6 kHz) adds to it.</td></tr>
+<tr><td>MID BASS</td><td>80 – 300 Hz</td><td>Bass notes with the most 80–300 Hz in them. Needs stems.</td></tr>
+<tr><td>BASSLINE</td><td>30 – 800 Hz</td><td>The bass notes left after SUB BASS and MID BASS.</td></tr>
+<tr><td>SNARE</td><td>over 150 Hz</td><td>Body (150–400 Hz) plus crack.</td></tr>
+<tr><td>CLAP</td><td>over 400 Hz</td><td>No body, all crack (1.2–5 kHz), with a few quick bursts (the "flam" of hands not quite together).</td></tr>
+<tr><td>PERC</td><td>200 Hz – 8 kHz</td><td>The other drum hits.</td></tr>
+<tr><td>MELODY</td><td>over 250 Hz</td><td>Pitched music notes, named by pitch.</td></tr>
+<tr><td>VOX · ADLIB</td><td>over 120 · 150 Hz</td><td>Long vocal phrases · short shouts and single words. Need stems.</td></tr>
+<tr><td>HAT</td><td>over 5 kHz</td><td>Short hits in the air band.</td></tr>
+<tr><td>CYMBAL</td><td>over 3 kHz</td><td>Long hits in the air band.</td></tr>
+<tr><td>UNIQUE · FILL · BREAK</td><td>open</td><td>Sounds least like the rest · rolls and fills · whole bars.</td></tr>
+</table>
+<p><b>A sound goes in one row only</b>, so two rows never play the same slice. <b>Slice 1 is the one that stands out most</b> in its band (with stems: compared with the same band in the full mix), then the next; drum rows put different-sounding hits first. <b>BANDS</b> (over the row knobs) makes each row play only its band (24 dB/oct), so SUB is only sub and HAT is only air; switch it off for full-range slices. If the track gives no clear kick, snare, clap or hat, those rows take the hits that sound most like one. It runs by itself: first from the mix, then again from the stems. Your patterns stay when it scans the same track again.</p>
 <h3>Patterns and the chain</h3>
 <p>Each kit has four patterns, <b>A B C D</b>. Each pattern has its own length (1–32 bars). Use them for the parts of a song: a body, an alternative, a hook or chorus, an intro or outro.</p>
 <ul>

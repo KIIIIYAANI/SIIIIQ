@@ -349,7 +349,7 @@ private:
     juce::Label status;
     juce::OwnedArray<Knob> knobs;                 // numRows x 7 (TONE)
     juce::OwnedArray<Knob> fxKnobs;               // numRows x 7 (FX)
-    juce::TextButton toneBtn { "TONE" }, fxBtn { "FX" };
+    juce::TextButton toneBtn { "TONE" }, fxBtn { "FX" }, bandsBtn { "BANDS" };
     bool fxBank = false;
     void setBank (bool fx);
     juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB, revB;
