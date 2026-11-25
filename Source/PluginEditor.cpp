@@ -2306,6 +2306,8 @@ void DeckStrip::setCollapsed (bool c)
         comp->setInterceptsMouseClicks (! c, ! c);
     for (auto* t : sideToggles) t->setVisible (! c);
     for (auto* k : mixKnobs) k->setVisible (! c);
+    mixKnobs[0]->setVisible (true);          // Volume stays on the compact card, so every deck can be mixed without opening it
+    mixKnobs[0]->setLabelVisible (! c);
     for (auto* k : stemKnobs) k->setVisible (! c);
     for (auto* k : stemMutes) k->setVisible (! c);
     vis.compact = c;
@@ -2371,7 +2373,9 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     outJack.setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, 24));
     r.removeFromRight (6);
     bpm.setBounds (r.removeFromRight (96));
-    r.removeFromRight (10);
+    r.removeFromRight (4);
+    mixKnobs[0]->setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, juce::jmin (h, 52)));   // deck volume
+    r.removeFromRight (8);
     auto padRow = r.removeFromRight (Params::numCues * 40).withSizeKeepingCentre (Params::numCues * 40, juce::jmin (32, h));
     for (auto* p : pads) p->setBounds (padRow.removeFromLeft (40));
     r.removeFromRight (10);
