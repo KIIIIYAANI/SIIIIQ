@@ -654,7 +654,9 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 //==============================================================================
 void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed)
 {
-    for (auto& vc : v) if (vc.active && vc.fadeStep == 0.f) vc.fadeStep = 1.f / 96.f;   // the previous hit fades out (no click)
+    // the next hit on the row cuts the one before it (a fast fade, no click), also one already in its release
+    for (auto& vc : v) if (vc.active) vc.fadeStep = juce::jmax (vc.fadeStep, 1.f / 96.f);
+    stopLeft = -1;   // a new hit after pause: the FX ring as normal again
     auto& nv = v[next];
     next ^= 1;
     nv.active = true; nv.pos = h.start; nv.speed = speed; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
@@ -700,8 +702,8 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
     const float fRev = rs.rev.load(), fDly = rs.dly.load(), fDrv = rs.drive.load(), fCru = rs.crush.load(), fFlt = rs.filt.load();
     const bool sends = fRev > 0.001f || fDly > 0.001f;
     bool any = v[0].active || v[1].active || ! trigAt.empty();
-    if (any) tail = sends ? (int) (6.0 * outRate) : 0;
-    if (! any && tail <= 0) { level *= 0.5f; return; }
+    if (any) tail = sends ? (stopLeft >= 0 ? stopLeft : (int) (6.0 * outRate)) : 0;
+    if (! any && tail <= 0 && stopLeft < 0) { level *= 0.5f; return; }
     if (! any) tail -= n;
     for (int i = 0; i < n; ++i)
     {
@@ -833,6 +835,26 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
         }
         for (int i = 0; i < n; ++i) { sL[i] += wetL[i]; sR[i] += wetR[i]; }
     }
+    // pause: full level for the first half of the 1/8 note, then a fade to silence; then the FX are cleared
+    if (stopLeft >= 0)
+    {
+        const int half = juce::jmax (1, stopLen / 2);
+        for (int i = 0; i < n; ++i)
+        {
+            const float g = stopLeft > half ? 1.f : (float) stopLeft / (float) half;
+            sL[i] *= g; sR[i] *= g;
+            if (stopLeft > 0) --stopLeft;
+        }
+        if (stopLeft == 0)
+        {
+            verb.reset();
+            std::fill (dlL.begin(), dlL.end(), 0.f);
+            std::fill (dlR.begin(), dlR.end(), 0.f);
+            for (auto& vc : v) vc.active = false;
+            tail = 0;
+            stopLeft = -1;
+        }
+    }
     float pk = 0.f;
     for (int i = 0; i < n; ++i)
     {
@@ -840,6 +862,16 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
         pk = juce::jmax (pk, std::abs (sL[i] * gL));
     }
     level = juce::jmax (pk, level * 0.85f);
+}
+
+void RowEngine::stop (double outRate, int fxSamples)
+{
+    const float f = (float) (1.0 / juce::jmax (1.0, 0.005 * outRate));
+    bool ringing = tail > 0;
+    for (auto& vc : v) if (vc.active) { vc.fadeStep = juce::jmax (vc.fadeStep, f); ringing = true; }
+    if (! ringing) return;
+    stopLen = stopLeft = juce::jmax (1, fxSamples);
+    tail = juce::jmin (tail, stopLeft);
 }
 
 void RowEngine::prepareFx (double outRate, int maxBlock)
@@ -1064,7 +1096,13 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         trigAt[r].push_back (0); trigHit[r].push_back ((a % 256) | (defVel << 8));
     }
     const bool run = on && playing;
-    const double spStep = 0.25 / juce::jmax (1.0e-9, ctx.beatsPerSample);
+    double spStep = 0.25 / juce::jmax (1.0e-9, ctx.beatsPerSample);
+    if (run) lastSpStep = spStep;
+    else if (lastSpStep > 0.0) spStep = lastSpStep;
+    if (wasRun && ! run)
+        // pause (or kit off): the slices stop now, the row FX ring for a 1/8 note (two steps), max 1 s
+        for (int r = 0; r < numRows; ++r) rows[r].stop (outRate, (int) juce::jmin (outRate, 2.0 * spStep));
+    wasRun = run;
     // pads: play now; REC writes the hit into the playing pattern on the nearest 1/16
     for (auto& e : padEvts)
     {

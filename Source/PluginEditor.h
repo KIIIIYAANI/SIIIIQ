@@ -533,6 +533,7 @@ private:
     void timerCallback() override;
     void openAudioSetup();
     void showFilesMenu();
+    void saveProgress (bool saveAs);   // SAVE button / Cmd+S (Shift+Cmd+S = save as)
     void updateMeltdown (float dt, double now);
     void trackActivity (float dt);
     void applySkin();
@@ -567,7 +568,7 @@ private:
     juce::String cableKey;
     juce::OwnedArray<ui::ParamControl> topControls;
     juce::TextButton learnBtn { "MIDI LEARN" }, clearMapBtn { "CLEAR MAP" }, virtBtn { "VIRTUAL OUT" }, setupBtn { "AUDIO I/O" },
-        folderBtn { "MENU" }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
+        folderBtn { "MENU" }, saveBtn { "SAVE" }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
         keysBtn { "KEYS" };
     juce::ComboBox skinBox;
     juce::Label status, recStatus, takeStatus;

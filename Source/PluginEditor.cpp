@@ -3626,6 +3626,8 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     virtBtn.onClick = [this] { proc.setExternalIOEnabled (virtBtn.getToggleState()); };
     setupBtn.onClick = [this] { openAudioSetup(); };
     folderBtn.onClick = [this] { showFilesMenu(); };
+    saveBtn.onClick = [this] { saveProgress (juce::ModifierKeys::currentModifiers.isShiftDown()); };
+    saveBtn.setTooltip ("Save progress: writes this session (all decks, kits, patterns, settings) now. Cmd+S. Shift+click or Shift+Cmd+S = Save as. It also saves by itself each minute and on close.");
     folderBtn.setTooltip ("Open the Recordings / Stems folders, set how long stems are kept, delete stems");
     tremorBtn.setClickingTogglesState (true);
     tremorBtn.setColour (juce::TextButton::buttonOnColourId, rec);
@@ -3655,7 +3657,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
         proc.apvts.state.setProperty ("skin", skin.skin, nullptr);
         applySkin();
     };
-    for (auto* b : std::initializer_list<juce::Component*> { &learnBtn, &clearMapBtn, &virtBtn, &setupBtn, &folderBtn, &tremorBtn, &magnetBtn, &masterScope, &masterBpm, &inMeter })
+    for (auto* b : std::initializer_list<juce::Component*> { &learnBtn, &clearMapBtn, &virtBtn, &setupBtn, &folderBtn, &saveBtn, &tremorBtn, &magnetBtn, &masterScope, &masterBpm, &inMeter })
         topPlate.addAndMakeVisible (b);
 
     status.setFont (bold (11.f));
@@ -3740,6 +3742,7 @@ void MeltdeckEditor::layoutBoard()
     place (rowA, virtBtn, 108, true);
     place (rowA, setupBtn, 92, true);
     place (rowA, folderBtn, 64, true);
+    place (rowA, saveBtn, 56, true);
     place (rowA, magnetBtn, 84, true);
     place (rowA, tremorBtn, 80, true);
     rowA.removeFromLeft (8);
@@ -3890,6 +3893,26 @@ static void openManual()
     f.startAsProcess();
 }
 
+void MeltdeckEditor::saveProgress (bool saveAs)
+{
+    if (! saveAs)
+    {
+        const bool ok = proc.saveNow();
+        status.setText (ok ? "Saved " + proc.autosaveFile.getFileNameWithoutExtension() + "  (" + juce::Time::getCurrentTime().formatted ("%H:%M:%S") + ")"
+                           : juce::String ("Could not save the session"), juce::dontSendNotification);
+        lastAutosave = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        return;
+    }
+    chooser = std::make_unique<juce::FileChooser> ("Save session", MeltdeckProcessor::sessionsFolder().getChildFile ("My session.siiq"), "*.siiq");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+    {
+        auto f = fc.getResult();
+        if (f == juce::File()) return;
+        f = f.withFileExtension ("siiq");
+        if (proc.saveSession (f)) { proc.autosaveFile = f; status.setText ("Saved " + f.getFileNameWithoutExtension(), juce::dontSendNotification); }
+    });
+}
+
 void MeltdeckEditor::showFilesMenu()
 {
     juce::PopupMenu m, keep;
@@ -3916,23 +3939,8 @@ void MeltdeckEditor::showFilesMenu()
                 if (r == 1) { proc.newSession(); status.setText ("New session (the last one is in MENU > Recent sessions)", juce::dontSendNotification); }
             }));
     });
-    m.addItem ("Save session now", [this]
-    {
-        proc.autosave();
-        status.setText (proc.autosaveFile.existsAsFile() ? "Saved " + proc.autosaveFile.getFileNameWithoutExtension() : juce::String ("Nothing to save yet (load a track)"),
-                        juce::dontSendNotification);
-    });
-    m.addItem ("Save session as...", [this]
-    {
-        chooser = std::make_unique<juce::FileChooser> ("Save session", MeltdeckProcessor::sessionsFolder().getChildFile ("My session.siiq"), "*.siiq");
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
-        {
-            auto f = fc.getResult();
-            if (f == juce::File()) return;
-            f = f.withFileExtension ("siiq");
-            if (proc.saveSession (f)) { proc.autosaveFile = f; status.setText ("Saved " + f.getFileNameWithoutExtension(), juce::dontSendNotification); }
-        });
-    });
+    m.addItem ("Save session now (Cmd+S)", [this] { saveProgress (false); });
+    m.addItem ("Save session as... (Shift+Cmd+S)", [this] { saveProgress (true); });
     m.addItem ("Open session...", [this]
     {
         chooser = std::make_unique<juce::FileChooser> ("Open session", MeltdeckProcessor::sessionsFolder(), "*.siiq");
@@ -4286,6 +4294,12 @@ void MeltdeckEditor::openAudioSetup()
 // Laptop keyboard pads
 bool MeltdeckEditor::keyPressed (const juce::KeyPress& key)
 {
+    // Cmd+S saves progress, Shift+Cmd+S = save as (always on, also with laptop keys off)
+    if (key.getModifiers().isCommandDown() && (key.getKeyCode() == 'S' || key.getKeyCode() == 's'))
+    {
+        saveProgress (key.getModifiers().isShiftDown());
+        return true;
+    }
     if (! keysOn()) return false;
     const auto mods = key.getModifiers();
     if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) return false;   // leave shortcuts alone

@@ -122,7 +122,10 @@ struct RowEngine
     float crushHold[2] {}, crushPhase = 0.f;
     std::vector<float> wetL, wetR;
     int tail = 0;                              // samples the FX still ring after the last voice
+    int stopLeft = -1, stopLen = 0;            // pause: the FX ring this many more samples, then fade out and clear
     void prepareFx (double outRate, int maxBlock);
+    // pause: the slices fade in ~5 ms, the FX ring on for fxSamples (1/8 note) and fade out
+    void stop (double outRate, int fxSamples);
     float eqKey[3] { 1e9f, 1e9f, 1e9f };
     float level = 0.f;
     void trigger (const Hit& h, double speed, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false);
@@ -205,6 +208,8 @@ private:
     std::shared_ptr<KitData> guiKit;
     RowEngine rows[numRows];
     double outRate = 44100.0;
+    bool wasRun = false;
+    double lastSpStep = 0.0;
     long long lastStepAbs = LLONG_MIN, last32 = LLONG_MIN, patStartAbs = 0, skipAbs[numRows];
     int curPat = 0, repCount = 0;
     uint32_t held = 0;

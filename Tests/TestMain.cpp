@@ -1104,6 +1104,46 @@ int main (int argc, char** argv)
         const double kitLevel = rms (proc, 60);
         check (kitLevel > 1.0e-3, "kit plays its pattern (rms " + juce::String (kitLevel, 4) + ")");
         {
+            // pause: the slices stop at once, the row FX (reverb on every row here) ring for a 1/8 note, then silence
+            for (auto& r : kit.rs) r.rev.store (0.6f);
+            rms (proc, 40);
+            proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer mm;
+            int lastLoud = -1;
+            for (int i = 0; i < 200; ++i)
+            {
+                b.clear(); proc.processBlock (b, mm);
+                if (b.getMagnitude (0, 0, 512) > 1.0e-4f) lastLoud = i;
+            }
+            const double ringSecs = (lastLoud + 1) * 512.0 / 44100.0;
+            check (! proc.getDeck (0).uiPlaying.load() && ringSecs < 0.6, "pause stops the kit; its FX ring only a 1/8 note (" + juce::String (ringSecs, 3) + " s)");
+            for (auto& r : kit.rs) r.rev.store (0.f);
+            proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+            rms (proc, 20);
+        }
+        {
+            // the next slice on a row cuts the one before it, also one already in its release
+            auto k = kit.getKitForGui();
+            int kr = -1;
+            for (int r = 0; r < bd::numRows; ++r) if (k != nullptr && k->rows[r].size() >= 2) { kr = r; break; }
+            if (kr >= 0)
+            {
+                bd::RowEngine eng; bd::RowSettings rsx;
+                rsx.sustain.store (0.45f);   // a short tail: the hit fades over a slow release
+                eng.prepareFx (44100.0, 512);
+                std::vector<float> L (512), R (512), sl (512), sr2 (512);
+                std::vector<int> at { 0 }, hit { 0 | (100 << 8) }, none;
+                int guard = 0;
+                eng.render (*k, kr, rsx, L.data(), R.data(), 512, 44100.0, 5512.5, 1.f, 1.f, at, hit, sl.data(), sr2.data());
+                while (eng.v[0].active && eng.v[0].fadeStep == 0.f && ++guard < 4000)
+                    eng.render (*k, kr, rsx, L.data(), R.data(), 64, 44100.0, 5512.5, 1.f, 1.f, none, none, sl.data(), sr2.data());
+                const bool inRelease = eng.v[0].active && eng.v[0].fadeStep > 0.f;
+                std::vector<int> hit2 { 1 | (100 << 8) };
+                eng.render (*k, kr, rsx, L.data(), R.data(), 256, 44100.0, 5512.5, 1.f, 1.f, at, hit2, sl.data(), sr2.data());
+                check (inRelease && ! eng.v[0].active && eng.v[1].active, "the next slice on a row cuts the one before it (also mid-release)");
+            }
+        }
+        {
             // Repeat with Kit Too: the kit loops with the deck's repeat (its output repeats every loop length)
             auto& dk = proc.getDeck (0);
             setParam (proc, Params::d (0, "repLen"), 0.5f);

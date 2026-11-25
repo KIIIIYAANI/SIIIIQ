@@ -390,6 +390,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>FX: REV · SIZE</td><td>The row's own reverb: how much of the row goes in, and the room size (small room to big hall).</td></tr>
 <tr><td>FX: DLY · TIME</td><td>The row's own tempo echo: more DLY = louder and more repeats. TIME: 1/16, 1/8, 3/16, 1/4, 3/8 or 1/2 note. The repeats bounce left / right.</td></tr>
 <tr><td>FX: DRV · CRU · FLT</td><td>Drive (saturation) · crush (fewer bits, lower sample rate) · filter (left = low-pass, right = high-pass, centre = off). Order: drive, crush, filter, then the reverb and delay.</td></tr>
+<tr><td>Pause · next slice</td><td>When you pause the deck, the kit's slices stop at once. The row reverb and delay ring for a 1/8 note, then fade out. On one row, the next slice always cuts the slice before it.</td></tr>
 <tr><td>LO MID HI · M / S · arrow</td><td>Row EQ (±15 dB) · mute / solo · drag the row out as a WAV.</td></tr>
 <tr><td>KIT ON · TRACK</td><td>Play the kit in place of the track · keep the track under it.</td></tr>
 <tr><td>GROOVE · DICE ALL · CLEAR · RESCAN</td><td>The track's own groove into this pattern · dice every row · clear this pattern · cut the track again.</td></tr>
@@ -426,6 +427,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 </table>
 
 <h2 id="sessions">Sessions</h2>
+<p><b>Save progress:</b> click <b>SAVE</b> in the top bar or press <b>Cmd+S</b>. It saves now, also when no deck has a track. <b>Shift+click</b> or <b>Shift+Cmd+S</b> = Save as.</p>
 <p>Every run is <b>saved by itself</b>, every minute and when you close, to its own file in <code>~/Music/STEM SIIQ/Sessions/</code> (once a deck has a track). <b>MENU &gt; SESSION</b>: <b>New session</b> (fresh decks, everything to default; your MIDI mappings stay), <b>Save session now</b>, <b>Save session as...</b>, <b>Open session...</b>, <b>Recent sessions</b>, <b>Open Sessions folder</b>. When you open a session, it keeps saving into that file.</p>
 <h2 id="dragout">Drag-out (into your DAW)</h2>
 <p>Drag any of these straight into Ableton, Logic or Finder:</p>

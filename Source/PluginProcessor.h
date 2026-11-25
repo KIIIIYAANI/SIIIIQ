@@ -104,6 +104,7 @@ public:
     bool saveSession (const juce::File& f);
     bool loadSession (const juce::File& f);
     void autosave();                       // writes autosaveFile (once a deck has a track)
+    bool saveNow();                        // SAVE / Cmd+S: writes the session now, also with no track loaded
     void freshDeck (int deck);             // unload the track, clear the kit and patterns, deck settings to default
     void newSession();                     // autosave, then every deck fresh and every setting to default
     juce::File autosaveFile;

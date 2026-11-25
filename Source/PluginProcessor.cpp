@@ -1173,7 +1173,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
     {
         auto off = [this] (const juce::String& id) { if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.f); };
         for (int i = 0; i < Params::numDecks; ++i)
-            for (auto id : { "loop", "repeat", "stutter", "chop", "glitch", "tdist" }) off (Params::d (i, id));
+            for (auto id : { "loop", "repeat", "stutter", "chop", "glitch", "tdist", "seq", "seqRec" }) off (Params::d (i, id));
         if (wrapperType == wrapperType_Standalone)
             for (auto id : { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on" }) off (id);
     }
@@ -1470,6 +1470,13 @@ void MeltdeckProcessor::autosave()
     if (autosaveFile == juce::File())
         autosaveFile = sessionsFolder().getNonexistentChildFile ("Session " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M"), ".siiq", false);
     saveSession (autosaveFile);
+}
+
+bool MeltdeckProcessor::saveNow()
+{
+    if (autosaveFile == juce::File())
+        autosaveFile = sessionsFolder().getNonexistentChildFile ("Session " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M"), ".siiq", false);
+    return saveSession (autosaveFile);
 }
 
 void MeltdeckProcessor::freshDeck (int deck)
