@@ -1001,7 +1001,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
         auto& kit = kits[(size_t) i];
         if (kit.sourceFile.isNotEmpty())
         {
-            dx->setAttribute ("kitV", 2);
+            dx->setAttribute ("kitV", 3);
             for (int p = 0; p < bd::numPats; ++p)
             {
                 juce::StringArray kp;
@@ -1024,7 +1024,9 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                 kr.add (juce::StringArray { juce::String (q.vol.load()), juce::String (q.pitch.load()), juce::String (q.attack.load()),
                                             juce::String (q.sustain.load()), juce::String (q.low.load()), juce::String (q.mid.load()),
                                             juce::String (q.high.load()), juce::String ((int) q.mute.load()), juce::String ((int) q.solo.load()),
-                                            juce::String (q.sel.load()) }.joinIntoString (","));
+                                            juce::String (q.sel.load()), juce::String (q.rev.load()), juce::String (q.revSize.load()),
+                                            juce::String (q.dly.load()), juce::String (q.dlyTime.load()), juce::String (q.drive.load()),
+                                            juce::String (q.crush.load()), juce::String (q.filt.load()) }.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
@@ -1118,8 +1120,14 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                 auto& kit = kits[(size_t) i];
                 kit.clearPattern (-2);
                 restoredKitFile[i] = dx->getStringAttribute ("kitFile");
-                const bool v2 = dx->getIntAttribute ("kitV") >= 2;
-                auto rowOf = [v2] (int r) { return v2 ? r : (r < 10 ? bd::oldRowMap[r] : -1); };
+                const int ver = dx->getIntAttribute ("kitV");
+                const bool v2 = ver >= 2;
+                auto rowOf = [ver] (int r)
+                {
+                    if (ver >= 3) return r;
+                    if (ver == 2) return r < 13 ? bd::rowMapV2[r] : -1;
+                    return r < 10 ? bd::rowMapV1[r] : -1;
+                };
                 auto readPat = [&] (int p, const juce::String& text)
                 {
                     juce::StringArray kp; kp.addTokens (text, "|", {});
@@ -1172,9 +1180,20 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     if (r < 0 || r >= bd::numRows || v.size() < 10) continue;
                     auto& q = kit.rs[r];
                     q.vol = v[0].getFloatValue(); q.pitch = v[1].getFloatValue(); q.attack = v[2].getFloatValue();
-                    q.sustain = v2 ? juce::jlimit (0.f, (float) (bd::numSus - 1), v[3].getFloatValue()) : 0.f;   // old sustain was a tail shaper
+                    {
+                        // v3: 0..1 tail. v2: 0 = one shot, 1..7 = 1/16 .. 4 bars. v1: a tail shaper (-> as cut)
+                        const float sv = v[3].getFloatValue();
+                        if (ver >= 3) q.sustain = juce::jlimit (0.f, 1.f, sv);
+                        else if (ver == 2 && sv >= 0.5f) q.sustain = bd::susNatural + (1.f - bd::susNatural) * juce::jlimit (0.f, 1.f, (std::round (sv) - 1.f) / 6.f + 0.001f);
+                        else q.sustain = bd::susNatural;
+                    }
                     q.low = v[4].getFloatValue(); q.mid = v[5].getFloatValue(); q.high = v[6].getFloatValue();
                     q.mute = v[7].getIntValue() != 0; q.solo = v[8].getIntValue() != 0; q.sel = v[9].getIntValue();
+                    if (v.size() >= 17)
+                    {
+                        q.rev = v[10].getFloatValue(); q.revSize = v[11].getFloatValue(); q.dly = v[12].getFloatValue(); q.dlyTime = v[13].getFloatValue();
+                        q.drive = v[14].getFloatValue(); q.crush = v[15].getFloatValue(); q.filt = v[16].getFloatValue();
+                    }
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));

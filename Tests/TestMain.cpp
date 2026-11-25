@@ -1046,6 +1046,7 @@ int main (int argc, char** argv)
     {
         std::cout << "Breakdown / routing / squash\n";
         proc.loadFile (0, file);
+        setParam (proc, Params::d (0, "wrap"), 1.f);   // the clip loops, so long waits don't run off its end
         for (int d = 1; d < Params::numDecks; ++d) setParam (proc, Params::d (d, "mute"), 1.f);
         auto& kit = proc.getKit (0);
         for (int i = 0; i < 600 && ! (kit.uiState.load() == 2 && kit.analysedFrom == proc.getDeck (0).getSampleForGui()); ++i) pump (25);
@@ -1062,6 +1063,18 @@ int main (int argc, char** argv)
         for (auto& r : kit.pat[0]) for (auto& st : r) lit += st.load() != 0 ? 1 : 0;
         check (rowsWithHits >= 2 && hits >= 4, "breakdown finds labelled hits on several rows (" + juce::String (rowsWithHits) + " rows, " + juce::String (hits) + " hits)");
         check (lit > 0, "the default pattern is the track's own groove (" + juce::String (lit) + " steps)");
+        if (doStems)
+        {
+            // with stems: the kit is cut again from them (drums, bass, music, vocals each from its own stem)
+            proc.requestStems (0);
+            for (int i = 0; i < 2400 && ! (kit.getKitForGui() != nullptr && kit.getKitForGui()->fromStems && kit.uiState.load() == 2); ++i) pump (25);
+            auto k = kit.getKitForGui();
+            check (k != nullptr && k->fromStems, "the kit is cut again from the stems");
+            if (k != nullptr)
+                for (int r = 0; r < bd::numRows; ++r)
+                    std::cout << "    (stems) " << bd::rowNames[r] << ": " << k->rows[r].size() << " hits"
+                              << (k->rows[r].empty() ? juce::String() : " (" + k->rows[r][0].name + ")") << "\n";
+        }
 
         if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
         rms (proc, 4);
@@ -1073,7 +1086,7 @@ int main (int argc, char** argv)
         std::vector<int8_t> saved;
         for (auto& r : kit.pat[0]) for (auto& st : r) saved.push_back (st.load());
         kit.clearPattern();
-        rms (proc, 60);
+        rms (proc, 400);   // let the last hits ring out (a BREAK slice is a whole bar)
         const double empty = rms (proc, 40);
         check (empty < kitLevel * 0.1, "kit replaces the track (empty pattern rms " + juce::String (empty, 5) + ")");
         setParam (proc, Params::d (0, "kitTrack"), 1.f);
@@ -1112,14 +1125,48 @@ int main (int argc, char** argv)
             const double eL = energy (loud, 0, loud.getNumSamples()), eS = energy (soft, 0, soft.getNumSamples());
             check (eL > eS * 4.0 && eS > 0.0, "velocity sets how loud a step plays (" + juce::String (eL / juce::jmax (1e-12, eS), 1) + "x)");
             kit.setStep (D, kr, 0, 1, bd::defVel);
-            kit.rs[kr].sustain.store (0.f);
+            kit.rs[kr].sustain.store (bd::susNatural);
             kit.renderOffline (1 << kr, D, bpm, sr, soft);
-            kit.rs[kr].sustain.store ((float) (bd::numSus - 1));   // 4 bars
+            kit.rs[kr].sustain.store (1.f);   // 4 bars
             kit.renderOffline (1 << kr, D, bpm, sr, held);
-            kit.rs[kr].sustain.store (0.f);
+            juce::AudioBuffer<float> stab, punchy, slow;
+            kit.rs[kr].sustain.store (0.f);   // stab
+            kit.renderOffline (1 << kr, D, bpm, sr, stab);
+            kit.rs[kr].sustain.store (bd::susNatural);
+            {
+                // the stab is much shorter than the slice as cut: compare the energy after its first 30 ms
+                const int t30 = (int) (0.03 * sr);
+                check (energy (stab, t30, stab.getNumSamples()) < energy (soft, t30, soft.getNumSamples()) * 0.5,
+                       "SUS 0 = a short stab (tail cut)");
+            }
+            kit.rs[kr].attack.store (1.f);
+            kit.renderOffline (1 << kr, D, bpm, sr, punchy);
+            kit.rs[kr].attack.store (-1.f);
+            kit.renderOffline (1 << kr, D, bpm, sr, slow);
+            kit.rs[kr].attack.store (0.f);
+            {
+                const int t20 = (int) (0.02 * sr);
+                const double e0 = energy (soft, 0, t20), eP = energy (punchy, 0, t20), eS = energy (slow, 0, t20);
+                check (eP > e0 * 3.0 && eS < e0 * 0.3, "ATK: right punches the start, left fades it in ("
+                       + juce::String (eP / juce::jmax (1e-12, e0), 1) + "x / " + juce::String (eS / juce::jmax (1e-12, e0), 2) + "x)");
+            }
             const int late = (int) (1.2 * sr);
             check (energy (held, late, held.getNumSamples()) > energy (soft, late, soft.getNumSamples()) * 2.0 + 1e-9,
                    "SUS 4 BARS holds the note past the slice (ONE SHOT stops)");
+            {
+                // row FX: reverb and delay add a tail after the hit; drive / crush / filter change it and stay finite
+                juce::AudioBuffer<float> dry, wet;
+                kit.renderOffline (1 << kr, D, bpm, sr, dry);
+                kit.rs[kr].rev.store (0.8f); kit.rs[kr].revSize.store (0.9f); kit.rs[kr].dly.store (0.6f);
+                kit.renderOffline (1 << kr, D, bpm, sr, wet);
+                const int late = (int) (0.8 * sr);
+                check (energy (wet, late, wet.getNumSamples()) > energy (dry, late, dry.getNumSamples()) * 2.0 + 1e-9, "row reverb + delay add a tail");
+                kit.rs[kr].drive.store (1.f); kit.rs[kr].crush.store (1.f); kit.rs[kr].filt.store (-0.8f);
+                kit.renderOffline (1 << kr, D, bpm, sr, wet);
+                const double e = energy (wet, 0, wet.getNumSamples());
+                check (std::isfinite (e) && e > 0.0, "row drive / crush / filter stay finite");
+                kit.rs[kr].rev.store (0.f); kit.rs[kr].dly.store (0.f); kit.rs[kr].drive.store (0.f); kit.rs[kr].crush.store (0.f); kit.rs[kr].filt.store (0.f);
+            }
             kit.copyPattern (D, 2);
             check (kit.hitAt (2, kr, 0) == 1 && kit.patSteps (2) == 16, "copy pattern D -> C (steps and length)");
             kit.clearPattern (2);
@@ -1128,23 +1175,25 @@ int main (int argc, char** argv)
         }
         // pattern cue: B (empty, 1 bar) cued while A plays -> after A ends, B plays and the kit goes quiet
         {
-            kit.lenIdx[0].store (0); kit.lenIdx[1].store (0);
+            kit.lenIdx[0].store (2); kit.lenIdx[1].store (2);   // 4 bars each: B keeps playing (quiet) while we listen
             kit.clearPattern (1);
             kit.selectPattern (0, false);
-            rms (proc, 200);
+            rms (proc, 40);
             check (kit.uiPat.load() == 0 && kit.uiStep.load() >= 0, "pattern A plays");
             kit.selectPattern (1, true);
             check (kit.cuedPat.load() == 1 && kit.uiPat.load() == 0, "B is cued, A keeps playing until its end");
-            rms (proc, 200);
+            for (int i = 0; i < 200 && kit.uiPat.load() != 1; ++i) rms (proc, 10);
             check (kit.uiPat.load() == 1 && kit.cuedPat.load() < 0, "B plays after A ends");
+            rms (proc, 300);   // A's last hits ring out
             const double q = rms (proc, 60);
             check (q < kitLevel * 0.2, "empty pattern B is quiet (rms " + juce::String (q, 5) + ")");
             // chain: A x1 then B x1 (B gets a copy of A), round and round
             kit.copyPattern (0, 1);
             kit.reps[0].store (1); kit.reps[1].store (1); kit.reps[2].store (1); kit.reps[3].store (1);
             kit.chain.store (true);
+            kit.lenIdx[0].store (0); kit.lenIdx[1].store (0);
             int seenA = 0, seenB = 0;
-            for (int i = 0; i < 40; ++i) { rms (proc, 20); seenA += kit.uiPat.load() == 0; seenB += kit.uiPat.load() == 1; }
+            for (int i = 0; i < 60; ++i) { rms (proc, 20); seenA += kit.uiPat.load() == 0; seenB += kit.uiPat.load() == 1; }
             check (seenA > 3 && seenB > 3, "CHAIN plays A then B in turn (" + juce::String (seenA) + " / " + juce::String (seenB) + ")");
             kit.chain.store (false);
             kit.selectPattern (0, true);
@@ -1279,6 +1328,8 @@ int main (int argc, char** argv)
         ed.reset();
         // second snapshot: deck 1's kit in pad view, squash working
         proc.apvts.state.setProperty ("kitPads0", true, nullptr);
+        proc.apvts.state.setProperty ("kitFx0", true, nullptr);
+        proc.getKit (0).rs[bd::snare].rev.store (0.5f); proc.getKit (0).rs[bd::kick].filt.store (-0.4f);
         setParam (proc, "mb_on", 1.f); setParam (proc, "mb_amt", 0.8f); setParam (proc, "mb_low", 3.f);
         proc.getKit (0).chain.store (true);
         std::unique_ptr<juce::AudioProcessorEditor> ed2 (proc.createEditor());
@@ -1291,6 +1342,7 @@ int main (int argc, char** argv)
         juce::PNGImageFormat().writeImageToStream (img2, os2);
         check (out2.existsAsFile(), "UI snapshot (pad view) " + out2.getFileName());
         proc.apvts.state.setProperty ("kitPads0", false, nullptr);
+        proc.apvts.state.setProperty ("kitFx0", false, nullptr);
     }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;

@@ -7,18 +7,24 @@
 // mute / solo, and can be rendered to a WAV (drag-out). The default pattern is the groove the track itself plays.
 namespace bd
 {
-enum Row { kick = 0, snare, hat, cym, perc, fill, brk, sub, midb, notes, vox, adlib, uniq, numRows };
-inline const char* rowNames[] { "KICK", "SNARE", "HAT", "CYMBAL", "PERC", "FILL", "BREAK", "SUB BASS", "MID BASS", "NOTES", "VOX", "ADLIB", "UNIQUE" };
-// sessions saved with the old 10 rows: old row -> new row
-inline const int oldRowMap[] { kick, snare, hat, cym, perc, fill, brk, sub, notes, vox };
+enum Row { kick = 0, snare, hat, cym, perc, fill, brk, bass, sub, midb, notes, vox, adlib, uniq, numRows };
+inline const char* rowNames[] { "KICK", "SNARE", "HAT", "CYMBAL", "PERC", "FILL", "BREAK", "BASSLINE", "SUB BASS", "MID BASS", "MELODY", "VOX", "ADLIB", "UNIQUE" };
+// older sessions: saved row -> row now (v1: 10 rows, v2: 13 rows)
+inline const int rowMapV1[] { kick, snare, hat, cym, perc, fill, brk, bass, notes, vox };
+inline const int rowMapV2[] { kick, snare, hat, cym, perc, fill, brk, sub, midb, notes, vox, adlib, uniq };
 constexpr int numPats = 4;                            // patterns A-D per kit
 constexpr int numPads = 9;                            // 3 x 3 pad mode
 constexpr int defVel = 100;
 inline const int lenBars[] { 1, 2, 4, 8, 16, 32 };
-// SUS: one shot (the slice as cut) or a gate length; a gate plays on through the stem past the slice end
-constexpr int numSus = 8;
-inline const int susSteps[] { 0, 1, 2, 4, 8, 16, 32, 64 };
-inline const char* susNames[] { "ONE SHOT", "1/16", "1/8", "1/4", "1/2", "1 BAR", "2 BARS", "4 BARS" };
+// SUS (0..1): the tail. 0 = a sharp stab, up to 0.5 the tail is shortened (it fades), 0.5 = the slice as cut,
+// above 0.5 the note is held from 1/16 up to 4 bars (it plays on through the stem past the slice end)
+constexpr float susNatural = 0.5f;
+juce::String susText (float v);
+// ATK (-1..1): left fades the hit in (up to ~300 ms), right punches the transient (up to +12 dB)
+// row delay times, in 1/16 steps
+constexpr int numDlyTimes = 6;
+inline const int dlySteps[] { 1, 2, 3, 4, 6, 8 };
+inline const char* dlyNames[] { "1/16", "1/8", "3/16", "1/4", "3/8", "1/2" };
 // note repeat rates, in 1/32 steps
 inline const int nrRate32[] { 8, 4, 2, 1 };
 inline const char* nrNames[] { "1/4", "1/8", "1/16", "1/32" };
@@ -55,7 +61,9 @@ juce::String noteName (float hz);
 // Per-row settings, shared by the GUI and the audio thread (saved with the session)
 struct RowSettings
 {
-    std::atomic<float> vol { 1.f }, pitch { 0.f }, attack { 0.f }, sustain { 0.f } /* 0..numSus-1 */, low { 0.f }, mid { 0.f }, high { 0.f };
+    std::atomic<float> vol { 1.f }, pitch { 0.f }, attack { 0.f }, sustain { susNatural }, low { 0.f }, mid { 0.f }, high { 0.f };
+    // row FX: reverb (amount, size), tempo delay (amount, time index), drive, crush, filter (-1 low-pass .. +1 high-pass)
+    std::atomic<float> rev { 0.f }, revSize { 0.5f }, dly { 0.f }, dlyTime { 1.f }, drive { 0.f }, crush { 0.f }, filt { 0.f };
     std::atomic<bool> mute { false }, solo { false };
     std::atomic<int> sel { 0 };   // hit the GUI paints with
 };
@@ -77,14 +85,25 @@ struct Biquad
 // One row's playback: two voices (a new hit crossfades the old one out), shaper, EQ
 struct RowEngine
 {
-    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f, vg = 1.f; double t = 0.0, gate = -1.0; };
+    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; };
     Voice v[2];
     int next = 0;
     Biquad eq[3], band[2];                    // SUB BASS: low-pass, MID BASS: high-pass (fixed, before the EQ)
     double bandRate = 0.0;
+    // row FX
+    juce::Reverb verb;
+    float verbKey = -1.f;
+    Biquad flt[2];
+    float fltKey = 1e9f;
+    std::vector<float> dlL, dlR;               // delay line (1 s)
+    int dlW = 0;
+    float crushHold[2] {}, crushPhase = 0.f;
+    std::vector<float> wetL, wetR;
+    int tail = 0;                              // samples the FX still ring after the last voice
+    void prepareFx (double outRate, int maxBlock);
     float eqKey[3] { 1e9f, 1e9f, 1e9f };
     float level = 0.f;
-    void trigger (const Hit& h, double speed, float velGain, double gateSamples, double srcLen);
+    void trigger (const Hit& h, double speed, float velGain, float sus, double samplesPerStep, double srcLen, double outRate);
     // adds this row into L/R (n samples); gain includes row volume, mute/solo and the deck gain.
     // trigHit: hit index | velocity << 8
     void render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, double samplesPerStep,

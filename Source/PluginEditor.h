@@ -309,6 +309,10 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
     void tick();
+    bool showsPads() const { return padView && isShowing(); }
+    // laptop keys for the pads: Z X C = pads 1-3, A S D = 4-6, Q W E = 7-9 (as the pads sit on screen)
+    static constexpr const char* padKeys = "zxcasdqwe";
+    void padKey (int pad, bool down);
     static constexpr int headH = 64, rowH = 20;
 private:
     struct Cols { float name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, m, s, drag; };
@@ -321,7 +325,7 @@ private:
     int totalSteps() const { return proc.kitSteps (deck); }
     int stepAt (float x) const;
     void setSel (int row, int sel, bool audition);
-    void hitMenu (int row);
+    void nudgeHits (int row, int delta);   // the selected steps on this row play the next / previous hit
     void patternMenu (int p);
     void padMenu (int pad);
     void audition (int row, int hit);
@@ -343,7 +347,11 @@ private:
         copyBtn { "COPY" }, pasteBtn { "PASTE" }, dupBtn { "DUP" }, prevBtn { "<" }, nextBtn { ">" };
     juce::TextButton recBtn { "REC" }, nrBtn { "NOTE REPEAT" }, fullBtn { "FULL LEVEL" }, eraseBtn { "ERASE" }, learnBtn { "LEARN MIDI" };
     juce::Label status;
-    juce::OwnedArray<Knob> knobs;                 // numRows x 7
+    juce::OwnedArray<Knob> knobs;                 // numRows x 7 (TONE)
+    juce::OwnedArray<Knob> fxKnobs;               // numRows x 7 (FX)
+    juce::TextButton toneBtn { "TONE" }, fxBtn { "FX" };
+    bool fxBank = false;
+    void setBank (bool fx);
     juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB;
     juce::OwnedArray<DragOut> drags;
     DragOut dragAll;
@@ -396,6 +404,7 @@ public:
     int getFocus() const { return focus; }
     juce::Rectangle<int> getWaveBoundsInParent() const { return wave.getBounds(); }
     juce::Rectangle<int> getPageBoundsInParent() const { return pageArea; }
+    KitPage* getKitPage() const { return focus == pgKit && ! collapsed ? kitPage.get() : nullptr; }
 private:
     int focus = pgChop;
     juce::Rectangle<int> pageArea;
@@ -534,6 +543,8 @@ private:
     void releaseAllKeys();
     bool keysOn() const { return keysBtn.getToggleState(); }
     int heldKeyCode[32] {};       // keyboard key code held per pad key (0 = up)
+    int heldKitKey[9] {};         // ... and per kit pad (pad view)
+    int heldKitDeck[9] {};
 
     MeltdeckProcessor& proc;
     ui::LookAndFeel lnf;
