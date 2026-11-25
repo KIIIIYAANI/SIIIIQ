@@ -1105,11 +1105,11 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     selBtn.setTooltip ("SELECT: drag a box over the steps (or shift-drag at any time). Then COPY / PASTE / DUP, or Delete to clear.");
 
     grooveBtn.setTooltip ("Put the track's own groove in this pattern");
-    grooveBtn.onClick = [this] { proc.getKit (deck).loadGroove(); repaint(); };
+    grooveBtn.onClick = [this] { proc.backup ("before groove"); proc.getKit (deck).loadGroove(); repaint(); };
     diceAllBtn.setTooltip ("Roll a new part on every row of this pattern (from the track's groove and its hits)");
-    diceAllBtn.onClick = [this] { for (int r = 0; r < bd::numRows; ++r) proc.getKit (deck).randomizeRow (r, totalSteps(), rnd); repaint(); };
+    diceAllBtn.onClick = [this] { proc.backup ("before dice all"); for (int r = 0; r < bd::numRows; ++r) proc.getKit (deck).randomizeRow (r, totalSteps(), rnd); repaint(); };
     clearBtn.setTooltip ("Clear every row of this pattern");
-    clearBtn.onClick = [this] { proc.getKit (deck).clearPattern(); hasSel = false; repaint(); };
+    clearBtn.onClick = [this] { proc.backup ("before clear pattern"); proc.getKit (deck).clearPattern(); hasSel = false; repaint(); };
     scanBtn.setTooltip ("Break the track down again (keeps your patterns)");
     scanBtn.onClick = [this] { proc.breakDown (deck); };
     copyBtn.setTooltip ("Copy the selected steps (Cmd+C)");
@@ -1262,11 +1262,11 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         auto* dc = diceB.add (new juce::TextButton ("?"));
         addAndMakeVisible (dc);
         dc->setTooltip ("Dice: roll a new " + juce::String (bd::rowNames[r]).toLowerCase() + " part");
-        dc->onClick = [this, r] { proc.getKit (deck).randomizeRow (r, totalSteps(), rnd); repaint(); };
+        dc->onClick = [this, r] { proc.backup ("before dice row", true); proc.getKit (deck).randomizeRow (r, totalSteps(), rnd); repaint(); };
         auto* cl = clrB.add (new juce::TextButton (juce::CharPointer_UTF8 ("\xc3\x97")));
         addAndMakeVisible (cl);
         cl->setTooltip ("Clear the " + juce::String (bd::rowNames[r]).toLowerCase() + " row (this pattern)");
-        cl->onClick = [this, r] { proc.getKit (deck).clearRow (r); repaint(); };
+        cl->onClick = [this, r] { proc.backup ("before clear row", true); proc.getKit (deck).clearRow (r); repaint(); };
         auto* dg = drags.add (new DragOut (rc));
         addAndMakeVisible (dg);
         dg->setTooltip ("Drag this row (pattern length, master tempo) into your DAW as a WAV");
@@ -1546,6 +1546,7 @@ void KitPage::patternMenu (int p)
                      {
                          if (safe == nullptr || res <= 0) return;
                          auto& k = safe->proc.getKit (safe->deck);
+                         if ((res >= 10 && res < 10 + bd::numPats) || res == 2) safe->proc.backup (res == 2 ? "before clear pattern" : "before copy pattern");
                          if (res >= 10 && res < 10 + bd::numPats) k.copyPattern (p, res - 10);
                          else if (res == 2) k.clearPattern (p);
                          else if (res >= 100) k.reps[p].store (res - 100);
@@ -1605,6 +1606,7 @@ void KitPage::copySel()
 void KitPage::pasteAt (int step, int row)
 {
     if (clip.rows == 0) return;
+    proc.backup ("before paste", true);
     auto& kit = proc.getKit (deck);
     const int p = kit.editPat.load(), total = totalSteps();
     const int r0 = clip.rows == 1 ? row : clip.row0;
@@ -1634,6 +1636,7 @@ void KitPage::duplicateSel()
 void KitPage::deleteSel()
 {
     if (! hasSel) return;
+    proc.backup ("before delete steps", true);
     auto& kit = proc.getKit (deck);
     const int p = kit.editPat.load();
     for (int r = selR0; r <= selR1; ++r)
@@ -2511,7 +2514,7 @@ void DeckStrip::showDeckMenu()
         juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Fresh deck " + juce::String (deck + 1) + "?",
             "Unloads the track and clears this deck's kit, patterns and settings. The session is saved first, so you can get it back "
             "from MENU > Recent sessions.", "Clear deck", "Cancel", this,
-            juce::ModalCallbackFunction::create ([this] (int r) { if (r == 1) { proc.autosave(); proc.freshDeck (deck); repaint(); } }));
+            juce::ModalCallbackFunction::create ([this] (int r) { if (r == 1) { proc.autosave (true); proc.backup ("before fresh deck " + juce::String (deck + 1)); proc.freshDeck (deck); repaint(); } }));
     });
     m.addSeparator();
     for (int k = 0; k < (int) MeltdeckProcessor::ExportKind::numKinds; ++k)
@@ -2741,6 +2744,7 @@ void DeckStrip::chooseFile()
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
     {
         auto f = fc.getResult();
+        if (f.existsAsFile()) proc.backup ("before load deck " + juce::String (deck + 1));
         if (f.existsAsFile() && ! proc.loadFile (deck, f))
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "STEM SIIQ", "Couldn't read " + f.getFileName());
     });
@@ -2750,7 +2754,7 @@ void DeckStrip::filesDropped (const juce::StringArray& files, int, int)
 {
     dragOver = false;
     repaint();
-    if (! files.isEmpty()) proc.loadFile (deck, juce::File (files[0]));
+    if (! files.isEmpty()) { proc.backup ("before load deck " + juce::String (deck + 1)); proc.loadFile (deck, juce::File (files[0])); }
     if (collapsed && onSelect != nullptr) onSelect();   // dropping a track on a card opens that deck
 }
 
@@ -3826,7 +3830,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
 MeltdeckEditor::~MeltdeckEditor()
 {
     stopTimer();
-    proc.autosave();   // the session is kept when the window closes
+    proc.autosave (true);   // the session is kept when the window closes
     KitPage::laptopKeysOn = nullptr;
     removeMouseListener (this);
     setLookAndFeel (nullptr);
@@ -4043,6 +4047,22 @@ void MeltdeckEditor::saveProgress (bool saveAs)
     });
 }
 
+void MeltdeckEditor::offerCrashRestore()
+{
+    auto files = MeltdeckProcessor::sessionsFolder().findChildFiles (juce::File::findFiles, false, "*.siiq");
+    if (files.isEmpty()) return;
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+    const auto f = files[0];
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "STEM SIIQ did not close normally",
+        "Open your last autosave?\n\n" + f.getFileNameWithoutExtension() + "\nsaved " + f.getLastModificationTime().formatted ("%d %b %H:%M:%S"),
+        "Open it", "Not now", this,
+        juce::ModalCallbackFunction::create ([this, f] (int r)
+        {
+            if (r == 1 && f.existsAsFile())
+                status.setText (proc.loadSession (f) ? "Restored " + f.getFileNameWithoutExtension() : juce::String ("Couldn't read that session"), juce::dontSendNotification);
+        }));
+}
+
 void MeltdeckEditor::showFilesMenu()
 {
     juce::PopupMenu m, keep;
@@ -4095,6 +4115,27 @@ void MeltdeckEditor::showFilesMenu()
         }
         m.addSubMenu ("Recent sessions", recent, ! files.isEmpty());
     }
+    m.addItem ("Restore a backup...", [this]
+    {
+        auto dir = MeltdeckProcessor::backupsFolder();
+        dir.createDirectory();
+        chooser = std::make_unique<juce::FileChooser> ("Restore a backup (the current session is backed up first)", dir, "*.siiq");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (! f.existsAsFile()) return;
+            const auto session = f.getParentDirectory().getFileName();
+            if (proc.loadSession (f))
+            {
+                // a restored backup saves on as a new session; the backup file itself stays as it is
+                proc.autosaveFile = MeltdeckProcessor::sessionsFolder().getNonexistentChildFile (session + " (restored)", ".siiq", false);
+                proc.autosave (true);
+                status.setText ("Restored " + f.getFileNameWithoutExtension() + " as " + proc.autosaveFile.getFileNameWithoutExtension(), juce::dontSendNotification);
+            }
+            else status.setText ("Couldn't read that backup", juce::dontSendNotification);
+        });
+    });
+    m.addItem ("Open Backups folder", [] { auto f = MeltdeckProcessor::backupsFolder(); f.createDirectory(); f.revealToUser(); });
     m.addItem ("Open Sessions folder", [] { auto f = MeltdeckProcessor::sessionsFolder(); f.createDirectory(); f.revealToUser(); });
     m.addSeparator();
     m.addSectionHeader ("FILES");
@@ -4315,7 +4356,23 @@ void MeltdeckEditor::timerCallback()
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const float dt = lastTime > 0 ? (float) juce::jlimit (0.0, 0.1, now - lastTime) : 0.033f;
     lastTime = now;
-    if (now - lastAutosave > 60.0) { lastAutosave = now; proc.autosave(); }   // progress is saved every minute
+    // the safety net: every 5 s the session is written if anything changed; every 5 min a backup copy is kept too
+    if (now - lastAutosave > 5.0)
+    {
+        lastAutosave = now;
+        if (proc.crashedLastRun)
+        {
+            // first, before this run writes anything: find the last run's newest autosave
+            proc.crashedLastRun = false;
+            offerCrashRestore();
+        }
+        proc.autosave();
+        if (now - lastBackupTick > 300.0) { lastBackupTick = now; proc.backup ("auto"); }
+        if (proc.lastSaveTime.toMilliseconds() > 0)
+            saveBtn.setTooltip ("Save progress now (Cmd+S). Shift+click or Shift+Cmd+S = Save as. Autosave is always on: changes are saved "
+                                "within 5 s, and backups are kept (MENU > SESSION > Restore a backup). Last save: "
+                                + proc.lastSaveTime.formatted ("%H:%M:%S"));
+    }
     skin.time = now;
 
     // ---- sub-hit tremor ----

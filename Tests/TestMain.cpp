@@ -1439,6 +1439,9 @@ int main (int argc, char** argv)
         {
             // sessions: save, change, load back; a fresh deck is empty
             auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("siiq_test.siiq");
+            const auto bdir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("siiq_backups_test");
+            bdir.deleteRecursively();
+            MeltdeckProcessor::backupsRootOverride = bdir;
             kit.rs[bd::kick].vol.store (0.33f);
             check (proc.saveSession (f) && f.existsAsFile(), "session saves to a file");
             const auto keepAuto = proc.autosaveFile;
@@ -1446,12 +1449,47 @@ int main (int argc, char** argv)
             kit.rs[bd::kick].vol.store (0.9f);
             check (proc.loadSession (f) && std::abs (kit.rs[bd::kick].vol.load() - 0.33f) < 1e-4 && proc.getDeck (0).getSampleForGui() != nullptr,
                    "session loads back (track and kit settings)");
+            {
+                // right after opening, the kit is still being broken down again: a save in that time must keep its patterns
+                juce::MemoryBlock mb; proc.getStateInformation (mb);
+                auto sx = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+                const auto st = sx != nullptr ? sx->toString() : juce::String();
+                check (st.contains ("kitPat0") && st.contains ("kitFile"), "a save while the kit rebuilds keeps the kit patterns (source " + juce::String ((int) kit.sourceFile.isNotEmpty()) + ", kit state "
+                       + juce::String (kit.uiState.load()) + ")");
+            }
             pump (50);
             proc.freshDeck (1);
             check (proc.getDeck (1).getSampleForGui() == nullptr && proc.getKit (1).getKitForGui() == nullptr, "fresh deck is empty");
             setParam (proc, Params::d (0, "wrap"), 1.f);
             if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
             rms (proc, 10);
+            {
+                // autosave is a safety net: it writes on change only, through a temp file; backups keep older versions
+                check (proc.autosave (true) && proc.autosaveFile.existsAsFile(), "autosave writes the session");
+                const auto t0 = proc.lastSaveTime;
+                juce::Thread::sleep (20);
+                proc.autosave();
+                const bool skipped = proc.lastSaveTime == t0;
+                kit.rs[bd::kick].pitch.store (3.f);
+                proc.autosave();
+                const bool wrote = proc.lastSaveTime != t0;
+                auto back = juce::XmlDocument::parse (proc.autosaveFile);
+                check (skipped && wrote && back != nullptr, "autosave writes only when the session changed, and the file reads back whole (" + juce::String ((int) skipped) + juce::String ((int) wrote) + juce::String ((int) (back != nullptr)) + ")");
+                auto tmps = proc.autosaveFile.getParentDirectory().findChildFiles (juce::File::findFiles, false, "siiq_auto*temp*");
+                check (tmps.isEmpty(), "a safe save leaves no temporary file");
+                const int n0 = bdir.findChildFiles (juce::File::findFiles, true, "*.siiq").size();   // loadSession made one
+                kit.rs[bd::kick].pitch.store (-2.f);
+                const bool b1 = proc.backup ("test");
+                const bool b2 = proc.backup ("test");                       // the same state again: no new file
+                kit.rs[bd::kick].pitch.store (1.f);
+                const bool b3 = proc.backup ("dice", true);                 // under 20 s since the last: skipped
+                const int n1 = bdir.findChildFiles (juce::File::findFiles, true, "*.siiq").size();
+                check (n0 >= 1 && b1 && b2 && ! b3 && n1 == n0 + 1, "backups: one per change, before open too, quick repeats rate-limited ("
+                       + juce::String (n0) + " -> " + juce::String (n1) + ")");
+                kit.rs[bd::kick].pitch.store (0.f);
+            }
+            MeltdeckProcessor::backupsRootOverride = juce::File();
+            bdir.deleteRecursively();
             f.deleteFile(); proc.autosaveFile.deleteFile(); proc.autosaveFile = keepAuto;
             kit.rs[bd::kick].vol.store (1.f);
         }

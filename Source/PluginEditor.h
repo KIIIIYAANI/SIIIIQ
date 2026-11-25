@@ -589,7 +589,8 @@ private:
     int lastLearned = -1, lastHit = 0;
     juce::Point<float> shakeOffset;
     float shakeRot = 0.f;
-    double lastTime = 0.0, lastAutosave = 0.0;
+    double lastTime = 0.0, lastAutosave = 0.0, lastBackupTick = 0.0;
+    void offerCrashRestore();   // the app did not close normally: offer the newest autosave
     std::unique_ptr<juce::FileChooser> chooser;
     long long lastPulseBeat[Params::numDecks] {}, lastUnitBeat[Params::numFx] {};
 };

@@ -432,6 +432,9 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 
 <h2 id="sessions">Sessions</h2>
 <p><b>Save progress:</b> click <b>SAVE</b> in the top bar or press <b>Cmd+S</b>. It saves now, also when no deck has a track. <b>Shift+click</b> or <b>Shift+Cmd+S</b> = Save as.</p>
+<p><b>Autosave is a safety net, and it is always on.</b> Within 5 s of any change, the session is written to its file. Each save goes to a temporary file first, and replaces the old file only when the new one reads back whole. So a crash or a full disk during a save cannot damage your last good save.</p>
+<p><b>Backups:</b> STEM SIIQ keeps older copies in <code>~/Music/STEM SIIQ/Sessions/Backups/&lt;session&gt;/</code>. It makes one every 5 minutes when something changed. It also makes one <b>before</b> each risky action: CLEAR, GROOVE, DICE, clear row, delete or paste steps, a pattern copy or clear, loading a track, Fresh deck, New session and Open session. It keeps the newest 40 per session. Use <b>MENU &gt; SESSION &gt; Restore a backup...</b>: your current session is backed up first, and the backup opens as a new "(restored)" session.</p>
+<p><b>After a crash:</b> if the app did not close normally, the next start asks if you want to open your last autosave.</p>
 <p>Every run is <b>saved by itself</b>, every minute and when you close, to its own file in <code>~/Music/STEM SIIQ/Sessions/</code> (once a deck has a track). <b>MENU &gt; SESSION</b>: <b>New session</b> (fresh decks, everything to default; your MIDI mappings stay), <b>Save session now</b>, <b>Save session as...</b>, <b>Open session...</b>, <b>Recent sessions</b>, <b>Open Sessions folder</b>. When you open a session, it keeps saving into that file.</p>
 <h2 id="dragout">Drag-out (into your DAW)</h2>
 <p>Drag any of these straight into Ableton, Logic or Finder:</p>

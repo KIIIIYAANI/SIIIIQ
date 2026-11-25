@@ -228,10 +228,18 @@ MeltdeckProcessor::MeltdeckProcessor()
     takeWriter = std::make_unique<TakeWriterThread> (*this);
     takeWriter->startThread();
     startTimerHz (20);
+    if (wrapperType == wrapperType_Standalone)
+    {
+        // a marker that lives while the app runs: still there at the next start = the app did not close normally
+        crashedLastRun = runningMarker().existsAsFile();
+        runningMarker().getParentDirectory().createDirectory();
+        runningMarker().replaceWithText (juce::Time::getCurrentTime().toISO8601 (true));
+    }
 }
 
 MeltdeckProcessor::~MeltdeckProcessor()
 {
+    if (wrapperType == wrapperType_Standalone) runningMarker().deleteFile();   // a normal close
     stopTimer();
     aliveFlag->store (false);
     recWriter.reset();
@@ -1085,7 +1093,10 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
         dx->setAttribute ("seqLanes", lanes.joinIntoString ("|"));
         // breakdown kit (v2): 4 patterns as "step:hit:vel" per row, lengths, chain, pads, row chains, and the file it belongs to
         auto& kit = kits[(size_t) i];
-        if (kit.sourceFile.isNotEmpty())
+        // while a restored kit is being broken down again, its patterns are already back in memory: save them too
+        // (else an autosave in those seconds would write the session without its kit)
+        const juce::String kitSrc = kit.sourceFile.isNotEmpty() ? kit.sourceFile : restoredKitFile[i];
+        if (kitSrc.isNotEmpty())
         {
             dx->setAttribute ("kitV", 4);
             dx->setAttribute ("kitBands", (int) kit.bands.load());
@@ -1123,7 +1134,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
             dx->setAttribute ("kitPads", pads.joinIntoString (","));
             dx->setAttribute ("kitPadOpts", juce::String ((int) kit.noteRepeat.load()) + "," + juce::String (kit.nrRate.load()) + ","
                                               + juce::String ((int) kit.fullLevel.load()));
-            dx->setAttribute ("kitFile", kit.sourceFile);
+            dx->setAttribute ("kitFile", kitSrc);
             dx->setAttribute ("kitRows", kr.joinIntoString ("|"));
         }
     }
@@ -1442,37 +1453,96 @@ juce::File MeltdeckProcessor::sessionsFolder()
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Sessions");
 }
 
+namespace
+{
+juce::String lastSavedHash, lastBackupHash;
+double lastBackupAt = 0.0;
+
+// write through a temporary file and swap it in only when the copy reads back whole
+bool writeSafely (const juce::XmlElement& xml, const juce::File& f)
+{
+    f.getParentDirectory().createDirectory();
+    juce::TemporaryFile tf (f);
+    if (! xml.writeTo (tf.getFile())) return false;
+    auto check = juce::XmlDocument::parse (tf.getFile());
+    if (check == nullptr || ! check->hasTagName (xml.getTagName())) return false;
+    return tf.overwriteTargetFileWithTemporary();
+}
+}
+
+juce::File MeltdeckProcessor::runningMarker() { return sessionsFolder().getChildFile (".running"); }
+juce::File MeltdeckProcessor::backupsFolder() { return backupsRootOverride != juce::File() ? backupsRootOverride : sessionsFolder().getChildFile ("Backups"); }
+
 bool MeltdeckProcessor::saveSession (const juce::File& f)
 {
     juce::MemoryBlock mb;
     getStateInformation (mb);
     auto xml = getXmlFromBinary (mb.getData(), (int) mb.getSize());
     if (xml == nullptr) return false;
-    f.getParentDirectory().createDirectory();
-    return xml->writeTo (f);
+    if (! writeSafely (*xml, f)) return false;
+    if (f == autosaveFile) lastSavedHash = juce::String (xml->toString().hashCode64());
+    lastSaveTime = juce::Time::getCurrentTime();
+    return true;
 }
 
 bool MeltdeckProcessor::loadSession (const juce::File& f)
 {
     auto xml = juce::XmlDocument::parse (f);
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
-    autosave();
+    autosave (true);
+    backup ("before open");
     for (int d = 0; d < Params::numDecks; ++d) freshDeck (d);   // decks the session leaves empty stay empty
     juce::MemoryBlock mb;
     copyXmlToBinary (*xml, mb);
     setStateInformation (mb.getData(), (int) mb.getSize());
     autosaveFile = f;   // keep saving into the session you opened
+    lastSavedHash.clear();
     return true;
 }
 
-void MeltdeckProcessor::autosave()
+bool MeltdeckProcessor::autosave (bool force)
 {
     bool any = false;
     for (auto& d : decks) any |= d->getSampleForGui() != nullptr;
-    if (! any) return;   // nothing worth keeping yet
+    if (! any) return false;   // nothing worth keeping yet
+    juce::MemoryBlock mb;
+    getStateInformation (mb);
+    auto xml = getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    if (xml == nullptr) return false;
+    const auto hash = juce::String (xml->toString().hashCode64());
     if (autosaveFile == juce::File())
         autosaveFile = sessionsFolder().getNonexistentChildFile ("Session " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M"), ".siiq", false);
-    saveSession (autosaveFile);
+    if (! force && hash == lastSavedHash && autosaveFile.existsAsFile()) return true;   // no change since the last save
+    if (! writeSafely (*xml, autosaveFile)) return false;
+    lastSavedHash = hash;
+    lastSaveTime = juce::Time::getCurrentTime();
+    return true;
+}
+
+bool MeltdeckProcessor::backup (const juce::String& why, bool rateLimited)
+{
+    bool any = false;
+    for (auto& d : decks) any |= d->getSampleForGui() != nullptr;
+    if (! any) return false;
+    const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (rateLimited && lastBackupAt > 0.0 && now - lastBackupAt < 20.0) return false;
+    juce::MemoryBlock mb;
+    getStateInformation (mb);
+    auto xml = getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    if (xml == nullptr) return false;
+    const auto hash = juce::String (xml->toString().hashCode64());
+    if (hash == lastBackupHash) return true;   // the newest backup is already this
+    const auto name = autosaveFile != juce::File() ? autosaveFile.getFileNameWithoutExtension() : juce::String ("Unsaved");
+    auto dir = backupsFolder().getChildFile (juce::File::createLegalFileName (name));
+    auto f = dir.getNonexistentChildFile (juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S") + " " + why, ".siiq", false);
+    if (! writeSafely (*xml, f)) return false;
+    lastBackupHash = hash;
+    lastBackupAt = now;
+    // keep the newest 40 of this session
+    auto all = dir.findChildFiles (juce::File::findFiles, false, "*.siiq");
+    std::sort (all.begin(), all.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+    for (int i = 40; i < all.size(); ++i) all.getReference (i).deleteFile();
+    return true;
 }
 
 bool MeltdeckProcessor::saveNow()
@@ -1496,13 +1566,15 @@ void MeltdeckProcessor::freshDeck (int deck)
 
 void MeltdeckProcessor::newSession()
 {
-    autosave();
+    autosave (true);
+    backup ("before new session");
     for (int d = 0; d < Params::numDecks; ++d) freshDeck (d);
     for (auto* prm : getParameters())   // everything else to default too (MIDI mappings stay: they're your controller)
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
             rp->setValueNotifyingHost (rp->getDefaultValue());
     for (auto& m : fxSeqMask) m.store (0);
     autosaveFile = juce::File();   // the next autosave starts a new session file
+    lastSavedHash.clear();
 }
 
 //==============================================================================

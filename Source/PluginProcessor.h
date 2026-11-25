@@ -103,7 +103,17 @@ public:
     static juce::File sessionsFolder();
     bool saveSession (const juce::File& f);
     bool loadSession (const juce::File& f);
-    void autosave();                       // writes autosaveFile (once a deck has a track)
+    // Autosave is a safety net, always on: it writes autosaveFile whenever the session changed (the editor checks every
+    // 5 s), through a temporary file, so a crash or a full disk mid-write never damages the last good save
+    bool autosave (bool force = false);    // false: nothing to save (no track) or the write failed
+    // a copy of the session as it is now, in Sessions/Backups/<session>/ (the newest 40 are kept per session).
+    // rateLimited: skipped when the last backup is under 20 s old (for quick repeated edits like DICE)
+    bool backup (const juce::String& why, bool rateLimited = false);
+    static juce::File backupsFolder();
+    static juce::File runningMarker();   // exists while the standalone app runs
+    static inline juce::File backupsRootOverride;   // tests: keep backups out of the real Sessions folder
+    bool crashedLastRun = false;           // standalone: the last run did not close normally
+    juce::Time lastSaveTime;
     bool saveNow();                        // SAVE / Cmd+S: writes the session now, also with no track loaded
     void freshDeck (int deck);             // unload the track, clear the kit and patterns, deck settings to default
     void newSession();                     // autosave, then every deck fresh and every setting to default
