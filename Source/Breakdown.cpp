@@ -866,6 +866,24 @@ KitPlayer::KitPlayer()
     padEvts.reserve (64);
 }
 
+void KitPlayer::resetAll()
+{
+    setKit (nullptr, false);
+    sourceFile.clear();
+    clearPattern (-2);
+    for (int p = 0; p < numPats; ++p) { lenIdx[p].store (2); reps[p].store (1); }
+    chain.store (false); editPat.store (0); playPat.store (0); cuedPat.store (-1);
+    const int defRows[numPads] { kick, snare, clap, hat, perc, bass, notes, vox, sub };
+    for (int i = 0; i < numPads; ++i) { padRow[i].store (defRows[i]); padHit[i].store (-1); padMidi[i].store (9 * 128 + 36 + i); }
+    for (auto& q : rs)
+    {
+        q.vol = 1.f; q.pitch = 0.f; q.attack = 0.f; q.sustain = susNatural; q.low = q.mid = q.high = 0.f;
+        q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f;
+        q.mute = false; q.solo = false; q.backward = false; q.sel = 0;
+    }
+    bands.store (true);
+}
+
 void KitPlayer::prepare (double sampleRate, int maxBlock)
 {
     outRate = sampleRate;

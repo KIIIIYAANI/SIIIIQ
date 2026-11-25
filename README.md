@@ -34,7 +34,7 @@ Runs as a standalone Mac app and as a VST3 / AU plugin (JUCE 8, C++).
 Themes: [Ink](Docs/progress/theme-ink.png) · [Forest](Docs/progress/theme-forest.png) · [Rainbro](Docs/progress/theme-rainbro.png)
 
 ### Done so far
-Hot cues and gate cues · beat grid, sync and keylock (Signalsmith Stretch) · on-device stem separation (Demucs / Core ML) · loop, repeat, stutter, chop, glitch, time-distortion and mash effects · per-deck step sequencer and slice pads · 7-unit FX rack with deck targets and FX sequencing · MIDI learn and laptop-keyboard play · bar-synced recording and resampling · Breakdown kit (KIT tab) · drag-out to a DAW · pickwhip routing between decks · Squash multiband compressor and clipper with a band screen · kit patterns A–D with chain · step velocity, hit drag, box select / copy / duplicate · 15 rows by frequency band (sub, kick, mid bass, bassline, snare, clap, perc, melody, vox, adlib, hat, cymbal, unique, fill, break), one slice per row, best slice first, BANDS filter · SUS from stab to 4 bars, real ATK · laptop keys for the kit pads · kit reverse (row or step) · Repeat / Stutter / Chop / Glitch cut the kit too · row FX (reverb, delay, drive, crush, filter per row) · 9-pad MPC-style mode with note repeat and MIDI learn · decks open with a click on the card, volume knob on every compact card · headless test suite (124 checks).
+Hot cues and gate cues · beat grid, sync and keylock (Signalsmith Stretch) · on-device stem separation (Demucs / Core ML) · loop, repeat, stutter, chop, glitch, time-distortion and mash effects · per-deck step sequencer and slice pads · 7-unit FX rack with deck targets and FX sequencing · MIDI learn and laptop-keyboard play · bar-synced recording and resampling · Breakdown kit (KIT tab) · drag-out to a DAW (loops as WAV / MP3, MIDI, stems) · session autosave, recent sessions, fresh deck · pickwhip routing between decks · Squash multiband compressor and clipper with a band screen · kit patterns A–D with chain · step velocity, hit drag, box select / copy / duplicate · 15 rows by frequency band (sub, kick, mid bass, bassline, snare, clap, perc, melody, vox, adlib, hat, cymbal, unique, fill, break), one slice per row, best slice first, BANDS filter · SUS from stab to 4 bars, real ATK · laptop keys for the kit pads · kit reverse (row or step) · Repeat / Stutter / Chop / Glitch cut the kit too · row FX (reverb, delay, drive, crush, filter per row) · 9-pad MPC-style mode with note repeat and MIDI learn · decks open with a click on the card, volume knob on every compact card · headless test suite (132 checks).
 
 ### Next
 - Try drag-out, cable patching and the kit pads by hand (Ableton, a MIDI pad controller) and tune from real use
@@ -229,8 +229,21 @@ Drag a cable from a deck's **OUT** socket onto another deck to feed it into that
 ## Squash
 3-band compressor + soft clipper on the master (8th plate in the FX row): Amount, Low / Mid / High level, Clip. The band screen shows frequency left to right. The two lines are the crossovers (drag them). In each band the bar is the level going in, the dashed line is the threshold set by Amount, and the glow from the top is the gain reduction. The top line reads the threshold, ratio, clip drive and output level.
 
-## Drag-out
-Drag WAVs straight into a DAW: each kit row or the whole kit (exactly the pattern length at the master tempo, rendered to `~/Music/STEM SIIQ/Recordings/Breakdown/`), the master from the last TAKE (top bar), or a deck's file from the last TAKE (deck header).
+## Drag-out and export
+Drag files straight into a DAW or Finder. They are written to `~/Music/STEM SIIQ/Recordings/Breakdown/`.
+- **DRAG OUT** (kit header) gives what the picker next to it says:
+  - **Kit loop · WAV / MP3**: the whole kit, exactly the pattern's length at the master tempo, so it loops.
+  - **Kit pattern · MIDI**: one track per row. Drums on channel 10 (GM notes: kick 36, snare 38, clap 39, hat 42, perc 47, cymbal 49), pitched rows at their own note, the others as slice triggers from C3 (slice 1 = C3).
+  - **Kit rows · WAV each**: one loop per row that has notes (several files in one drag).
+  - **Track loop · WAV / MP3**: the track's own audio, the pattern's length in bars, from the bar the playhead is in, cut on the beat grid.
+  - **Track stems loop / whole · WAV**: the four separated stems (vocals, drums, bass, music) for that loop or the whole track.
+- Each kit row's arrow: that row alone. **MASTER** (top bar) and **TAKE** (deck header): the files from the last TAKE.
+- The deck menu (**▾** next to LOAD, or right-click a deck) has the same exports as **Export to folder**.
+
+## Sessions
+- Every run is **saved by itself** (every minute and when you close) to its own file in `~/Music/STEM SIIQ/Sessions/`, once a deck has a track.
+- **MENU > SESSION**: New session (fresh decks, everything to default; MIDI mappings stay), Save session now, Save session as..., Open session..., **Recent sessions**, Open Sessions folder. Opening a session keeps saving into that file.
+- **Fresh deck** (deck menu **▾**): unloads the track and clears that deck's kit, patterns and settings. The session is saved first.
 
 ## FX rack
 Pitch Distort → Distort/Bitcrush → Gate → Melt → Freeze → PingPong → Reverb. Every effect fades in and out smoothly, so you can switch it from MIDI without clicks.

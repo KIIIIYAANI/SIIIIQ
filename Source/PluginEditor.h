@@ -247,6 +247,7 @@ class DragOut : public juce::Component, public juce::SettableTooltipClient
 public:
     DragOut (juce::Colour c, juce::String lbl = {}) : col (c), label (std::move (lbl)) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
     std::function<juce::File()> makeFile;
+    std::function<juce::StringArray()> makeFiles;   // several files at once (used instead of makeFile when set)
     std::function<bool()> ready;          // greyed out while false
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override { started = false; }
@@ -340,7 +341,7 @@ private:
     juce::Colour col;
     const SkinState& skin;
     std::unique_ptr<ParamControl> onBtn, trackBtn;
-    juce::ComboBox lenCombo, nrCombo;
+    juce::ComboBox lenCombo, nrCombo, exportBox;
     juce::TextButton chainBtn { "CHAIN" }, stepsBtn { "STEPS" }, padsBtn { "PADS" }, audBtn { "AUDITION" }, velBtn { "VEL" }, hitBtn { "HIT" },
         selBtn { "SELECT" };
     juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
@@ -425,6 +426,8 @@ private:
     ArtView art;
     Scope scope;
     juce::TextButton loadBtn { "LOAD" }, stemsBtn { "STEMS" }, gridBtn { "GRID" };
+    juce::TextButton deckMenuBtn { juce::CharPointer_UTF8 ("\xe2\x96\xbe") };   // deck menu: load, fresh deck, export
+    void showDeckMenu();
     juce::TextButton expandBtn { juce::CharPointer_UTF8 ("OPEN \xe2\x96\xbe") };
     BigBpm bpm;
     Knob zoomKnob;
@@ -575,6 +578,7 @@ private:
     int lastLearned = -1, lastHit = 0;
     juce::Point<float> shakeOffset;
     float shakeRot = 0.f;
-    double lastTime = 0.0;
+    double lastTime = 0.0, lastAutosave = 0.0;
+    std::unique_ptr<juce::FileChooser> chooser;
     long long lastPulseBeat[Params::numDecks] {}, lastUnitBeat[Params::numFx] {};
 };

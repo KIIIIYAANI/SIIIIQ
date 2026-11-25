@@ -1432,6 +1432,237 @@ juce::File MeltdeckProcessor::lastTakeFile (int stream) const
     return {};
 }
 
+//==============================================================================
+// Sessions
+juce::File MeltdeckProcessor::sessionsFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Sessions");
+}
+
+bool MeltdeckProcessor::saveSession (const juce::File& f)
+{
+    juce::MemoryBlock mb;
+    getStateInformation (mb);
+    auto xml = getXmlFromBinary (mb.getData(), (int) mb.getSize());
+    if (xml == nullptr) return false;
+    f.getParentDirectory().createDirectory();
+    return xml->writeTo (f);
+}
+
+bool MeltdeckProcessor::loadSession (const juce::File& f)
+{
+    auto xml = juce::XmlDocument::parse (f);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
+    autosave();
+    for (int d = 0; d < Params::numDecks; ++d) freshDeck (d);   // decks the session leaves empty stay empty
+    juce::MemoryBlock mb;
+    copyXmlToBinary (*xml, mb);
+    setStateInformation (mb.getData(), (int) mb.getSize());
+    autosaveFile = f;   // keep saving into the session you opened
+    return true;
+}
+
+void MeltdeckProcessor::autosave()
+{
+    bool any = false;
+    for (auto& d : decks) any |= d->getSampleForGui() != nullptr;
+    if (! any) return;   // nothing worth keeping yet
+    if (autosaveFile == juce::File())
+        autosaveFile = sessionsFolder().getNonexistentChildFile ("Session " + juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M"), ".siiq", false);
+    saveSession (autosaveFile);
+}
+
+void MeltdeckProcessor::freshDeck (int deck)
+{
+    unloadDeck (deck);
+    kits[(size_t) deck].resetAll();
+    restoredKitFile[deck].clear();
+    decks[(size_t) deck]->clearSeq (true, true);
+    const auto prefix = Params::d (deck, "");
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm); rp != nullptr && rp->getParameterID().startsWith (prefix))
+            rp->setValueNotifyingHost (rp->getDefaultValue());
+}
+
+void MeltdeckProcessor::newSession()
+{
+    autosave();
+    for (int d = 0; d < Params::numDecks; ++d) freshDeck (d);
+    for (auto* prm : getParameters())   // everything else to default too (MIDI mappings stay: they're your controller)
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            rp->setValueNotifyingHost (rp->getDefaultValue());
+    for (auto& m : fxSeqMask) m.store (0);
+    autosaveFile = juce::File();   // the next autosave starts a new session file
+}
+
+//==============================================================================
+// Export
+const char* MeltdeckProcessor::exportNames[] { "Kit loop · WAV", "Kit loop · MP3", "Kit pattern · MIDI", "Kit rows · WAV each",
+                                               "Track loop · WAV", "Track loop · MP3", "Track stems loop · WAV", "Track stems whole · WAV" };
+
+namespace
+{
+bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double rate)
+{
+    f.deleteFile();
+    auto os = f.createOutputStream();
+    if (os == nullptr) return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate, (unsigned int) b.getNumChannels(), 24, {}, 0));
+    if (w == nullptr) return false;
+    os.release();
+    return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+int midiNoteOf (float hz) { return hz > 0.f ? juce::jlimit (0, 127, (int) std::lround (69.0 + 12.0 * std::log2 (hz / 440.0))) : -1; }
+}
+
+juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
+{
+    juce::StringArray out;
+    auto& kit = kits[(size_t) deck];
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    const int p = kit.editPat.load();
+    const int bars = kit.patSteps (p) / bd::stepsPerBar;
+    const double bpm = uiBpm.load();
+    const juce::String patName = juce::String::charToString ((juce::juce_wchar) ('A' + p));
+    auto dir = getRecordingsFolder().getChildFile ("Breakdown");
+    dir.createDirectory();
+    const juce::String track = s != nullptr ? s->file.getFileNameWithoutExtension() : juce::String ("Deck " + juce::String (deck + 1));
+    auto fileFor = [&] (const juce::String& label, const juce::String& ext)
+    {
+        return dir.getChildFile (juce::File::createLegalFileName (track + " - " + label) + ext);
+    };
+    auto toMp3 = [&] (const juce::File& wav)
+    {
+        TrackInfo tags; tags.title = wav.getFileNameWithoutExtension(); tags.artist = "STEM SIIQ";
+        auto mp3 = wav.withFileExtension ("mp3");
+        if (encodeCompressed (wav, mp3, 320, tags, false)) { wav.deleteFile(); return mp3; }
+        return wav;   // no encoder: hand over the WAV
+    };
+
+    switch (kind)
+    {
+        case ExportKind::kitWav:
+        case ExportKind::kitMp3:
+        {
+            if (kit.getKitForGui() == nullptr) break;
+            auto f = renderKitToFile (deck, (1 << bd::numRows) - 1, "Kit " + patName + " " + juce::String (bars) + " bars");
+            out.add ((kind == ExportKind::kitMp3 ? toMp3 (f) : f).getFullPathName());
+            break;
+        }
+        case ExportKind::kitRows:
+        {
+            auto k = kit.getKitForGui();
+            if (k == nullptr) break;
+            for (int r = 0; r < bd::numRows; ++r)
+            {
+                bool any = false;
+                for (int st = 0; st < kit.patSteps (p) && ! any; ++st) any = kit.hitAt (p, r, st) > 0;
+                if (any && ! k->rows[r].empty())
+                    out.add (renderKitToFile (deck, 1 << r, juce::String (bd::rowNames[r]) + " " + patName + " " + juce::String (bars) + " bars").getFullPathName());
+            }
+            break;
+        }
+        case ExportKind::kitMidi:
+        {
+            // one track per row: drums on channel 10 (General MIDI notes), pitched rows at their own note,
+            // the rest (vox, fills, breaks ...) as slice triggers from C3 up (slice 1 = C3)
+            auto k = kit.getKitForGui();
+            if (k == nullptr) break;
+            constexpr int ppq = 96, tick = ppq / 4;
+            juce::MidiFile mf;
+            mf.setTicksPerQuarterNote (ppq);
+            {
+                juce::MidiMessageSequence meta;
+                meta.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / juce::jmax (1.0, bpm))), 0);
+                meta.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0);
+                meta.addEvent (juce::MidiMessage::textMetaEvent (3, "STEM SIIQ " + track), 0);
+                mf.addTrack (meta);
+            }
+            auto gmNote = [] (int r)
+            {
+                switch (r) { case bd::kick: return 36; case bd::snare: return 38; case bd::clap: return 39; case bd::hat: return 42;
+                             case bd::cym: return 49; case bd::perc: return 47; default: return -1; }
+            };
+            const int steps = kit.patSteps (p);
+            int chanFor = 1;
+            for (int r = 0; r < bd::numRows; ++r)
+            {
+                juce::MidiMessageSequence seq;
+                const bool drum = bd::isDrumRow (r), tonal = bd::isTonalRow (r);
+                const int ch = drum ? 10 : juce::jlimit (1, 16, chanFor == 10 ? ++chanFor : chanFor);
+                seq.addEvent (juce::MidiMessage::textMetaEvent (3, bd::rowNames[r]), 0);
+                int notes = 0;
+                for (int st = 0; st < steps; ++st)
+                {
+                    const int h = kit.hitAt (p, r, st);
+                    if (h <= 0 || h > (int) k->rows[r].size()) continue;
+                    int note = drum ? gmNote (r) : tonal ? midiNoteOf (k->rows[r][(size_t) h - 1].hz) : 48 + (h - 1);
+                    if (note < 0) note = 48 + (h - 1);
+                    int len = 1;   // drums: one step; others: until the next step on the row (up to a bar)
+                    if (! drum) while (st + len < steps && len < 16 && kit.hitAt (p, r, st + len) == 0) ++len;
+                    const auto v = (juce::uint8) juce::jlimit (1, 127, kit.velAt (p, r, st));
+                    seq.addEvent (juce::MidiMessage::noteOn (ch, note, v), st * tick);
+                    seq.addEvent (juce::MidiMessage::noteOff (ch, note), (st + len) * tick - 1);
+                    ++notes;
+                }
+                if (notes == 0) continue;
+                if (! drum) ++chanFor;
+                seq.updateMatchedPairs();
+                mf.addTrack (seq);
+            }
+            auto f = fileFor ("Kit " + patName + " " + juce::String (bars) + " bars " + juce::String (juce::roundToInt (bpm)) + "bpm", ".mid");
+            f.deleteFile();
+            if (auto os = f.createOutputStream()) { mf.writeTo (*os); os->flush(); out.add (f.getFullPathName()); }
+            break;
+        }
+        case ExportKind::trackWav:
+        case ExportKind::trackMp3:
+        case ExportKind::trackStems:
+        {
+            // the track itself: the pattern's length in bars, from the bar the playhead is in, cut on the track's grid
+            if (s == nullptr) break;
+            const auto g = decks[(size_t) deck]->gridFor (*s);
+            const double startBeat = std::floor (g.beat (decks[(size_t) deck]->uiPos.load()) / 4.0) * 4.0;
+            const int a = juce::jlimit (0, s->length(), (int) std::lround (g.pos (startBeat)));
+            const int b = juce::jlimit (a, s->length(), (int) std::lround (g.pos (startBeat + 4.0 * bars)));
+            if (b - a < 64) break;
+            const int bar1 = (int) (startBeat / 4.0) + 1;
+            const juce::String what = juce::String (bars) + " bars from bar " + juce::String (bar1);
+            if (kind == ExportKind::trackStems)
+            {
+                if (! s->hasStems || s->stemProgress.load() < 0.999f) break;
+                for (int k = 0; k < 4; ++k)
+                {
+                    const auto& src = s->stems[(size_t) k];
+                    juce::AudioBuffer<float> cut (src.getNumChannels(), b - a);
+                    for (int c = 0; c < src.getNumChannels(); ++c) cut.copyFrom (c, 0, src, c, a, b - a);
+                    auto f = fileFor (juce::String (Params::stemNames[k]) + " " + what, ".wav");
+                    if (writeWav (f, cut, s->sampleRate)) out.add (f.getFullPathName());
+                }
+                break;
+            }
+            juce::AudioBuffer<float> cut (s->buffer.getNumChannels(), b - a);
+            for (int c = 0; c < s->buffer.getNumChannels(); ++c) cut.copyFrom (c, 0, s->buffer, c, a, b - a);
+            auto f = fileFor ("Loop " + what, ".wav");
+            if (writeWav (f, cut, s->sampleRate)) out.add ((kind == ExportKind::trackMp3 ? toMp3 (f) : f).getFullPathName());
+            break;
+        }
+        case ExportKind::stemsWhole:
+        {
+            if (s == nullptr || ! s->hasStems || s->stemProgress.load() < 0.999f) break;
+            for (int k = 0; k < 4; ++k)
+            {
+                auto f = fileFor (juce::String (Params::stemNames[k]) + " (whole)", ".wav");
+                if (writeWav (f, s->stems[(size_t) k], s->sampleRate)) out.add (f.getFullPathName());
+            }
+            break;
+        }
+        case ExportKind::numKinds: break;
+    }
+    return out;
+}
+
 juce::AudioProcessorEditor* MeltdeckProcessor::createEditor() { return new MeltdeckEditor (*this); }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new MeltdeckProcessor(); }

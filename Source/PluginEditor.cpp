@@ -995,14 +995,16 @@ void DragOut::paint (juce::Graphics& g)
 
 void DragOut::mouseDrag (const juce::MouseEvent& e)
 {
-    if (started || e.getDistanceFromDragStart() < 5 || makeFile == nullptr) return;
+    if (started || e.getDistanceFromDragStart() < 5 || (makeFile == nullptr && makeFiles == nullptr)) return;
     if (ready != nullptr && ! ready()) return;
     started = true;
-    auto f = makeFile();
-    if (! f.existsAsFile()) return;
+    juce::StringArray files;
+    if (makeFiles != nullptr) files = makeFiles();
+    else if (auto f = makeFile(); f.existsAsFile()) files.add (f.getFullPathName());
+    if (files.isEmpty()) return;
     flashUntil = juce::Time::getMillisecondCounter() + 600;
     repaint();
-    juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+    juce::DragAndDropContainer::performExternalDragDropOfFiles (files, false, this);
 }
 
 //==============================================================================
@@ -1045,7 +1047,7 @@ juce::String midiNoteText (int key)
 KitPage::Clip KitPage::clip;
 
 KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& s)
-    : proc (p), deck (d), col (c), skin (s), dragAll (c, "DRAG KIT OUT")
+    : proc (p), deck (d), col (c), skin (s), dragAll (c, "DRAG OUT")
 {
     setWantsKeyboardFocus (true);
     onBtn = std::make_unique<ParamControl> (p, Params::d (d, "kit"), "Kit On", c);
@@ -1116,9 +1118,22 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     dupBtn.onClick = [this] { duplicateSel(); };
     prevBtn.onClick = [this] { page = juce::jmax (0, pageFirst() / 32 - 1); manualUntil = juce::Time::getMillisecondCounter() + 4000; repaint(); };
     nextBtn.onClick = [this] { page = juce::jmin ((totalSteps() - 1) / 32, pageFirst() / 32 + 1); manualUntil = juce::Time::getMillisecondCounter() + 4000; repaint(); };
-    dragAll.setTooltip ("Drag this pattern (all rows, at the master tempo) into your DAW as a WAV");
-    dragAll.ready = [this] { return proc.getKit (deck).getKitForGui() != nullptr; };
-    dragAll.makeFile = [this] { return proc.renderKitToFile (deck, (1 << bd::numRows) - 1, "Kit " + juce::String::charToString ((juce::juce_wchar) ('A' + proc.getKit (deck).editPat.load()))); };
+    // what DRAG OUT hands over: the kit loop (WAV / MP3 / MIDI / one WAV per row) or the track itself (a loop of the
+    // pattern's length from the playhead's bar, WAV / MP3 / stems). Loops are exactly the pattern's length.
+    addAndMakeVisible (exportBox);
+    for (int k = 0; k < (int) MeltdeckProcessor::ExportKind::numKinds; ++k) exportBox.addItem (juce::CharPointer_UTF8 (MeltdeckProcessor::exportNames[k]), k + 1);
+    exportBox.setSelectedId ((int) proc.apvts.state.getProperty ("kitExport" + juce::String (d), 1), juce::dontSendNotification);
+    exportBox.onChange = [this] { proc.apvts.state.setProperty ("kitExport" + juce::String (deck), exportBox.getSelectedId(), nullptr); };
+    exportBox.setTooltip ("What DRAG OUT gives you. Kit loop / rows: the pattern at the master tempo. Track loop / stems: the track's own "
+                          "audio, the pattern's length in bars from the bar the playhead is in. MIDI: one track per row.");
+    dragAll.setTooltip ("Drag into your DAW or Finder: the format picked on the left (loops are the pattern's length)");
+    dragAll.ready = [this]
+    {
+        const int k = exportBox.getSelectedId() - 1;
+        return k >= (int) MeltdeckProcessor::ExportKind::trackWav ? proc.getDeck (deck).getSampleForGui() != nullptr
+                                                                    : proc.getKit (deck).getKitForGui() != nullptr;
+    };
+    dragAll.makeFiles = [this] { return proc.exportDeck (deck, (MeltdeckProcessor::ExportKind) juce::jlimit (0, 7, exportBox.getSelectedId() - 1)); };
 
     // pad view controls
     toggle (recBtn, rec);
@@ -1318,7 +1333,8 @@ void KitPage::resized()
     h.removeFromLeft (8);
     selBtn.setBounds (h.removeFromLeft (62).reduced (1, 0));
     h.removeFromLeft (10);
-    dragAll.setBounds (h.withTrimmedRight (2));
+    dragAll.setBounds (h.removeFromRight (juce::jmin (104, h.getWidth() / 2)).withTrimmedRight (2));
+    exportBox.setBounds (h.withTrimmedRight (4));
     // row 2, over the grid: < status ... GROOVE DICE ALL CLEAR RESCAN  COPY PASTE DUP >
     const int y2 = 28;
     prevBtn.setBounds ((int) c.grid, y2, 22, 22);
@@ -2127,6 +2143,9 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     playBtn.setColour (juce::TextButton::buttonOnColourId, col);
     stemsBtn.setColour (juce::TextButton::buttonOnColourId, stemCol[0]);
     loadBtn.onClick = [this] { chooseFile(); };
+    addAndMakeVisible (deckMenuBtn);
+    deckMenuBtn.setTooltip ("Deck menu: load a track, start a fresh deck, export loops / MIDI / stems");
+    deckMenuBtn.onClick = [this] { showDeckMenu(); };
     playBtn.onClick = [this] { if (! proc.learnMode.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, deck); };
     stopBtn.onClick = [this] { if (! proc.learnMode.load()) proc.sendCommand (MeltdeckProcessor::CmdType::Stop, deck); };
     stemsBtn.onClick = [this] { proc.requestStems (deck); };
@@ -2297,7 +2316,7 @@ void DeckStrip::setCollapsed (bool c)
 {
     collapsed = c;
     for (auto* comp : std::initializer_list<juce::Component*> { &info, &trackArtist, &stemStatus, &stemsBtn, &gridBtn, &zoomKnob, &zoomLabel,
-                                                               &loadBtn, &moreTab, stretchBox.get(), seqStrip.get(), armBtn.get(), &takeDrag })
+                                                               &loadBtn, &deckMenuBtn, &moreTab, stretchBox.get(), seqStrip.get(), armBtn.get(), &takeDrag })
         comp->setVisible (! c);
     for (int t = 0; t < tabs.size(); ++t) tabs[t]->setVisible (! c && t != pgSeq && t != pgPads);
     expandBtn.setVisible (c);
@@ -2315,8 +2334,9 @@ void DeckStrip::setCollapsed (bool c)
     setFocus (focus);   // page controls follow, and relayout
 }
 
-void DeckStrip::mouseDown (const juce::MouseEvent&)
+void DeckStrip::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu()) { showDeckMenu(); return; }   // right-click anywhere on a deck: the deck menu
     if (collapsed && onSelect != nullptr && ! proc.learnMode.load()) onSelect();
 }
 
@@ -2351,6 +2371,38 @@ void DeckStrip::resized()
 }
 
 // Slim card: art, name, transport + mute/solo, waveform, the 8 pads, tempo, mini screen
+void DeckStrip::showDeckMenu()
+{
+    juce::PopupMenu m, ex;
+    const bool hasTrack = proc.getDeck (deck).getSampleForGui() != nullptr;
+    const bool hasKit = proc.getKit (deck).getKitForGui() != nullptr;
+    m.addSectionHeader ("DECK " + juce::String (deck + 1));
+    m.addItem ("Load track...", [this] { chooseFile(); });
+    m.addItem ("Fresh deck (clear track, kit, patterns, settings)", hasTrack || hasKit, false, [this]
+    {
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Fresh deck " + juce::String (deck + 1) + "?",
+            "Unloads the track and clears this deck's kit, patterns and settings. The session is saved first, so you can get it back "
+            "from MENU > Recent sessions.", "Clear deck", "Cancel", this,
+            juce::ModalCallbackFunction::create ([this] (int r) { if (r == 1) { proc.autosave(); proc.freshDeck (deck); repaint(); } }));
+    });
+    m.addSeparator();
+    for (int k = 0; k < (int) MeltdeckProcessor::ExportKind::numKinds; ++k)
+    {
+        const bool trackKind = k >= (int) MeltdeckProcessor::ExportKind::trackWav;
+        ex.addItem (juce::CharPointer_UTF8 (MeltdeckProcessor::exportNames[k]), trackKind ? hasTrack : hasKit, false, [this, k]
+        {
+            auto files = proc.exportDeck (deck, (MeltdeckProcessor::ExportKind) k);
+            if (files.isEmpty())
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Nothing to export",
+                    "This needs a kit with notes in the pattern, or a track (stems: separated stems).");
+            else juce::File (files[0]).revealToUser();
+        });
+    }
+    m.addSubMenu ("Export to folder", ex, hasTrack || hasKit);
+    m.addItem ("Open export folder", [this] { auto f = proc.getRecordingsFolder().getChildFile ("Breakdown"); f.createDirectory(); f.revealToUser(); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (deckMenuBtn.isVisible() ? (juce::Component*) &deckMenuBtn : (juce::Component*) this));
+}
+
 void DeckStrip::layoutCard (juce::Rectangle<int> r)
 {
     const int h = r.getHeight();
@@ -2407,6 +2459,11 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     stopBtn.setBounds (row1.removeFromRight (54).reduced (1));
     playBtn.setBounds (row1.removeFromRight (64).reduced (1));
     loadBtn.setBounds (row1.removeFromRight (54).reduced (1));
+    {
+        auto lb = loadBtn.getBounds();
+        loadBtn.setBounds (lb.withWidth (lb.getWidth() - 22));
+        deckMenuBtn.setBounds (lb.withX (lb.getRight() - 22).withWidth (22));
+    }
     row1.removeFromRight (8);
     trackTitle.setBounds (row1.removeFromLeft (row1.getWidth() * 2 / 3));
     trackArtist.setBounds (row1);
@@ -3638,6 +3695,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
 MeltdeckEditor::~MeltdeckEditor()
 {
     stopTimer();
+    proc.autosave();   // the session is kept when the window closes
     removeMouseListener (this);
     setLookAndFeel (nullptr);
 }
@@ -3845,6 +3903,61 @@ void MeltdeckEditor::showFilesMenu()
                           status.setText (h > 0 ? "Stems auto-delete " + juce::String (h) + " h after they're made" : juce::String ("Stems are kept"), juce::dontSendNotification);
                       });
     m.addItem ("User Manual", [] { openManual(); });
+    m.addSeparator();
+    // sessions: every run autosaves (each minute and on close) to its own file in ~/Music/STEM SIIQ/Sessions
+    m.addSectionHeader ("SESSION");
+    m.addItem ("New session (fresh decks)", [this]
+    {
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "New session?",
+            "Saves this session, then clears every deck and sets everything to default. Your MIDI mappings stay.",
+            "New session", "Cancel", this,
+            juce::ModalCallbackFunction::create ([this] (int r)
+            {
+                if (r == 1) { proc.newSession(); status.setText ("New session (the last one is in MENU > Recent sessions)", juce::dontSendNotification); }
+            }));
+    });
+    m.addItem ("Save session now", [this]
+    {
+        proc.autosave();
+        status.setText (proc.autosaveFile.existsAsFile() ? "Saved " + proc.autosaveFile.getFileNameWithoutExtension() : juce::String ("Nothing to save yet (load a track)"),
+                        juce::dontSendNotification);
+    });
+    m.addItem ("Save session as...", [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Save session", MeltdeckProcessor::sessionsFolder().getChildFile ("My session.siiq"), "*.siiq");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+        {
+            auto f = fc.getResult();
+            if (f == juce::File()) return;
+            f = f.withFileExtension ("siiq");
+            if (proc.saveSession (f)) { proc.autosaveFile = f; status.setText ("Saved " + f.getFileNameWithoutExtension(), juce::dontSendNotification); }
+        });
+    });
+    m.addItem ("Open session...", [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Open session", MeltdeckProcessor::sessionsFolder(), "*.siiq");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            if (auto f = fc.getResult(); f.existsAsFile())
+                status.setText (proc.loadSession (f) ? "Opened " + f.getFileNameWithoutExtension() : juce::String ("Couldn't read that session"), juce::dontSendNotification);
+        });
+    });
+    {
+        juce::PopupMenu recent;
+        auto files = MeltdeckProcessor::sessionsFolder().findChildFiles (juce::File::findFiles, false, "*.siiq");
+        std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
+        for (int i = 0; i < juce::jmin (12, files.size()); ++i)
+        {
+            const auto f = files[i];
+            const bool current = f == proc.autosaveFile;
+            recent.addItem (f.getFileNameWithoutExtension() + "   " + f.getLastModificationTime().formatted ("%d %b %H:%M"), ! current, current, [this, f]
+            {
+                status.setText (proc.loadSession (f) ? "Opened " + f.getFileNameWithoutExtension() : juce::String ("Couldn't read that session"), juce::dontSendNotification);
+            });
+        }
+        m.addSubMenu ("Recent sessions", recent, ! files.isEmpty());
+    }
+    m.addItem ("Open Sessions folder", [] { auto f = MeltdeckProcessor::sessionsFolder(); f.createDirectory(); f.revealToUser(); });
     m.addSeparator();
     m.addSectionHeader ("FILES");
     m.addItem ("Open Recordings folder", [this] { auto f = proc.getRecordingsFolder(); f.createDirectory(); f.revealToUser(); });
@@ -4064,6 +4177,7 @@ void MeltdeckEditor::timerCallback()
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const float dt = lastTime > 0 ? (float) juce::jlimit (0.0, 0.1, now - lastTime) : 0.033f;
     lastTime = now;
+    if (now - lastAutosave > 60.0) { lastAutosave = now; proc.autosave(); }   // progress is saved every minute
     skin.time = now;
 
     // ---- sub-hit tremor ----

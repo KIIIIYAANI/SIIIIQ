@@ -393,7 +393,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>LO MID HI · M / S · arrow</td><td>Row EQ (±15 dB) · mute / solo · drag the row out as a WAV.</td></tr>
 <tr><td>KIT ON · TRACK</td><td>Play the kit in place of the track · keep the track under it.</td></tr>
 <tr><td>GROOVE · DICE ALL · CLEAR · RESCAN</td><td>The track's own groove into this pattern · dice every row · clear this pattern · cut the track again.</td></tr>
-<tr><td>DRAG KIT OUT</td><td>Drag the pattern you edit out as one WAV.</td></tr>
+<tr><td>Export picker + DRAG OUT</td><td>Drag out what the picker says: kit loop (WAV / MP3), kit pattern (MIDI), kit rows (one WAV each), track loop (WAV / MP3) or track stems (loop / whole). Loops are the pattern's length.</td></tr>
 </table>
 <h3>Pad view (PADS)</h3>
 <p>Click <b>PADS</b> to change the grid to 9 pads, as on an MPC: pad 1 is at the bottom left, pad 9 at the top right.</p>
@@ -425,12 +425,15 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>GR meters</td><td>Gain reduction per band (orange low, lime mid, cyan high).</td></tr>
 </table>
 
+<h2 id="sessions">Sessions</h2>
+<p>Every run is <b>saved by itself</b>, every minute and when you close, to its own file in <code>~/Music/STEM SIIQ/Sessions/</code> (once a deck has a track). <b>MENU &gt; SESSION</b>: <b>New session</b> (fresh decks, everything to default; your MIDI mappings stay), <b>Save session now</b>, <b>Save session as...</b>, <b>Open session...</b>, <b>Recent sessions</b>, <b>Open Sessions folder</b>. When you open a session, it keeps saving into that file.</p>
 <h2 id="dragout">Drag-out (into your DAW)</h2>
 <p>Drag any of these straight into Ableton, Logic or Finder:</p>
 <table>
 <tr><th>Handle</th><th>What you get</th></tr>
 <tr><td>Kit row arrow</td><td>That row alone, exactly the pattern length at the master tempo (so it loops in your DAW). With its chain.</td></tr>
-<tr><td>DRAG KIT OUT</td><td>The whole kit, same length.</td></tr>
+<tr><td>DRAG OUT (kit header)</td><td>Pick the format on its left. <b>Kit loop · WAV / MP3</b>: the whole kit, the pattern's length. <b>Kit pattern · MIDI</b>: one track per row (drums on channel 10 with GM notes: kick 36, snare 38, clap 39, hat 42, perc 47, cymbal 49; pitched rows at their note; other rows as slice triggers from C3). <b>Kit rows · WAV each</b>: one loop per row with notes. <b>Track loop · WAV / MP3</b>: the track's own audio, the pattern's length in bars from the bar the playhead is in. <b>Track stems loop / whole</b>: the four stems for that loop or the whole track.</td></tr>
+<tr><td>Deck menu ▾ (next to LOAD, or right-click a deck)</td><td>Load track, <b>Fresh deck</b> (clears the track, kit, patterns and settings; the session is saved first), <b>Export to folder</b> (the same choices), open the export folder.</td></tr>
 <tr><td>MASTER (top bar)</td><td>The master file from the last <b>TAKE</b>.</td></tr>
 <tr><td>TAKE (deck header)</td><td>That deck's file from the last TAKE (arm the deck first).</td></tr>
 </table>

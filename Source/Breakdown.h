@@ -164,6 +164,8 @@ public:
     }
     // the GUI picks a pattern: edit it, and play it next (cued to the end of the playing pattern while playing)
     void selectPattern (int p, bool playingNow);
+    // a fresh kit: no hits, empty patterns, default lengths / pads / row settings (message thread)
+    void resetAll();
     // audio thread
     void render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan);
     void audition (int row, int hit);

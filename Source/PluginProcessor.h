@@ -98,6 +98,20 @@ public:
     int kitSteps (int deck) const;                   // pattern length in 1/16 steps
     // Drag-out: renders kit rows (bit mask) for the kit length at the master tempo into Recordings/Breakdown
     juce::File renderKitToFile (int deck, int rowMask, const juce::String& label);
+
+    // ---- Sessions (message thread): every run autosaves to its own file in the Sessions folder ----
+    static juce::File sessionsFolder();
+    bool saveSession (const juce::File& f);
+    bool loadSession (const juce::File& f);
+    void autosave();                       // writes autosaveFile (once a deck has a track)
+    void freshDeck (int deck);             // unload the track, clear the kit and patterns, deck settings to default
+    void newSession();                     // autosave, then every deck fresh and every setting to default
+    juce::File autosaveFile;
+
+    // ---- Export (message thread): files for drag-out or the deck menu. Loops are the kit pattern's length. ----
+    enum class ExportKind { kitWav = 0, kitMp3, kitMidi, kitRows, trackWav, trackMp3, trackStems, stemsWhole, numKinds };
+    static const char* exportNames[];
+    juce::StringArray exportDeck (int deck, ExportKind kind);
     juce::File lastTakeFile (int stream) const;      // 0 = master, 1..4 = deck (from the last TAKE), or {}
     fx::Multiband squash;
     int routeOf (int deck) const;                    // -1 = master, else destination deck (cycles fall back to master)

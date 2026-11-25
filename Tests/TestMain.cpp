@@ -1334,6 +1334,57 @@ int main (int argc, char** argv)
         auto rowWav = proc.renderKitToFile (0, 1 << bd::kick, "kick");
         check (rowWav.existsAsFile(), "single-row drag-out renders");
         rowWav.deleteFile();
+        {
+            // export menu: loops are the pattern's length; MIDI has the pattern's notes; track loops cut on the grid
+            using EK = MeltdeckProcessor::ExportKind;
+            auto lenOf = [&] (const juce::String& path) -> double
+            {
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (path)));
+                return r != nullptr ? (double) r->lengthInSamples / r->sampleRate : -1.0;
+            };
+            const double loopSecs = proc.kitSteps (0) * 0.25 * 60.0 / proc.uiBpm.load();
+            auto kw = proc.exportDeck (0, EK::kitWav);
+            check (kw.size() == 1 && std::abs (lenOf (kw[0]) - loopSecs) < 0.001, "export: kit loop WAV is the pattern's length");
+            auto km = proc.exportDeck (0, EK::kitMp3);
+            check (km.size() == 1 && juce::File (km[0]).existsAsFile() && juce::File (km[0]).getSize() > 1000, "export: kit loop MP3 (" + juce::File (km[0]).getFileExtension() + ")");
+            auto mid = proc.exportDeck (0, EK::kitMidi);
+            int noteOns = 0, steps = 0;
+            for (int r = 0; r < bd::numRows; ++r) for (int st = 0; st < proc.kitSteps (0); ++st) steps += kit.hitAt (kit.editPat.load(), r, st) > 0 ? 1 : 0;
+            if (mid.size() == 1)
+            {
+                juce::MidiFile mf; juce::FileInputStream in ((juce::File (mid[0])));
+                if (mf.readFrom (in))
+                    for (int t = 0; t < mf.getNumTracks(); ++t)
+                        for (auto* ev : *mf.getTrack (t)) noteOns += ev->message.isNoteOn() ? 1 : 0;
+            }
+            check (mid.size() == 1 && noteOns == steps && steps > 0, "export: MIDI has one note per lit step (" + juce::String (noteOns) + " / " + juce::String (steps) + ")");
+            auto rows = proc.exportDeck (0, EK::kitRows);
+            check (rows.size() >= 2, "export: one WAV per row with notes (" + juce::String (rows.size()) + ")");
+            auto tl = proc.exportDeck (0, EK::trackWav);
+            const double bars = proc.kitSteps (0) / 16.0;
+            check (tl.size() == 1 && lenOf (tl[0]) > bars * 4.0 * 60.0 / 200.0 && lenOf (tl[0]) < bars * 4.0 * 60.0 / 60.0, "export: track loop WAV ("
+                   + juce::String (lenOf (tl.isEmpty() ? juce::String() : tl[0]), 2) + " s for " + juce::String (bars) + " bars)");
+            for (auto& f : { kw, km, mid, rows, tl }) for (auto& x : f) juce::File (x).deleteFile();
+        }
+        {
+            // sessions: save, change, load back; a fresh deck is empty
+            auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("siiq_test.siiq");
+            kit.rs[bd::kick].vol.store (0.33f);
+            check (proc.saveSession (f) && f.existsAsFile(), "session saves to a file");
+            const auto keepAuto = proc.autosaveFile;
+            proc.autosaveFile = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("siiq_auto.siiq");
+            kit.rs[bd::kick].vol.store (0.9f);
+            check (proc.loadSession (f) && std::abs (kit.rs[bd::kick].vol.load() - 0.33f) < 1e-4 && proc.getDeck (0).getSampleForGui() != nullptr,
+                   "session loads back (track and kit settings)");
+            pump (50);
+            proc.freshDeck (1);
+            check (proc.getDeck (1).getSampleForGui() == nullptr && proc.getKit (1).getKitForGui() == nullptr, "fresh deck is empty");
+            setParam (proc, Params::d (0, "wrap"), 1.f);
+            if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+            rms (proc, 10);
+            f.deleteFile(); proc.autosaveFile.deleteFile(); proc.autosaveFile = keepAuto;
+            kit.rs[bd::kick].vol.store (1.f);
+        }
         setParam (proc, Params::d (0, "kit"), 0.f);
 
         // routing: deck 1 -> deck 2 means deck 2's mute silences deck 1; loops fall back to master
