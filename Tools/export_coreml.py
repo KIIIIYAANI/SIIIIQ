@@ -1,5 +1,5 @@
-# One-time conversion of the local htdemucs weights to a CoreML model for Meltdeck's native stem engine.
-# Run with the Meltdeck venv:  ~/Library/Application\ Support/Meltdeck/venv/bin/python Tools/export_coreml.py <out_dir>
+# One-time conversion of the local htdemucs weights to a CoreML model for STEM SIIQ's native stem engine.
+# Run with the STEM SIIQ venv:  ~/Library/Application\ Support/STEM\ SIIQ/venv/bin/python Tools/export_coreml.py <out_dir>
 # The STFT / iSTFT and segment overlap-add live in C++ (Source/StemEngine.mm); this model is the network in between.
 import sys, os, math, json
 import torch, numpy as np

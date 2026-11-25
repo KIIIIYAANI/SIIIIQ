@@ -2180,7 +2180,7 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     page (pgGlitch, "glitchMode", "Mode"); page (pgGlitch, "glitchKit", "Kit Too");
     pageHelp[pgGlitch] = "GLITCH: like Chop, but each Step rolls Chance and plays a glitch (Mode). Mash corrupts it. Kit Too: the kit glitches with it.";
     page (pgTime, "tdDepth", "Depth"); page (pgTime, "tdMode", "Mode");
-    pageHelp[pgTime] = "TIME: tape stop, wobble, half time, warp or rewind while held.";
+    pageHelp[pgTime] = "TIME bends the track speed while ON. Tape Stop: slows to a stop (Depth = how long). Wobble: speed swings each beat. Half Time: half speed. Warp: speed drifts. Rewind: plays back fast.";
     page (pgSeq, "seqRate", "Step");
     pageHelp[pgSeq] = "";   // the SEQ page shows the six effect lanes; the sequencer itself is under the waveform
     page (pgMore, "cueMode", "Cue Mode"); page (pgMore, "wrap", "Wrap"); page (pgMore, "hitVel", "Velocity");
@@ -2540,7 +2540,7 @@ void DeckStrip::chooseFile()
     {
         auto f = fc.getResult();
         if (f.existsAsFile() && ! proc.loadFile (deck, f))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Meltdeck", "Couldn't read " + f.getFileName());
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "STEM SIIQ", "Couldn't read " + f.getFileName());
     });
 }
 
@@ -3314,7 +3314,7 @@ void TopPlate::paintOverChildren (juce::Graphics& g)
     // Manga title: inked, offset shadow, hologram fill
     const float x = 24.f, y = 46.f;
     juce::GlyphArrangement ga;
-    ga.addLineOfText (bold (33.f), "MELTDECK!", x, y);
+    ga.addLineOfText (bold (33.f), "STEM SIIQ", x, y);
     juce::Path p;
     ga.createPath (p);
     p.applyTransform (juce::AffineTransform::shear (-0.18f, 0.f).translated (8.f, 0.f));
@@ -3809,7 +3809,7 @@ void MeltdeckEditor::mouseDown (const juce::MouseEvent& e)
 // Writes the manual that's built into the app/plugin next to the recordings and opens it in the browser
 static void openManual()
 {
-    auto f = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Meltdeck/Meltdeck Manual.html");
+    auto f = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ/STEM SIIQ Manual.html");
     f.getParentDirectory().createDirectory();
     f.replaceWithData (BinaryData::Manual_html, (size_t) BinaryData::Manual_htmlSize);
     f.startAsProcess();
@@ -3838,7 +3838,7 @@ void MeltdeckEditor::showFilesMenu()
     m.addItem ("Delete all stems now", [this]
     {
         juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Delete all stems?",
-            "Deletes every separated stem folder in ~/Music/Meltdeck/Stems. Decks keep the stems they have loaded until you load a new track.",
+            "Deletes every separated stem folder in ~/Music/STEM SIIQ/Stems. Decks keep the stems they have loaded until you load a new track.",
             "Delete", "Cancel", this,
             juce::ModalCallbackFunction::create ([this] (int r)
             {
@@ -4143,7 +4143,7 @@ void MeltdeckEditor::openAudioSetup()
     sel->setSize (520, 420);
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (sel);
-    o.dialogTitle = "Meltdeck Virtual Out / External In";
+    o.dialogTitle = "STEM SIIQ Virtual Out / External In";
     o.dialogBackgroundColour = plate2;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;

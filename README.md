@@ -1,17 +1,19 @@
-# Meltdeck
+# STEM SIIQ
+
+*(formerly Meltdeck)*
 
 Four-deck hot-cue sampler and glitch-FX instrument. One codebase builds:
 
-- **Meltdeck.app**: standalone (`build/Meltdeck_artefacts/Release/Standalone/`)
-- **Meltdeck.vst3** → `~/Library/Audio/Plug-Ins/VST3`
-- **Meltdeck.component** (AU) → `~/Library/Audio/Plug-Ins/Components`
+- **STEM SIIQ.app**: standalone (`build/Meltdeck_artefacts/Release/Standalone/`)
+- **STEM SIIQ.vst3** → `~/Library/Audio/Plug-Ins/VST3`
+- **STEM SIIQ.component** (AU) → `~/Library/Audio/Plug-Ins/Components`
 
-> **Status: work in progress.** Meltdeck is an active project. This repo is an archive of where it stands, updated as it grows.
+> **Status: work in progress.** STEM SIIQ is an active project. This repo is an archive of where it stands, updated as it grows.
 
 ## Vision
 A performance sampler that feels like a piece of glowing hardware out of a manga cockpit: four stacked decks you can slice, glitch, sequence and re-route by hand, built for finger drumming and live resampling rather than mixing.
 
-- **Break any track into a playable kit.** Drop a song and Meltdeck splits it into stems, finds the kicks, snares, fills, breaks, bass notes and vocal hits, and lays them out as rows you can sequence, re-pitch and randomize.
+- **Break any track into a playable kit.** Drop a song and STEM SIIQ splits it into stems, finds the kicks, snares, fills, breaks, bass notes and vocal hits, and lays them out as rows you can sequence, re-pitch and randomize.
 - **Glitch as an instrument.** Loop, repeat, stutter, chop, glitch, time-distortion and data-mash effects that stay on the beat and can be played, sequenced or tied to pads.
 - **Patch it like a modular.** Drag cables between decks and effects to daisy-chain them, then glue the master with a multiband squash and clipper.
 - **Get the sound out fast.** Drag kits, single rows or whole takes straight into a DAW; record any deck or the master in time with the bar.
@@ -60,9 +62,9 @@ build-test/MeltdeckTest_artefacts/Release/MeltdeckTest <audio file> snapshot.png
 ```
 
 
-## Recording Meltdeck into Ableton (or anything) like a mic
-1. In Meltdeck click **Virtual Out**, then **Audio I/O...** and choose **BlackHole 2ch** as the output.
-   You still hear Meltdeck on your normal output (standalone: Options → Audio settings).
+## Recording STEM SIIQ into Ableton (or anything) like a mic
+1. In STEM SIIQ click **Virtual Out**, then **Audio I/O...** and choose **BlackHole 2ch** as the output.
+   You still hear STEM SIIQ on your normal output (standalone: Options → Audio settings).
 2. In Ableton: Preferences → Audio → Input device = BlackHole 2ch (or use an Aggregate Device with your interface).
 3. Arm an audio track with that input and record.
 
@@ -110,18 +112,18 @@ A S D F    5-8         J K L ;    5-8
 Z X C V    1-4         M , . /    1-4
 ```
 **Keys L / Keys R** choose the deck for each grid. With Slices On, keys play slices 1–16; with it off, keys 1–8 play hot cues. The key letter shows on each pad.
-Keys are sent as MIDI notes on channel 16, so **MIDI LEARN** works with them: click a control, press a key. Cmd/Ctrl/Alt shortcuts pass through untouched. In a DAW, click the Meltdeck window first (and turn off the host's own computer-keyboard MIDI if it grabs the keys).
+Keys are sent as MIDI notes on channel 16, so **MIDI LEARN** works with them: click a control, press a key. Cmd/Ctrl/Alt shortcuts pass through untouched. In a DAW, click the STEM SIIQ window first (and turn off the host's own computer-keyboard MIDI if it grabs the keys).
 
 ## Stems
 Tracks split into **Vocals | Drums | Bass (<230 Hz) | Music (230 Hz-20 kHz)** automatically when they load (or press **STEMS**).
-Separation is **native and in-process**: the htdemucs network runs through Apple CoreML on the GPU, and Meltdeck does the spectrogram and segment blending itself in C++ exactly as Demucs does (output matches Python Demucs to >115 dB). No Python involved.
+Separation is **native and in-process**: the htdemucs network runs through Apple CoreML on the GPU, and STEM SIIQ does the spectrogram and segment blending itself in C++ exactly as Demucs does (output matches Python Demucs to >115 dB). No Python involved.
 - About **7× faster than real time**, and **progressive**: it starts at the playhead, so stems are live where you're playing after ~1.5 s while the rest of the track fills in (the button shows `STEMS n%`; parts not yet split play the full mix).
 - Everything that isn't vocals or drums is split with a 230 Hz Linkwitz-Riley crossover into Bass and Music.
 - Cached: a track you've split before loads its stems instantly.
-- The model lives in `~/Library/Application Support/Meltdeck/models/htdemucs.mlpackage` (~205 MB). To rebuild it from the Demucs weights:
-  `~/Library/Application\ Support/Meltdeck/venv/bin/python Tools/export_coreml.py ~/Library/Application\ Support/Meltdeck/models`
-- If the model is missing, Meltdeck falls back to the older Python Demucs engine below.
-Stem files are also written to `~/Music/Meltdeck/Stems/<track>/` so you can drag them into Ableton.
+- The model lives in `~/Library/Application Support/STEM SIIQ/models/htdemucs.mlpackage` (~205 MB). To rebuild it from the Demucs weights:
+  `~/Library/Application\ Support/STEM\ SIIQ/venv/bin/python Tools/export_coreml.py ~/Library/Application\ Support/STEM\ SIIQ/models`
+- If the model is missing, STEM SIIQ falls back to the older Python Demucs engine below.
+Stem files are also written to `~/Music/STEM SIIQ/Stems/<track>/` so you can drag them into Ableton.
 **Auto-delete:** stems are deleted 24 hours after they're made by default. Change this under **MENU → Stem auto-delete**: 4, 6, 12 or 24 hours, or never.
 Cleanup runs at startup and every 10 minutes. It never touches a separation that's in progress, and a deck keeps the stems it already has loaded.
 **MENU → Delete all stems now** clears the folder. MENU also opens the Recordings and Stems folders.
@@ -130,7 +132,7 @@ Each deck has a stem mixer (volume knob + mute per stem) that you can map with M
 Python fallback engine / model export tools (already installed on this Mac; ~1 GB):
 ```
 brew install uv
-cd ~/Library/Application\ Support/Meltdeck
+cd ~/Library/Application\ Support/STEM\ SIIQ
 uv venv --python 3.11 venv
 uv pip install --python venv/bin/python torch==2.5.1 torchaudio==2.5.1 demucs==4.0.1 soundfile "numpy<2" coremltools==9.0
 ```
@@ -138,18 +140,18 @@ uv pip install --python venv/bin/python torch==2.5.1 torchaudio==2.5.1 demucs==4
 ## Grid, quantize and tempo
 - **Tempo display**: with SYNC on, the big display shows (and drags) the **master** tempo, with the track's own BPM underneath. Switch SYNC off to see and set the track's BPM.
 - **M / S** on each deck: mute, solo (only soloed decks are heard).
-- **TAKE** (top bar): records the master mix (**Mix**) and every deck with **ARM** lit, each to its own WAV in one folder (`~/Music/Meltdeck/Recordings/Take_<date>/Master.wav`, `Deck 1.wav` ...), all sample-aligned and taken after each deck's own FX, mute and solo. Bar Sync starts and stops it on a bar; Format also makes MP3/AAC copies. Files menu: **Show last take**.
+- **TAKE** (top bar): records the master mix (**Mix**) and every deck with **ARM** lit, each to its own WAV in one folder (`~/Music/STEM SIIQ/Recordings/Take_<date>/Master.wav`, `Deck 1.wav` ...), all sample-aligned and taken after each deck's own FX, mute and solo. Bar Sync starts and stops it on a bar; Format also makes MP3/AAC copies. Files menu: **Show last take**.
 - **Stretch** (beside KEY): the deck plays at 1/4x, 1/2x, 3/4x, 1x, 1.5x, 2x or 4x the master tempo and stays grid-locked (1/2x = half time). With KEY on the pitch is kept. Slice hits follow the deck's tempo too: with KEY on they're time-stretched (pitch kept), so a slice always lasts its musical length.
 - **Loop scrub**: drag a running loop on the waveform to slide it along the track in beats (same length, still on the beat). A click without dragging still jumps.
 - Lengths go up to **32 bars**: Loop, Jump Grid, Chop and Glitch windows.
 - **Slices**: **Range** (from cue 1) and **Space** (how far apart) set the slices: Grid = Range / Space slices; Transients = hits within the Range, at least Space apart (up to 64). **Snap** (on by default) starts each transient slice on the nearest 1/16, so chops play in time. Track Cuts sets the count for Slice By: Track.
 - **Beat tracking on load**: each track's tempo (to 0.01 BPM) and first downbeat are detected when it loads, so the grid sits on the music and **SYNC** is switched on: the master BPM drives every deck. Fix the odd mis-detection by dragging SMP BPM or pressing GRID on a downbeat.
-- **Beat map**: real tracks drift (live drums, old records, DAW tempo automation), so a single BPM can be 25–30 ms off by the end. Meltdeck tracks **every beat** of the track and builds a beat map. Loops, quantize, jumps, slices, Stutter/Repeat/Chop/Glitch and the step sequencer all count the track's real beats, and synced playback stretches each beat onto the master beat, so a drifting track plays tight against the master. Steady tracks keep a straight grid. Editing SMP BPM by hand switches back to a straight grid at that tempo; GRID snaps the downbeat to the nearest tracked beat.
+- **Beat map**: real tracks drift (live drums, old records, DAW tempo automation), so a single BPM can be 25–30 ms off by the end. STEM SIIQ tracks **every beat** of the track and builds a beat map. Loops, quantize, jumps, slices, Stutter/Repeat/Chop/Glitch and the step sequencer all count the track's real beats, and synced playback stretches each beat onto the master beat, so a drifting track plays tight against the master. Steady tracks keep a straight grid. Editing SMP BPM by hand switches back to a straight grid at that tempo; GRID snaps the downbeat to the nearest tracked beat.
 - **Loops** start on a grid step (floored to the loop length) and are exactly N of the track's beats long, so they cut on the music and stay locked to the master beat.
 - Setting the master BPM by hand switches **Host Tempo** off, so your change is heard even inside a DAW.
 - **Loops** of any length (1/16, dotted, 3 beats...) stay locked to the master clock.
 - Each deck has a beat grid built from its **SMP BPM** (the big display) and a downbeat anchor. Press **GRID** on a downbeat to line the grid up.
-- **Grid lock**: with SYNC and QUANT on (the default), every playing deck is held on the master beat. Meltdeck measures each deck's phase against the master all the time and nudges it back (±2% speed, or a de-clicked snap if it's far off), so jumps, cues, glitches and keylock never let it drift. Switch QUANT off to free a deck.
+- **Grid lock**: with SYNC and QUANT on (the default), every playing deck is held on the master beat. STEM SIIQ measures each deck's phase against the master all the time and nudges it back (±2% speed, or a de-clicked snap if it's far off), so jumps, cues, glitches and keylock never let it drift. Switch QUANT off to free a deck.
 - **QUANT** + **JUMP GRID** (1/32 note ... 4 bars): cues, waveform clicks, slices and play-start snap to the nearest grid step and stay in phase with the master clock. A cue on a stopped deck starts on the next master beat.
 - The big BPM display: drag or click to type the sample's BPM, right-click for x2 / half, click **SYNC** to lock to the master. The bottom line shows the tempo the deck actually plays at, green **ON GRID** when it matches the master.
 - **CHOP**: Chop Step = slice size, Chop Len = how far from the playhead it cuts from, Chop Pos = where that window sits (<100% behind the playhead, CTR around it, 100%> ahead). The window shows hatched on the waveform.
@@ -208,7 +210,7 @@ Drag a cable from a deck's **OUT** socket onto another deck to feed it into that
 3-band compressor + soft clipper on the master (8th plate in the FX row): Amount, Low / Mid / High level, Clip. The band screen shows frequency left to right. The two lines are the crossovers (drag them). In each band the bar is the level going in, the dashed line is the threshold set by Amount, and the glow from the top is the gain reduction. The top line reads the threshold, ratio, clip drive and output level.
 
 ## Drag-out
-Drag WAVs straight into a DAW: each kit row or the whole kit (exactly the pattern length at the master tempo, rendered to `~/Music/Meltdeck/Recordings/Breakdown/`), the master from the last TAKE (top bar), or a deck's file from the last TAKE (deck header).
+Drag WAVs straight into a DAW: each kit row or the whole kit (exactly the pattern length at the master tempo, rendered to `~/Music/STEM SIIQ/Recordings/Breakdown/`), the master from the last TAKE (top bar), or a deck's file from the last TAKE (deck header).
 
 ## FX rack
 Pitch Distort → Distort/Bitcrush → Gate → Melt → Freeze → PingPong → Reverb. Every effect fades in and out smoothly, so you can switch it from MIDI without clicks.
@@ -219,9 +221,9 @@ Units keep the same chain order wherever they run. Targets are parameters, so yo
 ## Recording / resampling
 Takes stream straight to disk, so there is no length limit (a deck loads up to the first 10 minutes of a take).
 The **input meter** next to REC shows the level of the source you're recording. If it says NO SIGNAL, the recording will be silent.
-In the standalone app, choose your audio interface or mic under Options → Audio/MIDI Settings → Input. Meltdeck switches off the app's built-in "mute input" automatically.
+In the standalone app, choose your audio interface or mic under Options → Audio/MIDI Settings → Input. STEM SIIQ switches off the app's built-in "mute input" automatically.
 Pick **Rec To** (deck), **Rec Source** (plugin/app input, external input, or master = resample), **Bar Sync** and **Format**, then press **REC**.
-Takes are saved to `~/Music/Meltdeck/Recordings/` as 24-bit WAV, plus an MP3 (LAME) or AAC (afconvert) copy at **320 kbps**. Each take loads into the target deck automatically.
+Takes are saved to `~/Music/STEM SIIQ/Recordings/` as 24-bit WAV, plus an MP3 (LAME) or AAC (afconvert) copy at **320 kbps**. Each take loads into the target deck automatically.
 
 ## Third-party code
 - [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) 1.4.0 and signalsmith-linear 0.6.4 (MIT) in `ThirdParty/`: keylock.

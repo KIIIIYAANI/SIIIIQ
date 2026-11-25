@@ -8,7 +8,7 @@
 class RecordWriterThread : public juce::Thread
 {
 public:
-    explicit RecordWriterThread (MeltdeckProcessor& p) : juce::Thread ("Meltdeck recorder"), proc (p) {}
+    explicit RecordWriterThread (MeltdeckProcessor& p) : juce::Thread ("STEM SIIQ recorder"), proc (p) {}
     ~RecordWriterThread() override { stopThread (4000); }
 
     void run() override
@@ -39,7 +39,7 @@ private:
     {
         auto folder = proc.getRecordingsFolder();
         folder.createDirectory();
-        file = folder.getNonexistentChildFile ("Meltdeck_D" + juce::String (proc.recDeck.load() + 1) + "_"
+        file = folder.getNonexistentChildFile ("STEMSIIQ_D" + juce::String (proc.recDeck.load() + 1) + "_"
                                                    + juce::Time::getCurrentTime().formatted ("%Y%m%d_%H%M%S"), ".wav");
         written = 0;
         std::unique_ptr<juce::FileOutputStream> os (file.createOutputStream());
@@ -78,7 +78,7 @@ private:
 class TakeWriterThread : public juce::Thread
 {
 public:
-    explicit TakeWriterThread (MeltdeckProcessor& p) : juce::Thread ("Meltdeck takes"), proc (p) {}
+    explicit TakeWriterThread (MeltdeckProcessor& p) : juce::Thread ("STEM SIIQ takes"), proc (p) {}
     ~TakeWriterThread() override { stopThread (4000); }
 
     void run() override
@@ -156,12 +156,32 @@ private:
     bool open = false, finalising = false;
 };
 
+// The app was called Meltdeck: move its folders (recordings, stems, models) to the STEM SIIQ names, once
+static bool migrateOldFolders()
+{
+    auto move = [] (const juce::File& from, const juce::File& to)
+    {
+        if (from.isDirectory() && ! to.exists()) from.moveFileTo (to);
+    };
+    const auto music = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+    const auto app = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support");
+    move (music.getChildFile ("Meltdeck"), music.getChildFile ("STEM SIIQ"));
+    move (app.getChildFile ("Meltdeck"), app.getChildFile ("STEM SIIQ"));
+    // the standalone's saved setup (audio device, last session)
+    if (const auto oldSet = app.getChildFile ("Meltdeck.settings"), newSet = app.getChildFile ("STEM SIIQ.settings");
+        oldSet.existsAsFile() && ! newSet.exists())
+        oldSet.copyFileTo (newSet);
+    return true;
+}
+
 MeltdeckProcessor::MeltdeckProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "MELTDECK", Params::createLayout())
 {
+    static const bool migrated = migrateOldFolders();
+    juce::ignoreUnused (migrated);
     formatManager.registerBasicFormats();
     for (int i = 0; i < Params::numDecks; ++i) decks.push_back (std::make_unique<Deck> (i, apvts));
     for (auto* prm : getParameters())
@@ -864,7 +884,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 //==============================================================================
 juce::File MeltdeckProcessor::getRecordingsFolder() const
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Meltdeck").getChildFile ("Recordings");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Recordings");
 }
 
 void MeltdeckProcessor::timerCallback()
@@ -927,7 +947,7 @@ void MeltdeckProcessor::finishRecording (const juce::File& f, juce::int64 sample
             auto dest = f.withFileExtension (aac ? "m4a" : "mp3");
             TrackInfo tags;
             tags.title = "Deck " + juce::String (deck + 1) + " take " + juce::Time::getCurrentTime().formatted ("%H:%M:%S");
-            tags.artist = "Meltdeck";
+            tags.artist = "STEM SIIQ";
             encodeState = 1;
             auto alive = aliveFlag;
             juce::Thread::launch ([this, alive, f, dest, tags, aac]
@@ -961,7 +981,7 @@ void MeltdeckProcessor::finishTake (const juce::File& folder, const juce::Array<
             {
                 TrackInfo tags;
                 tags.title = f.getFileNameWithoutExtension() + " (" + stamp + ")";
-                tags.artist = "Meltdeck";
+                tags.artist = "STEM SIIQ";
                 ok = encodeCompressed (f, f.withFileExtension (aac ? "m4a" : "mp3"), 320, tags, aac) && ok;
                 if (! alive->load()) return;
             }
@@ -1145,6 +1165,17 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
     }
 
     if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+
+    // Open clean: the playhead effects are performance switches, so a session never reopens with one held on
+    // (Loop / Repeat / Stutter / Chop / Glitch / Time). The standalone app also opens with the FX rack units off;
+    // in a DAW the rack comes back as the project saved it.
+    {
+        auto off = [this] (const juce::String& id) { if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.f); };
+        for (int i = 0; i < Params::numDecks; ++i)
+            for (auto id : { "loop", "repeat", "stutter", "chop", "glitch", "tdist" }) off (Params::d (i, id));
+        if (wrapperType == wrapperType_Standalone)
+            for (auto id : { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on" }) off (id);
+    }
 
     // Restore samples + cues (keep the saved sample BPM rather than re-estimating)
     if (decksXml != nullptr)

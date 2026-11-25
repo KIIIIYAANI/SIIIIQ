@@ -74,6 +74,34 @@ Bands bandFrames (const juce::AudioBuffer<float>& b, double sr)
     return f;
 }
 
+// kick bands (energy per frame), after common kick-mixing practice: the low end / punch (40-200 Hz),
+// the boxy "mud" band a clean kick dips in (200-500 Hz) and the beater click (1.2-6 kHz)
+struct KickBands { std::vector<float> punch, mud, click; };
+KickBands kickFrames (const juce::AudioBuffer<float>& b, double sr)
+{
+    KickBands f;
+    const int len = b.getNumSamples(), nf = len / hop;
+    f.punch.resize ((size_t) nf); f.mud.resize ((size_t) nf); f.click.resize ((size_t) nf);
+    Biquad pH, pL, mH, mL, cH, cL;
+    pH.set (4, sr, 40.0, 0.707, 0.0);   pL.set (3, sr, 200.0, 0.707, 0.0);
+    mH.set (4, sr, 200.0, 0.707, 0.0);  mL.set (3, sr, 500.0, 0.707, 0.0);
+    cH.set (4, sr, 1200.0, 0.707, 0.0); cL.set (3, sr, 6000.0, 0.707, 0.0);
+    const float* l = b.getReadPointer (0);
+    const float* r = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
+    for (int t = 0; t < nf; ++t)
+    {
+        float ep = 0, em = 0, ec = 0;
+        for (int i = t * hop; i < (t + 1) * hop; ++i)
+        {
+            const float m = 0.5f * (l[i] + r[i]);
+            const float pv = pL.process (pH.process (m, 0), 0), mv = mL.process (mH.process (m, 0), 0), cv = cL.process (cH.process (m, 0), 0);
+            ep += pv * pv; em += mv * mv; ec += cv * cv;
+        }
+        f.punch[(size_t) t] = ep; f.mud[(size_t) t] = em; f.click[(size_t) t] = ec;
+    }
+    return f;
+}
+
 // onset frames from an energy curve: a jump well above the recent average, at least minGap frames apart
 std::vector<int> onsetFrames (const std::vector<float>& energy, int minGap, float relThresh)
 {
@@ -190,11 +218,22 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 
     // ---- drums: onsets, sorted into kick / snare / hat / cymbal / perc by where the energy sits and how it rings ----
     const auto drums = bandFrames (buf (drumStem), sr);
-    const auto dOn = onsetFrames (drums.tot, (int) (0.045 * framesPerSec), 0.05f);
+    const auto kb = kickFrames (buf (drumStem), sr);
+    std::vector<int> dOn = onsetFrames (drums.tot, (int) (0.045 * framesPerSec), 0.05f);
+    {
+        // kicks can hide under the rest in the total energy: onsets of the low band are added too
+        const auto kOn = onsetFrames (kb.punch, (int) (0.09 * framesPerSec), 0.08f);
+        const int near = (int) (0.03 * framesPerSec) + 1;
+        for (int t : kOn)
+        {
+            auto it = std::lower_bound (dOn.begin(), dOn.end(), t - near);
+            if (it == dOn.end() || *it > t + near) dOn.insert (it, t);
+        }
+    }
     std::vector<Cand> cand[numRows];
     const double maxLen[] { 0.45, 0.4, 0.18, 1.2, 0.35 };   // kick snare hat cym perc
     std::vector<double> drumOnsetPos;
-    struct DrumF { double pos; float lvl, lo, mid, hi; int row; };
+    struct DrumF { double pos; float lvl, lo, mid, hi, kickness; int row; };
     std::vector<DrumF> feat;
     for (size_t k = 0; k < dOn.size(); ++k)
     {
@@ -204,13 +243,23 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         const float tail = sumRange (drums.tot, t + a, t + b2), head = sumRange (drums.tot, t, t + a) + 1.0e-9f;
         const float sum = L + M + H + 1.0e-9f, fl = L / sum, fh = H / sum;
         const float decay = tail / head;
+        // kick: the low end jumps (a hit, not a held bass note), carries the hit, beats the mud band (a kick dips
+        // at 200-500 Hz) and dies away fast; a beater click (1.2-6 kHz) adds to the score
+        const int pre = (int) (0.05 * framesPerSec) + 1, w = juce::jmax (1, a);
+        const float P = sumRange (kb.punch, t, t + w), Mud = sumRange (kb.mud, t, t + w), C = sumRange (kb.click, t, t + w);
+        const float Pbefore = sumRange (kb.punch, juce::jmax (0, t - pre), t) * (float) w / (float) juce::jmax (1, juce::jmin (pre, t));
+        const float Plate = sumRange (kb.punch, t + w + (int) (0.1 * framesPerSec), t + 2 * w + (int) (0.1 * framesPerSec));
+        const float rise = P / (Pbefore + 1.0e-9f), lowDies = Plate / (P + 1.0e-9f), pf = P / (head + 1.0e-9f);
+        const float clickF = C / (head + 1.0e-9f);
+        const float kickness = pf * juce::jlimit (0.f, 2.f, P / (2.f * Mud + 1.0e-9f)) * juce::jlimit (0.f, 1.f, (rise - 1.f) / 3.f)
+                               * juce::jlimit (0.f, 1.f, 1.2f - lowDies) * (1.f + juce::jmin (1.f, clickF * 4.f));
         int row = perc;
-        if (fl > 0.5f) row = kick;
+        if ((fl > 0.5f && rise > 1.5f && lowDies < 0.9f) || (pf > 0.3f && P > 1.5f * Mud && rise > 2.f && lowDies < 0.7f)) row = kick;
         else if (fh > 0.55f) row = decay > 0.9f ? cym : hat;
         else if (fh > 0.12f && M > L) row = snare;
         const float lvl = std::sqrt (sumRange (drums.tot, t, t + 2) / (2 * hop));
         cand[row].push_back ({ toPos (t), lvl, row, 0.f });
-        feat.push_back ({ toPos (t), lvl, fl, M / sum, fh, row });
+        feat.push_back ({ toPos (t), lvl, fl, M / sum, fh, kickness, row });
         drumOnsetPos.push_back (toPos (t));
     }
     // the basics always get something: an empty kick / snare / hat row takes the hits that sound most like one
@@ -219,7 +268,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         if (! cand[want].empty() || feat.size() < 4) continue;
         std::vector<size_t> order (feat.size());
         for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-        auto score = [&] (const DrumF& f) { return want == kick ? f.lo : (want == hat ? f.hi : f.mid - 0.5f * f.lo); };
+        auto score = [&] (const DrumF& f) { return want == kick ? f.kickness + 0.1f * f.lo : (want == hat ? f.hi : f.mid - 0.5f * f.lo); };
         std::stable_sort (order.begin(), order.end(), [&] (size_t a, size_t b) { return score (feat[a]) > score (feat[b]); });
         for (size_t i = 0; i < juce::jmin ((size_t) maxHits, order.size() / 4 + 1); ++i)
         {

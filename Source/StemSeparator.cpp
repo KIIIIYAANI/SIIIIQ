@@ -1,7 +1,7 @@
 #include "StemSeparator.h"
 #include <juce_dsp/juce_dsp.h>
 
-StemSeparator::StemSeparator (DoneFn fn) : juce::Thread ("Meltdeck stems"), onDone (std::move (fn))
+StemSeparator::StemSeparator (DoneFn fn) : juce::Thread ("STEM SIIQ stems"), onDone (std::move (fn))
 {
     formats.registerBasicFormats();
     for (int i = 0; i < Params::numDecks; ++i) { state[i].store (idle); progress[i].store (0.f); }
@@ -17,7 +17,7 @@ StemSeparator::~StemSeparator()
 
 juce::File StemSeparator::engineFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support/Meltdeck");
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support/STEM SIIQ");
 }
 
 juce::File StemSeparator::pythonExe() { return engineFolder().getChildFile ("venv/bin/python"); }
@@ -32,7 +32,7 @@ juce::File StemSeparator::cacheDirFor (const juce::File& f)
 
 juce::File StemSeparator::stemsRoot()
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Meltdeck/Stems");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ/Stems");
 }
 
 static juce::File retentionFile() { return StemSeparator::engineFolder().getChildFile ("stem_retention_hours.txt"); }

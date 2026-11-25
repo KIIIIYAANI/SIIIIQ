@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meltdeck Manual</title>
+<title>STEM SIIQ Manual</title>
 <style>
 :root {
   --bg: #0e0f13; --panel: #171920; --panel2: #1f222b; --text: #e9ebf2; --dim: #9aa0ae; --line: #2b2f3a;
@@ -83,7 +83,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 </nav>
 <main>
 
-<h1>MELTDECK!</h1>
+<h1>STEM SIIQ</h1>
 <p class="lead">Four-deck hot-cue sampler and glitch machine. This manual explains every control: what it does, its range, and how it plays with the others.</p>
 
 <h2 id="quick">Quick start</h2>
@@ -126,13 +126,13 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <h2 id="tempo">Tempo &amp; grid</h2>
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
-<tr><td>Beat tracking</td><td>When a track loads, Meltdeck detects its tempo (to 0.01 BPM) and its first downbeat, puts the grid there and switches SYNC on, so the master BPM drives it straight away.</td></tr>
+<tr><td>Beat tracking</td><td>When a track loads, STEM SIIQ detects its tempo (to 0.01 BPM) and its first downbeat, puts the grid there and switches SYNC on, so the master BPM drives it straight away.</td></tr>
 <tr><td>Tempo display</td><td>With SYNC on it shows the <b>master</b> tempo (drag it to change the master), with the track's own BPM underneath. With SYNC off it shows and sets the track's BPM.</td></tr>
 <tr><td>M / S</td><td>Mute this deck / solo it (only soloed decks are heard).</td></tr>
 <tr><td>ARM / TAKE</td><td><b>TAKE</b> (top bar) records the master mix (<b>Mix</b>) and every deck with <b>ARM</b> lit, each to its own WAV in one folder (Recordings/Take_&lt;date&gt;: Master.wav, Deck 1.wav ...), sample-aligned, after each deck's FX, mute and solo. Bar Sync and Format apply. Files menu: Show last take.</td></tr>
 <tr><td>Stretch</td><td>Beside KEY: the deck plays at 1/4x ... 4x the master tempo and stays on the grid (1/2x = half time). KEY on keeps the pitch. Slice hits follow too: with KEY on they're time-stretched, so a slice lasts its musical length at any tempo.</td></tr>
 <tr><td>Loop scrub</td><td>Drag a running loop on the waveform to slide it along the track in beats. It keeps its length and stays on the beat. Lengths (Loop, Jump Grid, Chop and Glitch windows) go up to 32 bars.</td></tr>
-<tr><td>Beat map</td><td>Real tracks drift (live drummers, vinyl rips, tempo automation), so one BPM can be 25–30 ms off by the end of a track. Meltdeck tracks <b>every beat</b> and builds a beat map: loops, quantize, jumps, slices, Stutter/Repeat/Chop/Glitch and the step sequencer all count the track's real beats, and synced playback stretches each beat onto the master beat. Loops are exactly N real beats long, so they cut on the music. Steady tracks keep a straight grid. Typing or dragging SMP BPM switches to a straight grid at that tempo; GRID snaps the downbeat to the nearest tracked beat.</td></tr>
+<tr><td>Beat map</td><td>Real tracks drift (live drummers, vinyl rips, tempo automation), so one BPM can be 25–30 ms off by the end of a track. STEM SIIQ tracks <b>every beat</b> and builds a beat map: loops, quantize, jumps, slices, Stutter/Repeat/Chop/Glitch and the step sequencer all count the track's real beats, and synced playback stretches each beat onto the master beat. Loops are exactly N real beats long, so they cut on the music. Steady tracks keep a straight grid. Typing or dragging SMP BPM switches to a straight grid at that tempo; GRID snaps the downbeat to the nearest tracked beat.</td></tr>
 <tr><td>SMP BPM (big display)</td><td>The tempo the sample was recorded at, detected on load. If a track is mis-detected (rare: free-tempo or beatless music), drag it or press GRID on a downbeat. Drag it, click to type, or right-click for ×2 / ½.</td></tr>
 <tr><td>SYNC lamp</td><td>On: the deck plays at the master tempo (stretched by Master BPM ÷ Smp BPM). Off: the <b>Rate</b> knob sets the speed instead.</td></tr>
 <tr><td>Bottom line</td><td>The tempo the deck is actually playing at. Green <b>ON GRID</b> means it matches the master.</td></tr>
@@ -234,10 +234,10 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td><code>A S D F</code></td><td><code>J K L ;</code></td><td>5–8</td></tr>
 <tr><td><code>Z X C V</code></td><td><code>M , . /</code></td><td>1–4</td></tr>
 </table>
-<p>With Slices On, keys play slices 1–16; with it off, keys 1–8 play the hot cues. Holding a key is a held pad (for Gate). Keys arrive as MIDI notes on channel 16, so <b>MIDI LEARN</b> works with them: click any control, then press a key. Shortcuts with Cmd, Ctrl or Alt still work. In a DAW, click Meltdeck's window first, and switch off the host's own computer-keyboard MIDI if it grabs the keys.</p>
+<p>With Slices On, keys play slices 1–16; with it off, keys 1–8 play the hot cues. Holding a key is a held pad (for Gate). Keys arrive as MIDI notes on channel 16, so <b>MIDI LEARN</b> works with them: click any control, then press a key. Shortcuts with Cmd, Ctrl or Alt still work. In a DAW, click STEM SIIQ's window first, and switch off the host's own computer-keyboard MIDI if it grabs the keys.</p>
 
 <h2 id="chop">Chop, explained</h2>
-<p>Chop is a live re-arranger. While it's on, every <b>Chop Step</b> Meltdeck plays a different beat-aligned chunk of the track instead of what's under the playhead. It picks those chunks at random from a <b>window</b> around the playhead.</p>
+<p>Chop is a live re-arranger. While it's on, every <b>Chop Step</b> STEM SIIQ plays a different beat-aligned chunk of the track instead of what's under the playhead. It picks those chunks at random from a <b>window</b> around the playhead.</p>
 
 <figure>
 <svg viewBox="0 0 760 250" width="100%" role="img" aria-label="Chop window diagram">
@@ -339,7 +339,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 
 <h2 id="stems">Stems</h2>
 <p>Every track is separated automatically when it loads (or press <b>STEMS</b>) into <b>Vocals</b>, <b>Drums</b>, <b>Bass</b> (everything that isn't vocals or drums, below 230 Hz) and <b>Music</b> (the same, 230 Hz–20 kHz).</p>
-<p>Separation is <b>native</b>: the htdemucs network runs inside Meltdeck through Apple CoreML on the GPU, with the spectrogram and segment blending done in C++ exactly as Demucs does them. It's about 7× faster than real time and <b>progressive</b>: it starts at the playhead, so the stems are live where you're playing within about 1.5 seconds while the rest fills in. The button shows <code>STEMS n%</code>; parts of the track that aren't split yet play the full mix through every stem. The model is stored in <code>~/Library/Application Support/Meltdeck/models/</code>. If it's missing, Meltdeck falls back to Python Demucs.</p><p> Separated tracks are cached, so loading the same file again brings its stems back instantly (until they're auto-deleted). WAVs of each stem are saved in <code>~/Music/Meltdeck/Stems/&lt;track&gt;/</code> for dragging into Ableton.</p>
+<p>Separation is <b>native</b>: the htdemucs network runs inside STEM SIIQ through Apple CoreML on the GPU, with the spectrogram and segment blending done in C++ exactly as Demucs does them. It's about 7× faster than real time and <b>progressive</b>: it starts at the playhead, so the stems are live where you're playing within about 1.5 seconds while the rest fills in. The button shows <code>STEMS n%</code>; parts of the track that aren't split yet play the full mix through every stem. The model is stored in <code>~/Library/Application Support/STEM SIIQ/models/</code>. If it's missing, STEM SIIQ falls back to Python Demucs.</p><p> Separated tracks are cached, so loading the same file again brings its stems back instantly (until they're auto-deleted). WAVs of each stem are saved in <code>~/Music/STEM SIIQ/Stems/&lt;track&gt;/</code> for dragging into Ableton.</p>
 
 <h2 id="kit">Breakdown (KIT tab)</h2>
 <p>Every track you load is cut into labelled hits on 14 rows: <b>KICK, SNARE, HAT, CYMBAL, PERC, FILL</b> (fills and rolls), <b>BREAK</b> (whole bars), <b>BASSLINE</b> (the whole bass, named by note), <b>SUB BASS</b> (only the sub, low-passed at 110 Hz, named by note), <b>MID BASS</b> (the bass above 100 Hz, from the bass stem), <b>MELODY</b> (music notes, named by pitch), <b>VOX</b> (long vocal phrases), <b>ADLIB</b> (short vocal shouts and single words) and <b>UNIQUE</b> (the sounds in the music that are least like the rest: risers, stabs, one-off FX). If the track gives no clear kick, snare or hat, those rows take the hits that sound most like one, so the basics are always there. It runs by itself: first from the mix, then again from the stems. MID BASS, VOX and ADLIB need stems. Your patterns stay when it scans the same track again.</p>
@@ -418,7 +418,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>MASTER (top bar)</td><td>The master file from the last <b>TAKE</b>.</td></tr>
 <tr><td>TAKE (deck header)</td><td>That deck's file from the last TAKE (arm the deck first).</td></tr>
 </table>
-<p>Kit renders are written to <code>~/Music/Meltdeck/Recordings/Breakdown/</code> as 24-bit WAV, named after the track, row and tempo. A handle is greyed out until there's something to drag.</p>
+<p>Kit renders are written to <code>~/Music/STEM SIIQ/Recordings/Breakdown/</code> as 24-bit WAV, named after the track, row and tempo. A handle is greyed out until there's something to drag.</p>
 
 <h2 id="fx">FX rack (bottom row)</h2>
 <p>Each unit has an on button, a <b>SEQ</b> button, a row of target buttons and three knobs. Chain order is always Pitch Dist → Distort → Gate → Melt → Freeze → PingPong → Reverb. Every unit fades in and out, so switching it never clicks.</p>
@@ -458,7 +458,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>Rec To</td><td>The deck the finished take loads into.</td></tr>
-<tr><td>Rec Source</td><td><b>Plugin/App Input</b>: your audio interface or mic (standalone: Options → Audio/MIDI Settings → Input). <b>External Input</b>: the input chosen in AUDIO I/O. <b>Master (Resample)</b>: Meltdeck's own output.</td></tr>
+<tr><td>Rec Source</td><td><b>Plugin/App Input</b>: your audio interface or mic (standalone: Options → Audio/MIDI Settings → Input). <b>External Input</b>: the input chosen in AUDIO I/O. <b>Master (Resample)</b>: STEM SIIQ's own output.</td></tr>
 <tr><td>Bar Sync</td><td>Recording starts on the next bar and stops at the end of a bar, so the take loops cleanly at the master tempo.</td></tr>
 <tr><td>Format</td><td>WAV 24-bit, MP3 320 kbps or AAC 320 kbps. A WAV is always kept; MP3/AAC is an extra copy.</td></tr>
 <tr><td>REC</td><td>Start/stop. There's no length limit (takes stream to disk). The take loads into <i>Rec To</i>.</td></tr>
@@ -466,11 +466,11 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>Input meter</td><td>The recording source's level. <b>NO SIGNAL</b> means the take will be silent: check the input device.</td></tr>
 </table>
 
-<h2 id="virtual">Virtual out (record Meltdeck in Ableton)</h2>
+<h2 id="virtual">Virtual out (record STEM SIIQ in Ableton)</h2>
 <ol>
   <li>Click <b>VIRTUAL OUT</b>, then <b>AUDIO I/O</b>, and choose <b>BlackHole 2ch</b> as the output.</li>
   <li>In Ableton, set the audio input to BlackHole 2ch (or use an Aggregate Device with your interface).</li>
-  <li>Arm a track with that input and record. You still hear Meltdeck on your normal output.</li>
+  <li>Arm a track with that input and record. You still hear STEM SIIQ on your normal output.</li>
 </ol>
 
 <h2 id="midi">MIDI</h2>
@@ -524,8 +524,8 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <h2 id="files">Files &amp; stem cleanup</h2>
 <table>
 <tr><th>Item</th><th>Where / what</th></tr>
-<tr><td>Recordings</td><td><code>~/Music/Meltdeck/Recordings/</code></td></tr>
-<tr><td>Stems</td><td><code>~/Music/Meltdeck/Stems/</code></td></tr>
+<tr><td>Recordings</td><td><code>~/Music/STEM SIIQ/Recordings/</code></td></tr>
+<tr><td>Stems</td><td><code>~/Music/STEM SIIQ/Stems/</code></td></tr>
 <tr><td>Stem auto-delete</td><td>MENU → Stem auto-delete: 4, 6, 12 or 24 hours (default), or never. The clock starts when the stems are made. Cleanup runs at startup and every 10 minutes, and never touches a separation that's still running. Decks keep stems they've already loaded.</td></tr>
 <tr><td>Delete all stems now</td><td>MENU → Delete all stems now (asks first).</td></tr>
 </table>
