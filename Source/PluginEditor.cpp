@@ -1036,7 +1036,9 @@ const juce::Colour kitRowCol[] { juce::Colour (0xffff3355), juce::Colour (0xffff
                                  juce::Colour (0xffffe066), juce::Colour (0xffd8dccb), juce::Colour (0xffaab4c4) };
 static_assert (sizeof (kitRowCol) / sizeof (kitRowCol[0]) == bd::numRows, "one colour per kit row");
 const char* kitKnobNames[] { "VOL", "PIT", "ATK", "SUS", "LO", "MID", "HI" };
-const char* kitFxNames[] { "REV", "SIZE", "DLY", "TIME", "DRV", "CRU", "FLT" };
+const char* kitFxNames[] { "REV", "SIZE", "DLY", "TIME", "DRV", "CRU", "FLT", "CHOP", "GLT" };
+constexpr int numFxKnobs = 9;
+constexpr float knobBankW = 9 * 23.f;   // the row knob bank: 9 FX knobs, or 7 TONE knobs spread over the same width
 juce::String midiNoteText (int key)
 {
     if (key < 0) return "--";
@@ -1116,8 +1118,20 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     pasteBtn.onClick = [this] { pasteAt (cursorSt, cursorR); };
     dupBtn.setTooltip ("Duplicate: paste the selection right after itself and select the copy (Cmd+D)");
     dupBtn.onClick = [this] { duplicateSel(); };
-    prevBtn.onClick = [this] { page = juce::jmax (0, pageFirst() / 32 - 1); manualUntil = juce::Time::getMillisecondCounter() + 4000; repaint(); };
-    nextBtn.onClick = [this] { page = juce::jmin ((totalSteps() - 1) / 32, pageFirst() / 32 + 1); manualUntil = juce::Time::getMillisecondCounter() + 4000; repaint(); };
+    prevBtn.onClick = [this] { pageBy (-1); };
+    nextBtn.onClick = [this] { pageBy (1); };
+    prevBtn.setTooltip ("Previous bars (hotkey: [ )");
+    nextBtn.setTooltip ("Next bars (hotkey: ] )");
+    addAndMakeVisible (followBtn);
+    addAndMakeVisible (zoomBtn);
+    toggle (followBtn, ck::phos);
+    followBtn.setTooltip ("FOLLOW: the view moves with the playhead. Off: the view stays where you put it (use < > or [ ]). Hotkey: F");
+    followBtn.onClick = [this] { setFollow (followBtn.getToggleState()); };
+    zoomBtn.setTooltip ("Zoom: show 1, 2 or 4 bars. Fewer bars = bigger steps. Hotkeys: - and =");
+    zoomBtn.onClick = [this] { setZoom (zoomSteps == 16 ? 32 : (zoomSteps == 32 ? 64 : 16)); };
+    follow = (bool) proc.apvts.state.getProperty ("kitFollow" + juce::String (d), true);
+    followBtn.setToggleState (follow, juce::dontSendNotification);
+    setZoom ((int) proc.apvts.state.getProperty ("kitZoom" + juce::String (d), 32));
     // what DRAG OUT hands over: the kit loop (WAV / MP3 / MIDI / one WAV per row) or the track itself (a loop of the
     // pattern's length from the playhead's bar, WAV / MP3 / stems). Loops are exactly the pattern's length.
     addAndMakeVisible (exportBox);
@@ -1186,17 +1200,19 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
             kn->setTooltip (juce::String (bd::rowNames[r]) + " " + full[k] + ". Double-click resets.");
         }
         {
-            std::atomic<float>* fv[] { &q.rev, &q.revSize, &q.dly, &q.dlyTime, &q.drive, &q.crush, &q.filt };
-            const double flo[] { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0 }, fhi[] { 1.0, 1.0, 1.0, (double) bd::numDlyTimes - 1, 1.0, 1.0, 1.0 };
-            const double fdef[] { 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0 };
+            std::atomic<float>* fv[] { &q.rev, &q.revSize, &q.dly, &q.dlyTime, &q.drive, &q.crush, &q.filt, &q.chop, &q.glitch };
+            const double flo[] { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0 }, fhi[] { 1.0, 1.0, 1.0, (double) bd::numDlyTimes - 1, 1.0, 1.0, 1.0, 1.0, 1.0 };
+            const double fdef[] { 0.0, 0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
             const char* ftip[] { "Reverb: how much of this row goes into its own reverb",
                                  "Reverb size: small room (left) to big hall (right), for this row only",
                                  "Delay: tempo echo amount (more = more repeats). The repeats bounce left / right.",
                                  "Delay time: 1/16, 1/8, 3/16, 1/4, 3/8 or 1/2 note",
                                  "Drive: saturation, from warm to crushed",
                                  "Crush: fewer bits and a lower sample rate (lo-fi)",
-                                 "Filter: left = low-pass (darker), right = high-pass (thinner), centre = off" };
-            for (int k = 0; k < 7; ++k)
+                                 "Filter: left = low-pass (darker), right = high-pass (thinner), centre = off",
+                                 "Chop: a tempo gate on this row. Left third = 1/8, middle = 1/16, right = 1/32. 0 = off",
+                                 "Glitch: on random 1/16 steps a tiny piece of this row repeats (sometimes backwards). More = more often, and shorter pieces. 0 = off" };
+            for (int k = 0; k < numFxKnobs; ++k)
             {
                 auto* kn = fxKnobs.add (new Knob());
                 addChildComponent (kn);
@@ -1207,6 +1223,8 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
                 if (k == 3) kn->textFromValueFunction = [] (double v) { return juce::String (bd::dlyNames[juce::jlimit (0, bd::numDlyTimes - 1, (int) std::round (v))]); };
                 if (k == 6) kn->textFromValueFunction = [] (double v) { return std::abs (v) < 0.02 ? juce::String ("OFF") : (v < 0 ? "LP " : "HP ") + juce::String ((int) std::round (std::abs (v) * 100)) + "%"; };
                 if (k == 6) { kn->detents.push_back (0.0); kn->majorDetent.push_back (true); }
+                if (k == 7) kn->textFromValueFunction = [] (double v) { return v < 0.001 ? juce::String ("OFF") : juce::String (v < 0.34 ? "1/8" : (v < 0.67 ? "1/16" : "1/32")); };
+                if (k == 8) kn->textFromValueFunction = [] (double v) { return v < 0.001 ? juce::String ("OFF") : juce::String ((int) std::round (v * 100)) + "%"; };
                 kn->setValue (fv[k]->load(), juce::dontSendNotification);
                 kn->setPopupDisplayEnabled (true, true, nullptr);
                 auto* target = fv[k];
@@ -1223,10 +1241,17 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
             b->setColour (juce::TextButton::textColourOnId, ink);
             return b;
         };
+        auto* pl = playB.add (new juce::TextButton (juce::CharPointer_UTF8 ("\xe2\x96\xb6")));
+        addAndMakeVisible (pl);
+        pl->setTriggeredOnMouseDown (true);
+        pl->setTooltip ("Play the " + juce::String (bd::rowNames[r]).toLowerCase() + " row's chosen slice (hotkey: P or Return with the mouse on the row)");
+        pl->onClick = [this, r] { playRow (r); };
         auto* m = mk (muteB, "M", rec);
+        m->setTooltip ("Mute this row (hotkey: M with the mouse on the row)");
         m->setToggleState (q.mute.load(), juce::dontSendNotification);
         m->onClick = [this, r, m] { proc.getKit (deck).rs[r].mute.store (m->getToggleState()); };
         auto* so = mk (soloB, "S", learn);
+        so->setTooltip ("Solo this row (hotkey: S with the mouse on the row)");
         so->setToggleState (q.solo.load(), juce::dontSendNotification);
         so->onClick = [this, r, so] { proc.getKit (deck).rs[r].solo.store (so->getToggleState()); };
         auto* rv = mk (revB, "\xe2\x97\x80", ck::lime);
@@ -1287,9 +1312,11 @@ KitPage::Cols KitPage::cols() const
 {
     Cols c {};
     const float W = (float) getWidth();
-    c.name = 0.f; c.hitL = 66.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 92.f; c.dice = c.hitR + 15.f; c.clr = c.dice + 22.f;
-    c.grid = c.clr + 26.f;
-    c.drag = W - 24.f; c.s = c.drag - 24.f; c.m = c.s - 22.f; c.rv = c.m - 22.f; c.knobs = c.rv - 7 * 25.f - 4.f;
+    // one cluster per row on the left: PLAY, name, < slice >, M, S, dice, clear. Then the grid, the knobs, reverse, drag.
+    c.play = 0.f; c.name = 22.f; c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
+    c.m = c.hitR + 15.f; c.s = c.m + 21.f; c.dice = c.s + 22.f; c.clr = c.dice + 21.f;
+    c.grid = c.clr + 24.f;
+    c.drag = W - 24.f; c.rv = c.drag - 23.f; c.knobs = c.rv - knobBankW - 4.f;
     c.gridW = c.knobs - 8.f - c.grid;
     return c;
 }
@@ -1297,7 +1324,7 @@ KitPage::Cols KitPage::cols() const
 juce::Rectangle<float> KitPage::cellRect (int r, int kk) const
 {
     auto c = cols();
-    const float cw = c.gridW / 32.f;
+    const float cw = c.gridW / (float) vis();
     return juce::Rectangle<float> (c.grid + kk * cw, (float) (headH + r * rowH), cw, (float) rowH).reduced (cw > 14.f ? 1.5f : 1.f, 2.5f);
 }
 
@@ -1339,19 +1366,25 @@ void KitPage::resized()
     const int y2 = 28;
     prevBtn.setBounds ((int) c.grid, y2, 22, 22);
     nextBtn.setBounds ((int) (c.grid + c.gridW) - 22, y2, 22, 22);
-    auto rb = juce::Rectangle<int> ((int) c.grid + 26, y2, (int) c.gridW - 52, 22);
-    dupBtn.setBounds (rb.removeFromRight (44).reduced (1, 0));
-    pasteBtn.setBounds (rb.removeFromRight (54).reduced (1, 0));
-    copyBtn.setBounds (rb.removeFromRight (50).reduced (1, 0));
-    rb.removeFromRight (8);
-    scanBtn.setBounds (rb.removeFromRight (62).reduced (1, 0));
-    clearBtn.setBounds (rb.removeFromRight (52).reduced (1, 0));
-    diceAllBtn.setBounds (rb.removeFromRight (70).reduced (1, 0));
-    grooveBtn.setBounds (rb.removeFromRight (64).reduced (1, 0));
-    rb.removeFromRight (6);
-    status.setBounds (rb);
+    followBtn.setBounds ((int) c.grid + 24, y2, 56, 22);
+    zoomBtn.setBounds ((int) c.grid + 82, y2, 54, 22);
     {
-        auto bank = juce::Rectangle<int> ((int) c.knobs, y2, 7 * 25, 22);
+        // the edit buttons share what is left of the line (they shrink a little on a narrow window)
+        auto rb = juce::Rectangle<int> ((int) c.grid + 140, y2, (int) c.gridW - 166, 22);
+        juce::Component* bs[] { &grooveBtn, &diceAllBtn, &clearBtn, &scanBtn, &copyBtn, &pasteBtn, &dupBtn };
+        const int want[] { 58, 66, 48, 58, 46, 50, 40 };
+        int sum = 6;
+        for (int w : want) sum += w;
+        const float f = juce::jmin (1.f, rb.getWidth() / (float) sum);
+        for (int i = 0; i < 7; ++i)
+        {
+            if (i == 4) rb.removeFromLeft ((int) (6 * f));
+            bs[i]->setBounds (rb.removeFromLeft ((int) (want[i] * f)).reduced (1, 0));
+        }
+    }
+    status.setBounds (4, y2, (int) c.grid - 30, 22);   // left of the grid: PLAYING / EDIT / NEXT
+    {
+        auto bank = juce::Rectangle<int> ((int) c.knobs, y2, (int) knobBankW, 22);
         toneBtn.setBounds (bank.removeFromLeft (58).reduced (1, 0));
         fxBtn.setBounds (bank.removeFromLeft (46).reduced (1, 0));
         bandsBtn.setBounds (bank.reduced (1, 0));
@@ -1360,7 +1393,10 @@ void KitPage::resized()
     {
         auto rr = rowRect (r);
         const int y = (int) rr.getY(), rh = (int) rr.getHeight();
-        for (int k = 0; k < 7; ++k) { knobs[r * 7 + k]->setBounds ((int) c.knobs + k * 25, y, 25, rh); fxKnobs[r * 7 + k]->setBounds ((int) c.knobs + k * 25, y, 25, rh); }
+        const float tw = knobBankW / 7.f, fw = knobBankW / numFxKnobs;
+        for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setBounds ((int) (c.knobs + k * tw), y, (int) tw, rh);
+        for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setBounds ((int) (c.knobs + k * fw), y, (int) fw, rh);
+        playB[r]->setBounds ((int) c.play + 1, y + 2, 20, rh - 4);
         muteB[r]->setBounds ((int) c.m, y + 2, 20, rh - 4);
         revB[r]->setBounds ((int) c.rv, y + 2, 20, rh - 4);
         soloB[r]->setBounds ((int) c.s, y + 2, 20, rh - 4);
@@ -1382,7 +1418,7 @@ void KitPage::setView (bool pads)
     padView = pads;
     proc.apvts.state.setProperty ("kitPads" + juce::String (deck), pads, nullptr);
     for (auto* ctl : std::initializer_list<juce::Component*> { &recBtn, &nrBtn, &nrCombo, &fullBtn, &eraseBtn, &learnBtn }) ctl->setVisible (pads);
-    for (auto* ctl : std::initializer_list<juce::Component*> { &velBtn, &hitBtn, &selBtn, &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn })
+    for (auto* ctl : std::initializer_list<juce::Component*> { &velBtn, &hitBtn, &selBtn, &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &followBtn, &zoomBtn })
         ctl->setVisible (! pads);
     stepsBtn.setToggleState (! pads, juce::dontSendNotification);
     padsBtn.setToggleState (pads, juce::dontSendNotification);
@@ -1392,18 +1428,62 @@ void KitPage::setView (bool pads)
 int KitPage::pageFirst() const
 {
     const int total = totalSteps();
-    const int pages = juce::jmax (1, (total + 31) / 32);
+    const int vs = vis();
+    const int pages = juce::jmax (1, (total + vs - 1) / vs);
     auto& kit = proc.getKit (deck);
     const int ps = kit.uiStep.load();
-    if (ps >= 0 && kit.uiPat.load() == kit.editPat.load() && juce::Time::getMillisecondCounter() > manualUntil && drag == Drag::none)
-        return juce::jlimit (0, pages - 1, ps / 32) * 32;
-    return juce::jlimit (0, pages - 1, page) * 32;
+    if (follow && ps >= 0 && kit.uiPat.load() == kit.editPat.load() && juce::Time::getMillisecondCounter() > manualUntil && drag == Drag::none)
+        return juce::jlimit (0, pages - 1, ps / vs) * vs;
+    return juce::jlimit (0, pages - 1, page) * vs;
 }
 
 int KitPage::stepAt (float x) const
 {
     auto c = cols();
-    return pageFirst() + (int) std::floor ((x - c.grid) / (c.gridW / 32.f));
+    return pageFirst() + (int) std::floor ((x - c.grid) / (c.gridW / (float) vis()));
+}
+
+void KitPage::setZoom (int steps)
+{
+    const int first = pageFirst();
+    zoomSteps = steps <= 16 ? 16 : (steps <= 32 ? 32 : 64);
+    page = first / zoomSteps;
+    proc.apvts.state.setProperty ("kitZoom" + juce::String (deck), zoomSteps, nullptr);
+    zoomBtn.setButtonText (zoomSteps == 16 ? "1 BAR" : (zoomSteps == 32 ? "2 BARS" : "4 BARS"));
+    repaint();
+}
+
+void KitPage::setFollow (bool on)
+{
+    page = pageFirst() / vis();   // the view stays where it is
+    follow = on;
+    proc.apvts.state.setProperty ("kitFollow" + juce::String (deck), on, nullptr);
+    followBtn.setToggleState (on, juce::dontSendNotification);
+    repaint();
+}
+
+void KitPage::pageBy (int delta)
+{
+    const int pages = juce::jmax (1, (totalSteps() + vis() - 1) / vis());
+    page = juce::jlimit (0, pages - 1, pageFirst() / vis() + delta);
+    manualUntil = juce::Time::getMillisecondCounter() + 4000;
+    repaint();
+}
+
+int KitPage::hoverRow() const
+{
+    const auto p = getMouseXYRelative();
+    if (! isMouseOver (true) || p.y < headH) return -1;
+    const int r = (p.y - headH) / rowH;
+    return r >= 0 && r < bd::numRows ? r : -1;
+}
+
+void KitPage::playRow (int r)
+{
+    auto& kit = proc.getKit (deck);
+    auto k = kit.getKitForGui();
+    if (k == nullptr || k->rows[r].empty()) return;
+    proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, r * 256 + juce::jlimit (0, (int) k->rows[r].size() - 1, kit.rs[r].sel.load()));
 }
 
 void KitPage::audition (int row, int hit)
@@ -1517,7 +1597,7 @@ void KitPage::copySel()
             clip.hit[(size_t) (r * clip.steps + s)] = kit.hitAt (p, selR0 + r, selS0 + s);
             clip.vel[(size_t) (r * clip.steps + s)] = kit.rawAt (p, selR0 + r, selS0 + s);
         }
-    cursorSt = selS1 + 1;
+    cursorSt = (selS1 + 1) % juce::jmax (1, totalSteps());   // past the end: the paste point wraps to the start
     cursorR = selR0;
     repaint();
 }
@@ -1531,15 +1611,15 @@ void KitPage::pasteAt (int step, int row)
     for (int r = 0; r < clip.rows; ++r)
         for (int s = 0; s < clip.steps; ++s)
         {
-            const int rr = r0 + r, ss = step + s;
+            const int rr = r0 + r, ss = total > 0 ? (step + s) % total : -1;   // a paste past the end wraps round to bar 1
             if (rr < 0 || rr >= bd::numRows || ss < 0 || ss >= total) continue;
             kit.setStep (p, rr, ss, clip.hit[(size_t) (r * clip.steps + s)], clip.vel[(size_t) (r * clip.steps + s)]);
         }
     hasSel = true;
     selR0 = juce::jlimit (0, bd::numRows - 1, r0); selR1 = juce::jlimit (0, bd::numRows - 1, r0 + clip.rows - 1);
     selS0 = juce::jlimit (0, total - 1, step); selS1 = juce::jlimit (0, total - 1, step + clip.steps - 1);
-    cursorSt = juce::jmin (total - 1, step + clip.steps);
-    if (selS0 < pageFirst() || selS0 >= pageFirst() + 32) { page = selS0 / 32; manualUntil = juce::Time::getMillisecondCounter() + 4000; }
+    cursorSt = (step + clip.steps) % juce::jmax (1, total);
+    if (selS0 < pageFirst() || selS0 >= pageFirst() + vis()) { page = selS0 / vis(); manualUntil = juce::Time::getMillisecondCounter() + 4000; }
     repaint();
 }
 
@@ -1563,13 +1643,42 @@ void KitPage::deleteSel()
 
 bool KitPage::keyPressed (const juce::KeyPress& key)
 {
-    const bool cmd = key.getModifiers().isCommandDown();
+    if (padView) return false;
+    const bool cmd = key.getModifiers().isCommandDown(), shift = key.getModifiers().isShiftDown();
     const int kc = key.getKeyCode();
     if (cmd && (kc == 'C' || kc == 'c')) { copySel(); return true; }
+    if (cmd && (kc == 'X' || kc == 'x')) { if (hasSel) { copySel(); deleteSel(); } return true; }
     if (cmd && (kc == 'V' || kc == 'v')) { pasteAt (cursorSt, cursorR); return true; }
     if (cmd && (kc == 'D' || kc == 'd')) { duplicateSel(); return true; }
     if (hasSel && (kc == juce::KeyPress::deleteKey || kc == juce::KeyPress::backspaceKey)) { deleteSel(); return true; }
     if (hasSel && kc == juce::KeyPress::escapeKey) { hasSel = false; repaint(); return true; }
+    if (cmd || key.getModifiers().isAltDown() || key.getModifiers().isCtrlDown()) return false;
+    // view keys (never laptop-play keys): [ ] page, - = zoom
+    const auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
+    if (ch == '[') { pageBy (-1); return true; }
+    if (ch == ']') { pageBy (1); return true; }
+    if (ch == '-' || ch == '_') { setZoom (zoomSteps * 2); return true; }
+    if (ch == '=' || ch == '+') { setZoom (zoomSteps / 2); return true; }
+    // the row under the mouse: arrows change its slice, Return plays it
+    const int hr = hoverRow();
+    if (hr >= 0 && (kc == juce::KeyPress::leftKey || kc == juce::KeyPress::rightKey))
+    {
+        const int dlt = kc == juce::KeyPress::leftKey ? -1 : 1;
+        if (hasSel && hr >= selR0 && hr <= selR1) nudgeHits (hr, dlt);
+        else setSel (hr, proc.getKit (deck).rs[hr].sel.load() + dlt, true);
+        return true;
+    }
+    if (hr >= 0 && kc == juce::KeyPress::returnKey) { playRow (hr); return true; }
+    // letter keys: plain when the laptop KEYS are off; with Shift while they play the decks
+    if (laptopKeysOn != nullptr && laptopKeysOn() && ! shift) return false;
+    if (ch == 'f') { setFollow (! follow); return true; }
+    if (hr >= 0)
+    {
+        auto& q = proc.getKit (deck).rs[hr];
+        if (ch == 'm') { q.mute.store (! q.mute.load()); muteB[hr]->setToggleState (q.mute.load(), juce::dontSendNotification); repaint(); return true; }
+        if (ch == 's') { q.solo.store (! q.solo.load()); soloB[hr]->setToggleState (q.solo.load(), juce::dontSendNotification); repaint(); return true; }
+        if (ch == 'p') { playRow (hr); return true; }
+    }
     return false;
 }
 
@@ -1596,10 +1705,17 @@ void KitPage::tick()
         for (auto& r : k->rows) { rows += r.empty() ? 0 : 1; hits += (int) r.size(); }
         t = juce::String (k->fromStems ? "FROM STEMS" : "FROM MIX") + "  " + juce::String (rows) + " ROWS / " + juce::String (hits) + " HITS";
     }
+    if (! padView)
+    {
+        const int total = totalSteps(), first = pageFirst(), bars = juce::jmax (1, total / bd::stepsPerBar);
+        const int b0 = first / bd::stepsPerBar + 1, b1 = juce::jmin (bars, (first + vis()) / bd::stepsPerBar);
+        t = (b1 > b0 ? "BARS " + juce::String (b0) + "-" + juce::String (b1) : "BAR " + juce::String (b0)) + "/" + juce::String (bars)
+            + (follow ? "  " : " HOLD  ") + t;
+    }
     status.setText (t, juce::dontSendNotification);
     if (drag == Drag::none && dragInfo.isNotEmpty() && ! isMouseOver (true)) dragInfo.clear();
     const int first = pageFirst();
-    page = first / 32;
+    page = first / vis();
     if (lenCombo.getSelectedId() != kit.lenIdx[kit.editPat.load()].load() + 1)
         lenCombo.setSelectedId (kit.lenIdx[kit.editPat.load()].load() + 1, juce::dontSendNotification);
     if (nrCombo.getSelectedId() != kit.nrRate.load() + 1) nrCombo.setSelectedId (kit.nrRate.load() + 1, juce::dontSendNotification);
@@ -1619,10 +1735,10 @@ void KitPage::tick()
             auto* kn = knobs[r * 7 + kk];
             if (! kn->isMouseButtonDown() && std::abs (kn->getValue() - vals[kk]->load()) > 1e-4) kn->setValue (vals[kk]->load(), juce::dontSendNotification);
         }
-        std::atomic<float>* fv[] { &q.rev, &q.revSize, &q.dly, &q.dlyTime, &q.drive, &q.crush, &q.filt };
-        for (int kk = 0; kk < 7; ++kk)
+        std::atomic<float>* fv[] { &q.rev, &q.revSize, &q.dly, &q.dlyTime, &q.drive, &q.crush, &q.filt, &q.chop, &q.glitch };
+        for (int kk = 0; kk < numFxKnobs; ++kk)
         {
-            auto* kn = fxKnobs[r * 7 + kk];
+            auto* kn = fxKnobs[r * numFxKnobs + kk];
             if (! kn->isMouseButtonDown() && std::abs (kn->getValue() - fv[kk]->load()) > 1e-4) kn->setValue (fv[kk]->load(), juce::dontSendNotification);
         }
         muteB[r]->setToggleState (q.mute.load(), juce::dontSendNotification);
@@ -1630,11 +1746,14 @@ void KitPage::tick()
         revB[r]->setToggleState (q.backward.load(), juce::dontSendNotification);
         if (r == 0) bandsBtn.setToggleState (kit.bands.load(), juce::dontSendNotification);
         const bool has = k != nullptr && ! k->rows[r].empty();
-        for (int kk = 0; kk < 7; ++kk) { knobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f); fxKnobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f); }
+        for (int kk = 0; kk < 7; ++kk) knobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f);
+        for (int kk = 0; kk < numFxKnobs; ++kk) fxKnobs[r * numFxKnobs + kk]->setAlpha (has ? 1.f : 0.3f);
+        playB[r]->setEnabled (has);
         diceB[r]->setEnabled (has);
     }
-    prevBtn.setEnabled (totalSteps() > 32);
-    nextBtn.setEnabled (totalSteps() > 32);
+    prevBtn.setEnabled (totalSteps() > vis());
+    nextBtn.setEnabled (totalSteps() > vis());
+    followBtn.setToggleState (follow, juce::dontSendNotification);
     copyBtn.setEnabled (hasSel);
     dupBtn.setEnabled (hasSel);
     pasteBtn.setEnabled (clip.rows > 0);
@@ -1648,10 +1767,11 @@ void KitPage::paint (juce::Graphics& g)
     auto c = cols();
     const bool on = proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f;
     const int ep = kit.editPat.load();
-    const int total = totalSteps(), first = pageFirst(), count = juce::jmin (32, total - first);
+    const int vs = vis();
+    const int total = totalSteps(), first = pageFirst(), count = juce::jmin (vs, total - first);
     const bool showHead = kit.uiPat.load() == ep;
     const int playing = showHead ? kit.uiStep.load() : -1;
-    const float cw = c.gridW / 32.f;
+    const float cw = c.gridW / (float) vs;
     const auto now = juce::Time::getMillisecondCounter();
 
     // pattern buttons A-D: filled = editing, glow = playing, blinking = cued next, bar = has notes, xN = chain count
@@ -1683,9 +1803,10 @@ void KitPage::paint (juce::Graphics& g)
     if (! padView)
     {
         const int bars = total / bd::stepsPerBar;
-        juce::String rd = "BARS " + juce::String (first / bd::stepsPerBar + 1) + "-" + juce::String (juce::jmin (bars, first / bd::stepsPerBar + 2))
-                        + " / " + juce::String (bars);
-        g.drawText (rd, juce::Rectangle<float> (c.hitL, ly - 2.f, c.grid - c.hitL - 4.f, 11.f), juce::Justification::centredRight);
+        const int b0 = first / bd::stepsPerBar + 1, b1 = juce::jmin (bars, (first + vs) / bd::stepsPerBar);
+        juce::String rd = (b1 > b0 ? "BARS " + juce::String (b0) + "-" + juce::String (b1) : "BAR " + juce::String (b0)) + " / " + juce::String (bars)
+                        + (follow ? "" : "  HOLD");
+        juce::ignoreUnused (rd);   // the bar readout is in the status line (left of the grid)
         auto strip = juce::Rectangle<float> (c.grid, ly, c.gridW, 6.f);
         g.setColour (ck::inkC); g.fillRect (strip);
         g.setColour (col.withAlpha (0.5f));
@@ -1693,8 +1814,13 @@ void KitPage::paint (juce::Graphics& g)
         if (playing >= 0) { g.setColour (ck::paper); g.fillRect (strip.getX() + strip.getWidth() * playing / (float) total, strip.getY() - 1.f, 2.f, strip.getHeight() + 2.f); }
     }
     g.setColour (ck::stencil);
-    for (int kk = 0; kk < 7; ++kk) g.drawText ((fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (c.knobs + kk * 25.f, ly - 2.f, 25.f, 11.f), juce::Justification::centred);
+    {
+        const int nk = fxBank ? numFxKnobs : 7;
+        const float kw = knobBankW / nk;
+        for (int kk = 0; kk < nk; ++kk) g.drawText ((fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (c.knobs + kk * kw, ly - 2.f, kw, 11.f), juce::Justification::centred);
+    }
     g.drawText ("REV", juce::Rectangle<float> (c.rv - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
+    g.drawText ("PLAY", juce::Rectangle<float> (c.play, ly - 2.f, 30.f, 11.f), juce::Justification::centredLeft);
     g.drawText ("M", juce::Rectangle<float> (c.m, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
     g.drawText ("S", juce::Rectangle<float> (c.s, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
     g.drawText ("HIT", juce::Rectangle<float> (c.hitL, ly - 2.f, 60.f, 11.f), juce::Justification::centredLeft);
@@ -1710,7 +1836,7 @@ void KitPage::paint (juce::Graphics& g)
         if (r % 2 == 0) { g.setColour (ck::inkC.withAlpha (0.25f)); g.fillRect (rr); }
         // name + level
         const float lvl = juce::jlimit (0.f, 1.f, kit.uiRowLevel[r].load() * 1.6f);
-        auto nm = juce::Rectangle<float> (c.name + 2.f, rr.getY() + 2.f, c.hitL - 6.f, rr.getHeight() - 4.f);
+        auto nm = juce::Rectangle<float> (c.name + 2.f, rr.getY() + 2.f, c.hitL - c.name - 5.f, rr.getHeight() - 4.f);
         g.setColour (ck::inkC); g.fillRoundedRectangle (nm, 3.f);
         if (lvl > 0.02f && audible) ck::glowRect (g, nm.withWidth (nm.getWidth() * lvl), rc, 0.5f * lvl + 0.2f);
         g.setColour (has ? (audible ? rc : rc.withAlpha (0.45f)) : ck::stencil.withAlpha (0.35f));
@@ -1740,7 +1866,7 @@ void KitPage::paint (juce::Graphics& g)
         }
         if (padView) continue;
         // steps: brightness = velocity, the number = which hit plays
-        for (int kk = 0; kk < 32; ++kk)
+        for (int kk = 0; kk < vs; ++kk)
         {
             const int st = first + kk;
             auto cell = cellRect (r, kk);
@@ -1775,7 +1901,7 @@ void KitPage::paint (juce::Graphics& g)
                 if (has && k->rows[r].size() > 1)
                 {
                     g.setColour (ck::inkC);
-                    g.setFont (ck::mono (juce::jlimit (7.f, 10.f, cw * 0.5f)));
+                    g.setFont (ck::mono (juce::jlimit (7.f, 13.f, cw * 0.5f)));
                     g.drawText (juce::String (v), cell.withTrimmedBottom (2.f), juce::Justification::centred);
                 }
             }
@@ -1795,11 +1921,13 @@ void KitPage::paint (juce::Graphics& g)
     if (! padView)
     {
         // the cursor (paste point) and the selection box
-        if (cursorSt >= first && cursorSt < first + 32)
+        if (cursorSt >= first && cursorSt < first + vs)
         {
+            // the paste point: an orange line, and a marker on the row a one-row paste goes to
             auto cr = cellRect (cursorR, cursorSt - first);
-            g.setColour (ck::orange.withAlpha (0.7f));
-            g.fillRect (cr.getX() - 1.f, (float) headH, 1.5f, (float) (bd::numRows * rowH));
+            g.setColour (ck::orange.withAlpha (0.85f));
+            g.fillRect (cr.getX() - 1.5f, (float) headH, 2.f, (float) (bd::numRows * rowH));
+            g.drawRect (cr.expanded (1.f), 1.5f);
         }
         if (hasSel)
         {
@@ -1812,7 +1940,7 @@ void KitPage::paint (juce::Graphics& g)
                 ck::brackets (g, sr.expanded (1.f), 5.f, 1.6f);
             }
         }
-        if (dragInfo.isNotEmpty() && cellR >= 0 && cellSt >= first && cellSt < first + 32)
+        if (dragInfo.isNotEmpty() && cellR >= 0 && cellSt >= first && cellSt < first + vs)
         {
             auto cr = cellRect (cellR, cellSt - first);
             auto tip = juce::Rectangle<float> (cr.getCentreX() - 40.f, cr.getY() - 18.f, 80.f, 15.f);
@@ -1930,8 +2058,8 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     // < > : with a box over this row, its steps change hit; without, the hit for new steps changes
     const bool boxOnRow = hasSel && r >= selR0 && r <= selR1;
     if (p.x >= c.hitL && p.x < c.hitName) { if (boxOnRow) nudgeHits (r, -1); else setSel (r, kit.rs[r].sel.load() - 1, auditionOn()); return; }
-    if (p.x >= c.hitR && p.x < c.dice) { if (boxOnRow) nudgeHits (r, 1); else setSel (r, kit.rs[r].sel.load() + 1, auditionOn()); return; }
-    if (p.x < c.hitR) { if (has) setSel (r, kit.rs[r].sel.load(), true); return; }   // name / hit: hear it
+    if (p.x >= c.hitR && p.x < c.hitR + 14.f) { if (boxOnRow) nudgeHits (r, 1); else setSel (r, kit.rs[r].sel.load() + 1, auditionOn()); return; }
+    if (p.x >= c.name && p.x < c.hitR) { if (has) setSel (r, kit.rs[r].sel.load(), true); return; }   // name / hit: hear it
     if (padView || p.x < c.grid || p.x >= c.grid + c.gridW) return;
     const int st = stepAt (p.x);
     if (st < 0 || st >= totalSteps()) return;
@@ -1985,7 +2113,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     if (drag == Drag::marquee)
     {
         const int r = juce::jlimit (0, bd::numRows - 1, (int) ((e.position.y - headH) / rowH));
-        const int st = juce::jlimit (pageFirst(), juce::jmin (total - 1, pageFirst() + 31), stepAt (juce::jlimit (c.grid, c.grid + c.gridW - 1.f, e.position.x)));
+        const int st = juce::jlimit (pageFirst(), juce::jmin (total - 1, pageFirst() + vis() - 1), stepAt (juce::jlimit (c.grid, c.grid + c.gridW - 1.f, e.position.x)));
         selR0 = juce::jmin (anchorR, r); selR1 = juce::jmax (anchorR, r);
         selS0 = juce::jmin (anchorS, st); selS1 = juce::jmax (anchorS, st);
         repaint();
@@ -3625,6 +3753,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     virtBtn.setToggleState (proc.getExternalIO().isEnabled(), juce::dontSendNotification);
     virtBtn.onClick = [this] { proc.setExternalIOEnabled (virtBtn.getToggleState()); };
     setupBtn.onClick = [this] { openAudioSetup(); };
+    KitPage::laptopKeysOn = [this] { return keysOn(); };
     folderBtn.onClick = [this] { showFilesMenu(); };
     saveBtn.onClick = [this] { saveProgress (juce::ModifierKeys::currentModifiers.isShiftDown()); };
     saveBtn.setTooltip ("Save progress: writes this session (all decks, kits, patterns, settings) now. Cmd+S. Shift+click or Shift+Cmd+S = Save as. It also saves by itself each minute and on close.");
@@ -3698,6 +3827,7 @@ MeltdeckEditor::~MeltdeckEditor()
 {
     stopTimer();
     proc.autosave();   // the session is kept when the window closes
+    KitPage::laptopKeysOn = nullptr;
     removeMouseListener (this);
     setLookAndFeel (nullptr);
 }
@@ -4300,6 +4430,11 @@ bool MeltdeckEditor::keyPressed (const juce::KeyPress& key)
         saveProgress (key.getModifiers().isShiftDown());
         return true;
     }
+    // the open kit grid gets its hotkeys (Cmd+C / X / V / D, Delete, [ ] - = F M S P, arrows) also when it has no
+    // keyboard focus: always for Cmd keys, else while the mouse is over it
+    if (auto* kp = strips[stackFocus]->getKitPage(); kp != nullptr && ! kp->showsPads() && ! kp->hasKeyboardFocus (true)
+        && (key.getModifiers().isCommandDown() || kp->isMouseOver (true)))
+        if (kp->keyPressed (key)) return true;
     if (! keysOn()) return false;
     const auto mods = key.getModifiers();
     if (mods.isCommandDown() || mods.isCtrlDown() || mods.isAltDown()) return false;   // leave shortcuts alone

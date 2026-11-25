@@ -801,6 +801,56 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
         }
         for (int i = 0; i < n; ++i) for (auto& f : flt) { sL[i] = f.process (sL[i], 0); sR[i] = f.process (sR[i], 1); }
     }
+    // GLITCH: on some 1/16 steps (more with the knob) a tiny piece just played repeats for the step, sometimes backwards
+    const float fChop = rs.chop.load(), fGlt = rs.glitch.load();
+    if (fGlt > 0.001f && ! gRingL.empty() && bps > 0.0)
+    {
+        const int rl = (int) gRingL.size();
+        const double spSt = 0.25 / bps;   // samples per 1/16
+        for (int i = 0; i < n; ++i)
+        {
+            gRingL[(size_t) gW] = sL[i]; gRingR[(size_t) gW] = sR[i];
+            const long long s16 = (long long) std::floor ((beat0 + i * bps) * 4.0 + 1.0e-9);
+            if (s16 != gLast16)
+            {
+                gLast16 = s16;
+                gOn = gRnd.nextFloat() < 0.15f + 0.6f * fGlt;
+                if (gOn)
+                {
+                    const double div[] { 2.0, 4.0, 8.0 };   // a 1/32, 1/64 or 1/128 note piece
+                    gLen = juce::jlimit (64, rl / 2, (int) (spSt / div[gRnd.nextInt (fGlt > 0.6f ? 3 : 2)]));
+                    gStart = (gW - gLen + rl) % rl;
+                    gRev = gRnd.nextFloat() < 0.3f;
+                    gPos = 0;
+                }
+            }
+            if (gOn && gLen > 0)
+            {
+                const int off = gRev ? gLen - 1 - gPos : gPos;
+                const int ri = (gStart + off) % rl;
+                const int edge = juce::jmin (gPos, gLen - 1 - gPos);
+                const float e = edge < 32 ? (float) edge / 32.f : 1.f;   // short fades at each repeat: no clicks
+                sL[i] = gRingL[(size_t) ri] * e; sR[i] = gRingR[(size_t) ri] * e;
+                gPos = (gPos + 1) % gLen;
+            }
+            gW = (gW + 1) % rl;
+        }
+    }
+    else gLast16 = LLONG_MIN;
+    // CHOP: a tempo gate, half of each 1/8, 1/16 or 1/32 is open (the knob picks the rate), 2 ms ramps
+    if (fChop > 0.001f && bps > 0.0)
+    {
+        const double rate = fChop < 0.34f ? 2.0 : (fChop < 0.67f ? 4.0 : 8.0);   // gates per beat
+        const float k = (float) (1.0 - std::exp (-1.0 / (0.002 * outRate)));
+        for (int i = 0; i < n; ++i)
+        {
+            const double ph = (beat0 + i * bps) * rate;
+            const float target = ph - std::floor (ph) < 0.5 ? 1.f : 0.f;
+            chopG += (target - chopG) * k;
+            sL[i] *= chopG; sR[i] *= chopG;
+        }
+    }
+    else chopG = 1.f;
     if (sends && (int) wetL.size() >= n && ! dlL.empty())
     {
         for (int i = 0; i < n; ++i) { wetL[i] = 0.f; wetR[i] = 0.f; }
@@ -884,6 +934,9 @@ void RowEngine::prepareFx (double outRate, int maxBlock)
     dlW = 0;
     wetL.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     wetR.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
+    gRingL.assign ((size_t) juce::jmax (256, (int) outRate), 0.f);
+    gRingR.assign ((size_t) juce::jmax (256, (int) outRate), 0.f);
+    gW = 0; gOn = false; gLast16 = LLONG_MIN; chopG = 1.f;
     tail = 0;
 }
 
@@ -910,7 +963,7 @@ void KitPlayer::resetAll()
     for (auto& q : rs)
     {
         q.vol = 1.f; q.pitch = 0.f; q.attack = 0.f; q.sustain = susNatural; q.low = q.mid = q.high = 0.f;
-        q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f;
+        q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f; q.chop = 0.f; q.glitch = 0.f;
         q.mute = false; q.solo = false; q.backward = false; q.sel = 0;
     }
     bands.store (true);
@@ -1210,6 +1263,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
     {
         const float rg = rowGain (r, anySolo);
         rows[r].bandOn = bands.load();
+        rows[r].beat0 = ctx.beatPos; rows[r].bps = ctx.beatsPerSample;
         rows[r].render (*kit, r, rs[r], L, R, n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
         uiRowLevel[r].store (rows[r].level);
     }
@@ -1255,7 +1309,8 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
                 if (((rowMask >> r) & 1) == 0) continue;
                 const float g = rowGain (r, anySolo);
                 eng[(size_t) r].bandOn = bands.load();
-        eng[(size_t) r].render (*k, r, rs[r], tmp.getWritePointer (0), tmp.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());
+                eng[(size_t) r].beat0 = pos / spStep * 0.25; eng[(size_t) r].bps = 0.25 / spStep;
+                eng[(size_t) r].render (*k, r, rs[r], tmp.getWritePointer (0), tmp.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());
             }
             if (pass == 1) { out.copyFrom (0, pos, tmp, 0, 0, n); out.copyFrom (1, pos, tmp, 1, 0, n); }
         }

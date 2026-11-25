@@ -85,6 +85,8 @@ struct RowSettings
     std::atomic<float> vol { 1.f }, pitch { 0.f }, attack { 0.f }, sustain { susNatural }, low { 0.f }, mid { 0.f }, high { 0.f };
     // row FX: reverb (amount, size), tempo delay (amount, time index), drive, crush, filter (-1 low-pass .. +1 high-pass)
     std::atomic<float> rev { 0.f }, revSize { 0.5f }, dly { 0.f }, dlyTime { 1.f }, drive { 0.f }, crush { 0.f }, filt { 0.f };
+    // row CHOP (a tempo gate: 1/8 .. 1/32) and GLITCH (on random 1/16 steps, a tiny piece repeats, sometimes backwards)
+    std::atomic<float> chop { 0.f }, glitch { 0.f };
     std::atomic<bool> mute { false }, solo { false }, backward { false };   // backward: the row's slices play reversed
     std::atomic<int> sel { 0 };   // hit the GUI paints with
 };
@@ -122,6 +124,14 @@ struct RowEngine
     float crushHold[2] {}, crushPhase = 0.f;
     std::vector<float> wetL, wetR;
     int tail = 0;                              // samples the FX still ring after the last voice
+    // CHOP / GLITCH run on the beat clock: the beat at sample 0 of this block, and beats per sample
+    double beat0 = 0.0, bps = 0.0;
+    std::vector<float> gRingL, gRingR;
+    int gW = 0, gLen = 0, gStart = 0, gPos = 0;
+    long long gLast16 = LLONG_MIN;
+    bool gOn = false, gRev = false;
+    float chopG = 1.f;
+    juce::Random gRnd { 7 };
     int stopLeft = -1, stopLen = 0;            // pause: the FX ring this many more samples, then fade out and clear
     void prepareFx (double outRate, int maxBlock);
     // pause: the slices fade in ~5 ms, the FX ring on for fxSamples (1/8 note) and fade out

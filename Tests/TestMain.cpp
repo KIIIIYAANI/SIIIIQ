@@ -1141,6 +1141,36 @@ int main (int argc, char** argv)
                 std::vector<int> hit2 { 1 | (100 << 8) };
                 eng.render (*k, kr, rsx, L.data(), R.data(), 256, 44100.0, 5512.5, 1.f, 1.f, at, hit2, sl.data(), sr2.data());
                 check (inRelease && ! eng.v[0].active && eng.v[1].active, "the next slice on a row cuts the one before it (also mid-release)");
+                // row CHOP: a 1/32 gate, the closed halves are near silent. Row GLITCH: the row changes, stays sane
+                const double bpm = 120.0, sr = 44100.0, sp16 = 0.25 * 60.0 / bpm * sr;
+                const int D = kit.editPat.load();
+                std::vector<int> keepHit, keepVel;
+                for (int st = 0; st < bd::maxSteps; ++st) { keepHit.push_back (kit.hitAt (D, kr, st)); keepVel.push_back (kit.rawAt (D, kr, st)); }
+                kit.clearRow (kr, D);
+                for (int st = 0; st < kit.patSteps (D); st += 4) kit.setStep (D, kr, st, 1, 110);
+                kit.rs[kr].sustain.store (1.f);   // held: a long sound for the gate to cut
+                juce::AudioBuffer<float> dry, chopped, glitched;
+                kit.renderOffline (1 << kr, D, bpm, sr, dry);
+                kit.rs[kr].chop.store (1.f);
+                kit.renderOffline (1 << kr, D, bpm, sr, chopped);
+                kit.rs[kr].chop.store (0.f);
+                kit.rs[kr].glitch.store (1.f);
+                kit.renderOffline (1 << kr, D, bpm, sr, glitched);
+                kit.rs[kr].glitch.store (0.f);
+                kit.rs[kr].sustain.store (bd::susNatural);
+                for (int st = 0; st < bd::maxSteps; ++st) kit.setStep (D, kr, st, keepHit[(size_t) st], keepVel[(size_t) st]);
+                double eOpen = 0, eClosed = 0, eDry = 0, diff = 0, eG = 0;
+                const double per = sp16 / 2.0;   // one 1/32 gate cycle
+                for (int i = 0; i < chopped.getNumSamples(); ++i)
+                {
+                    const double ph = std::fmod (i / per, 1.0);
+                    const double x = chopped.getSample (0, i), y = dry.getSample (0, i), z = glitched.getSample (0, i);
+                    if (ph > 0.1 && ph < 0.4) eOpen += x * x;
+                    if (ph > 0.6 && ph < 0.9) eClosed += x * x;
+                    eDry += y * y; eG += z * z; diff += (z - y) * (z - y);
+                }
+                check (eOpen > 1e-6 && eClosed < eOpen * 0.03, "row CHOP gates the row on 1/32 notes (closed / open " + juce::String (eClosed / juce::jmax (1e-12, eOpen), 4) + ")");
+                check (std::isfinite (eG) && eG > eDry * 0.05 && diff > eDry * 0.05, "row GLITCH repeats bits of the row (change " + juce::String (diff / juce::jmax (1e-12, eDry), 3) + ")");
             }
         }
         {
@@ -1513,6 +1543,84 @@ int main (int argc, char** argv)
         juce::FileOutputStream os (out);
         juce::PNGImageFormat().writeImageToStream (img, os);
         check (out.existsAsFile(), juce::String ("UI snapshot (") + skinNames[sk] + ") " + out.getFileName());
+        if (sk == 0)
+        {
+            // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
+            std::function<ui::KitPage* (juce::Component*)> findKp = [&] (juce::Component* c) -> ui::KitPage*
+            {
+                if (auto* kp = dynamic_cast<ui::KitPage*> (c); kp != nullptr && kp->isVisible() && kp->getWidth() > 0) return kp;
+                for (auto* ch : c->getChildren()) if (ch->isVisible()) if (auto* r = findKp (ch)) return r;
+                return nullptr;
+            };
+            auto* kp = findKp (ed.get());
+            auto& kt = proc.getKit (0);
+            const int ep = kt.editPat.load();
+            if (kp != nullptr && kt.patSteps (ep) >= 64)
+            {
+                auto src = juce::Desktop::getInstance().getMainMouseSource();
+                const float grid = 22.f + 56.f + 14.f + 80.f + 15.f + 21.f + 22.f + 21.f + 24.f;
+                const float gridW = (kp->getWidth() - 24.f - 23.f - 9 * 23.f - 4.f) - 8.f - grid;
+                auto at = [&] (int r, int k) { return juce::Point<float> (grid + (k + 0.5f) * gridW / 32.f, (float) (ui::KitPage::headH + r * ui::KitPage::rowH + ui::KitPage::rowH / 2)); };
+                auto ev = [&] (juce::Point<float> p, juce::Point<float> down, juce::ModifierKeys m, bool dragged)
+                { return juce::MouseEvent (src, p, m, 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), 1, dragged); };
+                auto btn = [&] (const juce::String& t) { for (auto* ch : kp->getChildren()) if (auto* b = dynamic_cast<juce::TextButton*> (ch); b != nullptr && b->getButtonText() == t) return b; return (juce::TextButton*) nullptr; };
+                const auto shift = juce::ModifierKeys (juce::ModifierKeys::shiftModifier | juce::ModifierKeys::leftButtonModifier);
+                const auto plain = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
+                std::vector<int> before;
+                for (int r = 0; r < 4; ++r) for (int st = 0; st < 32; ++st) before.push_back (kt.hitAt (ep, r, st));
+                // the page the view shows now (it may follow the playhead): go to bars 1-2 first
+                if (auto* pb = btn ("<")) pb->onClick();
+                pump (50);
+                kp->mouseDown (ev (at (0, 0), at (0, 0), shift, false));
+                kp->mouseDrag (ev (at (3, 31), at (0, 0), shift, true));
+                kp->mouseUp (ev (at (3, 31), at (0, 0), shift, true));
+                kp->keyPressed (juce::KeyPress ('c', juce::ModifierKeys::commandModifier, 0));
+                if (auto* nb = btn (">")) nb->onClick();
+                pump (50);
+                kp->mouseDown (ev (at (0, 0), at (0, 0), shift, false));
+                kp->mouseUp (ev (at (0, 0), at (0, 0), shift, false));
+                kp->keyPressed (juce::KeyPress ('v', juce::ModifierKeys::commandModifier, 0));
+                auto same = [&] { for (int r = 0; r < 4; ++r) for (int st = 0; st < 32; ++st) if (kt.hitAt (ep, r, 32 + st) != before[(size_t) (r * 32 + st)]) return false; return true; };
+                const bool afterPaste = same();
+                if (auto* pb = btn ("<")) pb->onClick();
+                for (int i = 0; i < 10; ++i) { rms (proc, 4); pump (33); }
+                if (auto* nb = btn (">")) nb->onClick();
+                for (int i = 0; i < 10; ++i) { rms (proc, 4); pump (33); }
+                const bool afterPaging = same();
+                for (int i = 0; i < 60; ++i) { rms (proc, 4); pump (100); }
+                const bool later = same();
+                check (afterPaste && afterPaging && later, "kit paste into bars 3-4 stays after paging back and forth");
+                // a copy of the last bars: the paste point wraps round to bar 1 (it used to fall off the end)
+                kp->keyPressed (juce::KeyPress ('c', juce::ModifierKeys::commandModifier, 0));   // copies the pasted box (bars 3-4)
+                kt.clearRow (0); kt.clearRow (1); kt.clearRow (2); kt.clearRow (3);
+                for (int r = 0; r < 4; ++r) for (int st = 32; st < 64; ++st) kt.setStep (ep, r, st, before[(size_t) (r * 32 + st - 32)]);
+                kp->keyPressed (juce::KeyPress ('v', juce::ModifierKeys::commandModifier, 0));
+                bool wrapped = true;
+                for (int r = 0; r < 4; ++r) for (int st = 0; st < 32; ++st) wrapped &= kt.hitAt (ep, r, st) == before[(size_t) (r * 32 + st)];
+                check (wrapped, "a paste after the last bar wraps round to bar 1");
+                // view hotkeys: = zooms in, - zooms out, Shift+F turns FOLLOW off and on
+                kp->keyPressed (juce::KeyPress ('=', 0, '='));
+                const int z1 = (int) proc.apvts.state.getProperty ("kitZoom0", 0);
+                kp->keyPressed (juce::KeyPress ('-', 0, '-')); kp->keyPressed (juce::KeyPress ('-', 0, '-'));
+                const int z2 = (int) proc.apvts.state.getProperty ("kitZoom0", 0);
+                kp->keyPressed (juce::KeyPress ('F', juce::ModifierKeys::shiftModifier, 'F'));
+                const bool f1 = (bool) proc.apvts.state.getProperty ("kitFollow0", true);
+                kp->keyPressed (juce::KeyPress ('F', juce::ModifierKeys::shiftModifier, 'F'));
+                const bool f2 = (bool) proc.apvts.state.getProperty ("kitFollow0", false);
+                check (z1 == 16 && z2 == 64 && ! f1 && f2, "kit hotkeys: zoom in / out (" + juce::String (z1) + ", " + juce::String (z2) + "), FOLLOW off / on");
+                kp->keyPressed (juce::KeyPress ('=', 0, '='));
+                // the editor sends Cmd keys to the open kit grid, also when the grid has no keyboard focus
+                kp->mouseDown (ev (at (0, 0), at (0, 0), shift, false));
+                kp->mouseDrag (ev (at (0, 3), at (0, 0), shift, true));
+                kp->mouseUp (ev (at (0, 3), at (0, 0), shift, true));
+                kp->giveAwayKeyboardFocus();
+                ed->keyPressed (juce::KeyPress ('x', juce::ModifierKeys::commandModifier, 0));
+                bool cut = true;
+                for (int st = 0; st < 4; ++st) cut &= kt.hitAt (ep, 0, st) == 0;
+                check (cut, "Cmd+X from the editor cuts the kit selection");
+            }
+            else check (false, "kit paste test: kit page found with a 4-bar pattern");
+        }
         ed.reset();
         // second snapshot: deck 1's kit in pad view, squash working
         proc.apvts.state.setProperty ("kitPads0", true, nullptr);

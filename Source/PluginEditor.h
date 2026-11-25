@@ -315,8 +315,18 @@ public:
     static constexpr const char* padKeys = "zxcasdqwe";
     void padKey (int pad, bool down);
     static constexpr int headH = 64, rowH = 20;
+    // set by the editor: true while the laptop KEYS play the decks (then plain letter hotkeys need Shift)
+    static inline std::function<bool()> laptopKeysOn;
 private:
-    struct Cols { float name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, m, s, drag; };
+    int vis() const { return zoomSteps; }   // steps on screen: 16 (1 bar), 32 (2 bars) or 64 (4 bars)
+    void setZoom (int steps);
+    void setFollow (bool on);
+    void pageBy (int delta);
+    int hoverRow() const;
+    void playRow (int r);
+    int zoomSteps = 32;
+    bool follow = true;
+    struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, m, s, drag; };
     Cols cols() const;
     juce::Rectangle<float> rowRect (int r) const { return { 0.f, (float) (headH + r * rowH), (float) getWidth(), (float) rowH }; }
     juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }
@@ -345,7 +355,7 @@ private:
     juce::TextButton chainBtn { "CHAIN" }, stepsBtn { "STEPS" }, padsBtn { "PADS" }, audBtn { "AUDITION" }, velBtn { "VEL" }, hitBtn { "HIT" },
         selBtn { "SELECT" };
     juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
-        copyBtn { "COPY" }, pasteBtn { "PASTE" }, dupBtn { "DUP" }, prevBtn { "<" }, nextBtn { ">" };
+        copyBtn { "COPY" }, pasteBtn { "PASTE" }, dupBtn { "DUP" }, prevBtn { "<" }, nextBtn { ">" }, followBtn { "FOLLOW" }, zoomBtn { "2 BARS" };
     juce::TextButton recBtn { "REC" }, nrBtn { "NOTE REPEAT" }, fullBtn { "FULL LEVEL" }, eraseBtn { "ERASE" }, learnBtn { "LEARN MIDI" };
     juce::Label status;
     juce::OwnedArray<Knob> knobs;                 // numRows x 7 (TONE)
@@ -353,7 +363,7 @@ private:
     juce::TextButton toneBtn { "TONE" }, fxBtn { "FX" }, bandsBtn { "BANDS" };
     bool fxBank = false;
     void setBank (bool fx);
-    juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB, revB;
+    juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB, revB, playB;
     juce::OwnedArray<DragOut> drags;
     DragOut dragAll;
     juce::Random rnd;

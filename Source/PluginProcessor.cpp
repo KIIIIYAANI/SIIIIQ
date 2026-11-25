@@ -1113,7 +1113,8 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                             juce::String (q.high.load()), juce::String ((int) q.mute.load()), juce::String ((int) q.solo.load()),
                                             juce::String (q.sel.load()), juce::String (q.rev.load()), juce::String (q.revSize.load()),
                                             juce::String (q.dly.load()), juce::String (q.dlyTime.load()), juce::String (q.drive.load()),
-                                            juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()) }.joinIntoString (","));
+                                            juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()),
+                                            juce::String (q.chop.load()), juce::String (q.glitch.load()) }.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
@@ -1296,6 +1297,8 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                         q.drive = v[14].getFloatValue(); q.crush = v[15].getFloatValue(); q.filt = v[16].getFloatValue();
                     }
                     q.backward = v.size() >= 18 && v[17].getIntValue() != 0;
+                    q.chop = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[18].getFloatValue()) : 0.f;
+                    q.glitch = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[19].getFloatValue()) : 0.f;
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));
