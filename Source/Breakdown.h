@@ -64,7 +64,7 @@ struct RowSettings
     std::atomic<float> vol { 1.f }, pitch { 0.f }, attack { 0.f }, sustain { susNatural }, low { 0.f }, mid { 0.f }, high { 0.f };
     // row FX: reverb (amount, size), tempo delay (amount, time index), drive, crush, filter (-1 low-pass .. +1 high-pass)
     std::atomic<float> rev { 0.f }, revSize { 0.5f }, dly { 0.f }, dlyTime { 1.f }, drive { 0.f }, crush { 0.f }, filt { 0.f };
-    std::atomic<bool> mute { false }, solo { false };
+    std::atomic<bool> mute { false }, solo { false }, backward { false };   // backward: the row's slices play reversed
     std::atomic<int> sel { 0 };   // hit the GUI paints with
 };
 
@@ -85,7 +85,7 @@ struct Biquad
 // One row's playback: two voices (a new hit crossfades the old one out), shaper, EQ
 struct RowEngine
 {
-    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; };
+    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; int dir = 1; };
     Voice v[2];
     int next = 0;
     Biquad eq[3], band[2];                    // SUB BASS: low-pass, MID BASS: high-pass (fixed, before the EQ)
@@ -103,7 +103,7 @@ struct RowEngine
     void prepareFx (double outRate, int maxBlock);
     float eqKey[3] { 1e9f, 1e9f, 1e9f };
     float level = 0.f;
-    void trigger (const Hit& h, double speed, float velGain, float sus, double samplesPerStep, double srcLen, double outRate);
+    void trigger (const Hit& h, double speed, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false);
     // adds this row into L/R (n samples); gain includes row volume, mute/solo and the deck gain.
     // trigHit: hit index | velocity << 8
     void render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, double samplesPerStep,
@@ -129,10 +129,15 @@ public:
     bool patternHasNotes (int p) const;
     int patSteps (int p) const { return lenBars[juce::jlimit (0, 5, lenIdx[juce::jlimit (0, numPats - 1, p)].load())] * stepsPerBar; }
     int hitAt (int p, int r, int s) const { return pat[p][r][s].load (std::memory_order_relaxed); }
-    int velAt (int p, int r, int s) const { return vel[p][r][s].load (std::memory_order_relaxed); }
+    // a step's velocity (1-127); bit 7 of the stored byte (revBit) = this step plays reversed
+    static constexpr int revBit = 0x80;
+    int velAt (int p, int r, int s) const { return vel[p][r][s].load (std::memory_order_relaxed) & 0x7f; }
+    bool revAt (int p, int r, int s) const { return (vel[p][r][s].load (std::memory_order_relaxed) & revBit) != 0; }
+    int rawAt (int p, int r, int s) const { return vel[p][r][s].load (std::memory_order_relaxed); }   // velocity + reverse flag
+    void setReversed (int p, int r, int s, bool on) { const int v = rawAt (p, r, s); vel[p][r][s].store ((uint8_t) (on ? (v | revBit) : (v & 0x7f))); }
     void setStep (int p, int r, int s, int hit, int v = defVel)
     {
-        vel[p][r][s].store ((uint8_t) juce::jlimit (1, 127, v));
+        vel[p][r][s].store ((uint8_t) (juce::jlimit (1, 127, v & 0x7f) | (v & revBit)));
         pat[p][r][s].store ((int8_t) juce::jlimit (0, maxHits, hit));
     }
     // the GUI picks a pattern: edit it, and play it next (cued to the end of the playing pattern while playing)

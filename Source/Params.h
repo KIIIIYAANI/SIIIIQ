@@ -140,6 +140,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         bl (d (i, "loop"),    p + "Loop", false);
         beats (d (i, "loopLen"), p + "Loop Length", 1.f / 16, 128.f, 4.f);   // up to 32 bars
         bl (d (i, "repeat"),  p + "Repeat", false);
+        bl (d (i, "repKit"),  p + "Repeat Cuts Kit", true);
+        bl (d (i, "stutKit"), p + "Stutter Cuts Kit", true);
+        bl (d (i, "chopKit"), p + "Chop Cuts Kit", true);
+        bl (d (i, "glitchKit"), p + "Glitch Cuts Kit", true);
         beats (d (i, "repLen"), p + "Repeat Length", 1.f / 16, 4.f, 0.25f);
         bl (d (i, "chop"),    p + "Chop", false);
         beats (d (i, "chopRate"), p + "Chop Step", 1.f / 16, 4.f, 0.5f);

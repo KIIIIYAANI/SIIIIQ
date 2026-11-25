@@ -149,6 +149,9 @@ private:
 
     // Buffers
     std::array<juce::AudioBuffer<float>, Params::numDecks> deckBufs;
+    // the kit's own output (one block) and its recent history, so Repeat / Stutter / Chop / Glitch can cut it too
+    struct KitTapState { juce::AudioBuffer<float> tmp, ring, heard; int w = 0; float tap = 0.f, oldTap = 0.f; int src = 0, oldSrc = 0, xf = 0; };
+    std::array<KitTapState, Params::numDecks> kitTaps;
     juce::AudioBuffer<float> fxBus, dryBus, inBuf, extInBuf;
     double sr = 44100.0;
     double internalBeat = 0.0;

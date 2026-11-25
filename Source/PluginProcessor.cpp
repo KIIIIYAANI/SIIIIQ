@@ -234,6 +234,12 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     for (auto& k : kits) k.prepare (sampleRate, block);
     squash.prepare (sampleRate, block);
     for (auto& b : deckBufs) b.setSize (2, block);
+    for (auto& kt : kitTaps)
+    {
+        kt.tmp.setSize (2, block);
+        for (auto* b : { &kt.ring, &kt.heard }) { b->setSize (2, (int) (8.0 * sampleRate) + 8); b->clear(); }
+        kt.w = 0; kt.tap = kt.oldTap = 0.f; kt.src = kt.oldSrc = 0; kt.xf = 0;
+    }
     fxDry.setSize (2, block);
     fxBus.setSize (2, block); dryBus.setSize (2, block);
     inBuf.setSize (2, block); extInBuf.setSize (2, block);
@@ -457,6 +463,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     if (n > fxBus.getNumSamples())
     {
         for (auto& b : deckBufs) b.setSize (2, n, false, false, true);
+        for (auto& kt : kitTaps) kt.tmp.setSize (2, n, false, false, true);
         fxDry.setSize (2, n, false, false, true);
         for (auto* b : { &fxBus, &dryBus, &inBuf, &extInBuf }) b->setSize (2, n, false, false, true);
     }
@@ -573,8 +580,67 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         auto& kit = kits[(size_t) i];
         const bool kitOn = pKit[i]->load() > 0.5f && kit.uiState.load() == 2;
         decks[(size_t) i]->kitReplaces.store (kitOn && pKitTrack[i]->load() < 0.5f);
-        decks[(size_t) i]->render (db, n, ctx);
-        kit.render (db, n, ctx, kitOn, decks[(size_t) i]->uiPlaying.load(), pGainD[i]->load(), pPanD[i]->load());
+        auto& dk = *decks[(size_t) i];
+        dk.render (db, n, ctx);
+        // the kit plays into its own buffer, goes into its history, and is read back live or from the past
+        // (wherever the deck's Repeat / Stutter / Chop / Glitch head is), then added to the deck
+        auto& kt = kitTaps[(size_t) i];
+        kt.tmp.clear (0, n);
+        kit.render (kt.tmp, n, ctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load(), pPanD[i]->load());
+        {
+            // two histories: what the kit played (dry) and what you heard (heard). A first pass reads the dry
+            // history; once a loop (Repeat / Stutter) has gone round, it reads the heard one a loop back, so a
+            // held repeat keeps looping for as long as you hold it
+            const int rl = kt.ring.getNumSamples();
+            float* dL = kt.ring.getWritePointer (0); float* dR = kt.ring.getWritePointer (1);
+            float* hL = kt.heard.getWritePointer (0); float* hR = kt.heard.getWritePointer (1);
+            const float* kL = kt.tmp.getReadPointer (0); const float* kR = kt.tmp.getReadPointer (1);
+            float* oL = db.getWritePointer (0); float* oR = db.getWritePointer (1);
+            const bool used = dk.kitTapUsed;
+            const int tn = (int) dk.kitTap.size();
+            auto read = [&] (const float* bl, const float* br, float d, float& l, float& r)
+            {
+                d = juce::jlimit (1.f, (float) (rl - 4), d);
+                double p = (double) kt.w - (double) d;
+                if (p < 0.0) p += rl;
+                const int a0 = (int) p, a1 = a0 + 1 >= rl ? 0 : a0 + 1;
+                const float f = (float) (p - a0);
+                l = bl[a0] + (bl[a1] - bl[a0]) * f; r = br[a0] + (br[a1] - br[a0]) * f;
+            };
+            // src 0 = live, 1 = dry history, 2 = heard history
+            auto tapRead = [&] (int src, float d, int k, float& l, float& r)
+            {
+                if (src == 0) { l = kL[k]; r = kR[k]; }
+                else if (src == 1) read (dL, dR, d, l, r);
+                else read (hL, hR, d, l, r);
+            };
+            for (int k = 0; k < n; ++k)
+            {
+                dL[kt.w] = kL[k]; dR[kt.w] = kR[k];
+                const bool tapped = used && k < tn;
+                const float d = tapped ? dk.kitTap[(size_t) k] : 0.f;
+                const float lp = tapped ? dk.kitLoop[(size_t) k] : 0.f;
+                const float g = tapped ? dk.kitTapGain[(size_t) k] : 1.f;
+                int src = 0; float dd = 0.f;
+                if (lp >= 8.f && d >= lp * 0.9f) { src = 2; dd = lp; }   // gone round once (the track's tempo can wobble a little)
+                else if (d >= 0.5f) { src = 1; dd = d; }
+                if (src != kt.src || std::abs (dd - kt.tap) > 4.f) { kt.oldSrc = kt.src; kt.oldTap = kt.tap; kt.xf = 128; }   // a jump: crossfade
+                kt.src = src; kt.tap = dd;
+                float l, r;
+                tapRead (src, dd, k, l, r);
+                if (kt.xf > 0)
+                {
+                    float ol, orr;
+                    tapRead (kt.oldSrc, kt.oldTap, k, ol, orr);
+                    const float x = (float) kt.xf / 128.f;
+                    l = l * (1.f - x) + ol * x; r = r * (1.f - x) + orr * x;
+                    --kt.xf;
+                }
+                hL[kt.w] = l; hR[kt.w] = r;   // heard history: before the gain (so a stutter's decay doesn't stack)
+                oL[k] += l * g; oR[k] += r * g;
+                if (++kt.w >= rl) kt.w = 0;
+            }
+        }
     }
     int depth[Params::numDecks] {};
     for (int i = 0; i < Params::numDecks; ++i)
@@ -1009,7 +1075,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                 {
                     juce::StringArray st;
                     for (int k = 0; k < bd::maxSteps; ++k)
-                        if (const int v = kit.hitAt (p, r, k); v > 0) st.add (juce::String (k) + ":" + juce::String (v) + ":" + juce::String (kit.velAt (p, r, k)));
+                        if (const int v = kit.hitAt (p, r, k); v > 0) st.add (juce::String (k) + ":" + juce::String (v) + ":" + juce::String (kit.rawAt (p, r, k)));
                     kp.add (st.joinIntoString ("."));
                 }
                 dx->setAttribute ("kitPat" + juce::String (p), kp.joinIntoString ("|"));
@@ -1026,7 +1092,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                             juce::String (q.high.load()), juce::String ((int) q.mute.load()), juce::String ((int) q.solo.load()),
                                             juce::String (q.sel.load()), juce::String (q.rev.load()), juce::String (q.revSize.load()),
                                             juce::String (q.dly.load()), juce::String (q.dlyTime.load()), juce::String (q.drive.load()),
-                                            juce::String (q.crush.load()), juce::String (q.filt.load()) }.joinIntoString (","));
+                                            juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()) }.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
@@ -1194,6 +1260,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                         q.rev = v[10].getFloatValue(); q.revSize = v[11].getFloatValue(); q.dly = v[12].getFloatValue(); q.dlyTime = v[13].getFloatValue();
                         q.drive = v[14].getFloatValue(); q.crush = v[15].getFloatValue(); q.filt = v[16].getFloatValue();
                     }
+                    q.backward = v.size() >= 18 && v[17].getIntValue() != 0;
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));

@@ -442,6 +442,7 @@ Deck::Deck (int i, juce::AudioProcessorValueTreeState& s) : index (i), apvts (s)
     pGlitchMode = p ("glitchMode"); pGlitchGrid = p ("glitchGrid"); pGlitchSize = p ("glitchSize");
     pGlitchLen = p ("glitchLen"); pGlitchPos = p ("glitchPos"); pMash = p ("mash");
     pTd = p ("tdist"); pTdMode = p ("tdMode"); pTdDepth = p ("tdDepth");
+    pRepKit = p ("repKit"); pStutKit = p ("stutKit"); pChopKit = p ("chopKit"); pGlitchKit = p ("glitchKit");
     pFilter = p ("filter"); pStutter = p ("stutter"); pStutRate = p ("stutRate"); pStutRoll = p ("stutRoll");
     pStutDecay = p ("stutDecay"); pSeq = p ("seq"); pSeqRate = p ("seqRate");
     pPads = p ("pads"); pSliceMode = p ("sliceMode"); pSliceGrid = p ("sliceGrid"); pHitLen = p ("hitLen");
@@ -484,7 +485,7 @@ void Deck::jumpTo (double pos)
     loopUnwrap = 0.0;
     over.active = false;
     if (loopWasOn) loopStart = main.pos;
-    if (repeatWasOn) { repeatStart = main.pos; over.pos = main.pos; over.loopStart = main.pos; over.active = true; }
+    if (repeatWasOn) { kitOff = 0.0; repeatStart = main.pos; over.pos = main.pos; over.loopStart = main.pos; over.active = true; }
     lastChopStep = -1;
     markJump();
 }
@@ -535,6 +536,9 @@ void Deck::setGridAnchorHere()
 void Deck::prepare (double sr, int maxBlock)
 {
     outRate = sr;
+    kitTap.assign ((size_t) juce::jmax (16, maxBlock), 0.f);
+    kitTapGain.assign ((size_t) juce::jmax (16, maxBlock), 1.f);
+    kitLoop.assign ((size_t) juce::jmax (16, maxBlock), 0.f);
     grainLenSamples = 0.07 * sr;
     gainL.reset (sr, 0.02);
     gainR.reset (sr, 0.02);
@@ -1105,6 +1109,7 @@ void Deck::markJump()
 void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatContext& hostCtx)
 {
     out.clear();
+    kitTapUsed = false;
     // With keylock the engine runs ahead by the stretcher's latency, so what you hear is exactly on the grid
     const bool klOn = pKeylock->load() > 0.5f;
     BeatContext ctx = stretched (hostCtx);
@@ -1314,7 +1319,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
             if (pQuant->load() > 0.5f) st = g.pos (std::floor (g.beat (main.pos) / stutBeats + 1.0e-6) * stutBeats);
             const double stutLenHere = juce::jmax (16.0, g.pos (g.beat (st) + stutBeats) - st);
             stutActive = true; stutCount = 0; stutBaseLen = stutLenHere;
-            over.active = true; over.pos = wrapPos (st); over.loopStart = over.pos; over.loopLen = stutLenHere;
+            over.active = true; over.pos = wrapPos (st); over.loopStart = over.pos; over.loopLen = stutLenHere; kitOff = 0.0;
             over.speedMul = 1.0; over.gain = 1.f; over.kind = okStutter;
             uiEventPos = (float) (over.pos / len); uiEventCount.fetch_add (1);
             markJump();
@@ -1329,7 +1334,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
             if (repeatOn && ! repeatWasOn)
             {
                 repeatStart = main.pos;
-                over.pos = main.pos;
+                over.pos = main.pos; kitOff = 0.0;
                 over.speedMul = 1.0;
                 over.gain = 1.f;
                 markJump();
@@ -1365,7 +1370,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
                         const long long k1 = (long long) std::floor (g.beat (we) / glitchGrid + 1e-6) - 1;
                         const double src = k1 >= k0 ? wrapPos (g.pos ((double) (k0 + (long long) rng.nextInt ((int) juce::jmin<long long> (1 << 20, k1 - k0 + 1))) * glitchGrid))
                                                     : main.pos;
-                        over.active = true;
+                        over.active = true; kitOff = 0.0;
                         over.pos = src;
                         over.speedMul = 1.0;
                         over.loopLen = 0.0;
@@ -1412,7 +1417,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
                     if (k1 >= k0 && (chopSeq ? litAt (Params::laneChop, stepBeat) : rng.nextFloat() > 0.15f))
                     {
                         const long long k = k0 + (long long) rng.nextInt ((int) juce::jmin<long long> (1 << 20, k1 - k0 + 1));
-                        over.active = true;
+                        over.active = true; kitOff = 0.0;
                         over.pos = wrapPos (g.pos ((double) k * chopBeat));
                         over.speedMul = 1.0;
                         over.loopLen = 0.0;
@@ -1455,6 +1460,28 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
         Head& h = over.active ? over : main;
         const double headStep = headSpeed * dirNow * tdSpeed * h.speedMul;
 
+        // ---- The kit follows Repeat / Stutter / Chop / Glitch: read its own output this far back ----
+        if ((size_t) i < kitTap.size())
+        {
+            const bool stutK = over.kind == okStutter && stutActive;
+            const bool follow = over.active && (over.kind == okRepeat ? pRepKit->load() > 0.5f
+                                               : stutK ? pStutKit->load() > 0.5f
+                                               : over.kind == okChop ? pChopKit->load() > 0.5f
+                                               : pGlitchKit->load() > 0.5f);
+            if (follow && playing)
+            {
+                const double ms = headSpeed * dirNow * tdSpeed * phaseNudge;
+                if (std::abs (ms) > 1.0e-3) kitTapNow = (main.pos + kitOff - over.pos) / ms;
+                kitTap[(size_t) i] = (float) juce::jmax (0.0, kitTapNow);
+                kitTapGain[(size_t) i] = over.gain;
+                // the loop on the master clock: its length in beats of the track's grid, as master-time samples
+                const double lb = over.loopLen > 0.0 ? g.beat (over.loopStart + over.loopLen) - g.beat (over.loopStart) : 0.0;
+                kitLoop[(size_t) i] = (lb > 0.0 && over.speedMul == 1.0) ? (float) (lb / juce::jmax (1.0e-9, ctx.beatsPerSample)) : 0.f;
+                kitTapUsed = true;
+            }
+            else { kitTap[(size_t) i] = 0.f; kitTapGain[(size_t) i] = 1.f; kitLoop[(size_t) i] = 0.f; kitTapNow = 0.0; }
+        }
+
         // ---- Read ----
         float l = 0.f, r = 0.f;
         readFrame (wrapPos (h.pos), l, r);
@@ -1492,12 +1519,12 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
         seqFree += std::abs (mainStep) / juce::jmax (1.0, spbLocal);
         if (loopLen > 0.0)
         {
-            if (main.pos >= loopStart + loopLen) { main.pos -= loopLen; loopUnwrap += loopBeats; if (! over.active) markJump(); }
-            else if (main.pos < loopStart) { main.pos += loopLen; loopUnwrap -= loopBeats; if (! over.active) markJump(); }
+            if (main.pos >= loopStart + loopLen) { main.pos -= loopLen; kitOff += loopLen; loopUnwrap += loopBeats; if (! over.active) markJump(); }
+            else if (main.pos < loopStart) { main.pos += loopLen; kitOff -= loopLen; loopUnwrap -= loopBeats; if (! over.active) markJump(); }
         }
         else if (main.pos >= len || main.pos < 0.0)
         {
-            if (wrap) main.pos = wrapPos (main.pos);
+            if (wrap) { const double w = wrapPos (main.pos); kitOff += main.pos - w; main.pos = w; }
             else { playing = false; main.pos = mainStep >= 0 ? 0.0 : len - 1.0; over.active = false; }
         }
 

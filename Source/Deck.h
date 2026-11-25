@@ -165,7 +165,11 @@ public:
     // Loop scrub: slide the running loop along the track by whole beat steps (audio thread, via a command)
     void moveLoop (double deltaBeats);
     std::atomic<bool> uiStutter { false };      // the Stutter effect is sounding
-    std::atomic<bool> kitReplaces { false };    // the breakdown kit is playing instead of the track (set by the processor)
+    std::atomic<bool> kitReplaces { false };
+    // Repeat / Stutter / Chop / Glitch on the kit: per output sample, how far back (output samples) the kit's own
+    // output should be read, and its gain. kitTapUsed = any sample this block is not live. Written in render().
+    std::vector<float> kitTap, kitTapGain, kitLoop;   // kitLoop: the over head's loop length in output samples (0 = no loop)
+    bool kitTapUsed = false;    // the breakdown kit is playing instead of the track (set by the processor)
 
     // Restore cue points (message thread, on state load)
     void setCuePosition (int cue, double pos) { cues[cue].store (pos); }
@@ -197,6 +201,7 @@ private:
     std::atomic<float> *pGain, *pPan, *pPitch, *pRate, *pSync, *pSbpm, *pKeylock, *pRev, *pWrap,
         *pCueMode, *pSlices, *pLoop, *pLoopLen, *pRepeat, *pRepLen, *pChop, *pChopRate, *pChopLen, *pChopPos, *pHp, *pLp, *pQuant, *pJumpQ,
         *pGlitch, *pGlitchAmt, *pGlitchMode, *pGlitchGrid, *pGlitchSize, *pGlitchLen, *pGlitchPos, *pMash, *pTd, *pTdMode, *pTdDepth,
+        *pRepKit = nullptr, *pStutKit = nullptr, *pChopKit = nullptr, *pGlitchKit = nullptr,
         *pFilter, *pStutter, *pStutRate, *pStutRoll, *pStutDecay, *pSeq, *pSeqRate,
         *pPads, *pSliceMode, *pSliceGrid, *pHitLen, *pHitMode, *pHitQ, *pHitVoices, *pHitVel,
         *pSeqLen, *pSeqRec, *pSeqTrack, *pSliceSnap, *pSliceRange, *pStretch;
@@ -250,6 +255,7 @@ private:
     Head main;          // the "shadow" head that always runs (slip mode)
     Head over;          // override head used by repeat / chop / glitch
     bool loopWasOn = false, repeatWasOn = false;
+    double kitOff = 0.0, kitTapNow = 0.0;   // main-head jumps since the over head was placed (source samples)
     double loopStart = 0.0, loopLen = 0.0;
     // How far the loop has jumped back in total: grid lock measures phase on the unwrapped position, so loops of
     // any length (1/16, dotted, 3 beats...) stay in time instead of being "corrected" on every pass

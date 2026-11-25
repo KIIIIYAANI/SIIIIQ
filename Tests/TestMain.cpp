@@ -1082,6 +1082,32 @@ int main (int argc, char** argv)
         rms (proc, 20);
         const double kitLevel = rms (proc, 60);
         check (kitLevel > 1.0e-3, "kit plays its pattern (rms " + juce::String (kitLevel, 4) + ")");
+        {
+            // Repeat with Kit Too: the kit loops with the deck's repeat (its output repeats every loop length)
+            auto& dk = proc.getDeck (0);
+            setParam (proc, Params::d (0, "repLen"), 0.5f);
+            setParam (proc, Params::d (0, "repeat"), 1.f);
+            juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer mm;
+            std::vector<float> cap;
+            for (int i = 0; i < 160; ++i)
+            {
+                b.clear(); proc.processBlock (b, mm);
+                if (i >= 60) for (int k = 0; k < 512; ++k) cap.push_back (b.getSample (0, k));
+            }
+            const int L = (int) std::lround (dk.kitLoop[511]);
+            double xy = 0, xx = 0, yy = 0;
+            if (L > 0 && L < (int) cap.size() / 2)
+                for (size_t t = 0; t + (size_t) L < cap.size(); ++t) { xy += cap[t] * cap[t + (size_t) L]; xx += cap[t] * cap[t]; yy += cap[t + (size_t) L] * cap[t + (size_t) L]; }
+            const double corr = xy / std::sqrt (juce::jmax (1e-12, xx * yy));
+            check (dk.kitTapUsed && L > 0 && corr > 0.9 && xx > 1e-6, "Repeat (Kit Too) loops the kit too (loop " + juce::String (L) + " samples, match " + juce::String (corr, 3) + ")");
+            setParam (proc, Params::d (0, "repKit"), 0.f);
+            rms (proc, 2);
+            check (! dk.kitTapUsed, "Repeat with Kit Too off leaves the kit live");
+            setParam (proc, Params::d (0, "repKit"), 1.f);
+            setParam (proc, Params::d (0, "repeat"), 0.f);
+            rms (proc, 4);
+            check (! dk.kitTapUsed, "the kit goes live again when Repeat is off");
+        }
         // the kit replaces the track: an empty pattern is (near) silent
         std::vector<int8_t> saved;
         for (auto& r : kit.pat[0]) for (auto& st : r) saved.push_back (st.load());
@@ -1149,6 +1175,29 @@ int main (int argc, char** argv)
                 const double e0 = energy (soft, 0, t20), eP = energy (punchy, 0, t20), eS = energy (slow, 0, t20);
                 check (eP > e0 * 3.0 && eS < e0 * 0.3, "ATK: right punches the start, left fades it in ("
                        + juce::String (eP / juce::jmax (1e-12, e0), 1) + "x / " + juce::String (eS / juce::jmax (1e-12, e0), 2) + "x)");
+            }
+            {
+                // reverse: the row switch or a step's own flag plays the slice backwards (both = forward again)
+                juce::AudioBuffer<float> fwd, bwd, stepRev, both;
+                kit.renderOffline (1 << kr, D, bpm, sr, fwd);
+                kit.rs[kr].backward.store (true);
+                kit.renderOffline (1 << kr, D, bpm, sr, bwd);
+                kit.setReversed (D, kr, 0, true);
+                kit.renderOffline (1 << kr, D, bpm, sr, both);
+                kit.rs[kr].backward.store (false);
+                kit.renderOffline (1 << kr, D, bpm, sr, stepRev);
+                check (kit.revAt (D, kr, 0) && kit.velAt (D, kr, 0) == bd::defVel, "a step's reverse flag keeps its velocity");
+                kit.setReversed (D, kr, 0, false);
+                double diff = 0, diffBoth = 0, same = 0;
+                for (int i = 0; i < fwd.getNumSamples(); ++i)
+                {
+                    diff += std::abs (fwd.getSample (0, i) - bwd.getSample (0, i));
+                    diffBoth += std::abs (fwd.getSample (0, i) - both.getSample (0, i));
+                    same += std::abs (bwd.getSample (0, i) - stepRev.getSample (0, i));
+                }
+                const double eF = energy (fwd, 0, fwd.getNumSamples()), eB = energy (bwd, 0, bwd.getNumSamples());
+                check (diff > 1.0 && eB > eF * 0.3 && eB < eF * 3.0, "row reverse plays the slice backwards (same energy, other shape)");
+                check (same < 1e-3 && diffBoth < 1e-3, "step reverse = row reverse; both = forward again");
             }
             const int late = (int) (1.2 * sr);
             check (energy (held, late, held.getNumSamples()) > energy (soft, late, soft.getNumSamples()) * 2.0 + 1e-9,

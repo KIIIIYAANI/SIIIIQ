@@ -1211,6 +1211,11 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         auto* so = mk (soloB, "S", learn);
         so->setToggleState (q.solo.load(), juce::dontSendNotification);
         so->onClick = [this, r, so] { proc.getKit (deck).rs[r].solo.store (so->getToggleState()); };
+        auto* rv = mk (revB, "\xe2\x97\x80", ck::lime);
+        rv->setButtonText (juce::CharPointer_UTF8 ("\xe2\x97\x80"));
+        rv->setToggleState (q.backward.load(), juce::dontSendNotification);
+        rv->setTooltip ("Reverse: the " + juce::String (bd::rowNames[r]).toLowerCase() + " row's slices play backwards. Alt-click a lit step to reverse only that step.");
+        rv->onClick = [this, r, rv] { proc.getKit (deck).rs[r].backward.store (rv->getToggleState()); repaint(); };
         auto* dc = diceB.add (new juce::TextButton ("?"));
         addAndMakeVisible (dc);
         dc->setTooltip ("Dice: roll a new " + juce::String (bd::rowNames[r]).toLowerCase() + " part");
@@ -1258,7 +1263,7 @@ KitPage::Cols KitPage::cols() const
     const float W = (float) getWidth();
     c.name = 0.f; c.hitL = 66.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 92.f; c.dice = c.hitR + 15.f; c.clr = c.dice + 22.f;
     c.grid = c.clr + 26.f;
-    c.drag = W - 24.f; c.s = c.drag - 24.f; c.m = c.s - 22.f; c.knobs = c.m - 7 * 25.f - 4.f;
+    c.drag = W - 24.f; c.s = c.drag - 24.f; c.m = c.s - 22.f; c.rv = c.m - 22.f; c.knobs = c.rv - 7 * 25.f - 4.f;
     c.gridW = c.knobs - 8.f - c.grid;
     return c;
 }
@@ -1329,6 +1334,7 @@ void KitPage::resized()
         const int y = (int) rr.getY(), rh = (int) rr.getHeight();
         for (int k = 0; k < 7; ++k) { knobs[r * 7 + k]->setBounds ((int) c.knobs + k * 25, y, 25, rh); fxKnobs[r * 7 + k]->setBounds ((int) c.knobs + k * 25, y, 25, rh); }
         muteB[r]->setBounds ((int) c.m, y + 2, 20, rh - 4);
+        revB[r]->setBounds ((int) c.rv, y + 2, 20, rh - 4);
         soloB[r]->setBounds ((int) c.s, y + 2, 20, rh - 4);
         drags[r]->setBounds ((int) c.drag + 2, y + 2, 22, rh - 4);
         diceB[r]->setBounds ((int) c.dice, y + 2, 20, rh - 4);
@@ -1401,7 +1407,7 @@ void KitPage::nudgeHits (int row, int delta)
         if (const int h = kit.hitAt (p, row, st); h > 0)
         {
             const int nhit = (((h - 1 + delta) % nh) + nh) % nh;
-            kit.setStep (p, row, st, nhit + 1, kit.velAt (p, row, st));
+            kit.setStep (p, row, st, nhit + 1, kit.rawAt (p, row, st));
             if (first < 0) first = nhit;
         }
     if (first >= 0) audition (row, first);
@@ -1481,7 +1487,7 @@ void KitPage::copySel()
         for (int s = 0; s < clip.steps; ++s)
         {
             clip.hit[(size_t) (r * clip.steps + s)] = kit.hitAt (p, selR0 + r, selS0 + s);
-            clip.vel[(size_t) (r * clip.steps + s)] = kit.velAt (p, selR0 + r, selS0 + s);
+            clip.vel[(size_t) (r * clip.steps + s)] = kit.rawAt (p, selR0 + r, selS0 + s);
         }
     cursorSt = selS1 + 1;
     cursorR = selR0;
@@ -1593,6 +1599,7 @@ void KitPage::tick()
         }
         muteB[r]->setToggleState (q.mute.load(), juce::dontSendNotification);
         soloB[r]->setToggleState (q.solo.load(), juce::dontSendNotification);
+        revB[r]->setToggleState (q.backward.load(), juce::dontSendNotification);
         const bool has = k != nullptr && ! k->rows[r].empty();
         for (int kk = 0; kk < 7; ++kk) { knobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f); fxKnobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f); }
         diceB[r]->setEnabled (has);
@@ -1658,6 +1665,7 @@ void KitPage::paint (juce::Graphics& g)
     }
     g.setColour (ck::stencil);
     for (int kk = 0; kk < 7; ++kk) g.drawText ((fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (c.knobs + kk * 25.f, ly - 2.f, 25.f, 11.f), juce::Justification::centred);
+    g.drawText ("REV", juce::Rectangle<float> (c.rv - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
     g.drawText ("M", juce::Rectangle<float> (c.m, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
     g.drawText ("S", juce::Rectangle<float> (c.s, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
     g.drawText ("HIT", juce::Rectangle<float> (c.hitL, ly - 2.f, 60.f, 11.f), juce::Justification::centredLeft);
@@ -1726,6 +1734,15 @@ void KitPage::paint (juce::Graphics& g)
                 g.fillRect (cell.getX() + 1.f, cell.getBottom() - 3.f, cell.getWidth() - 2.f, 2.f);
                 g.setColour (ck::paper.withAlpha (0.85f));
                 g.fillRect (cell.getX() + 1.f, cell.getBottom() - 3.f, (cell.getWidth() - 2.f) * vel, 2.f);
+                if (kit.revAt (ep, r, st) != kit.rs[r].backward.load())
+                {
+                    // reversed: a small left-pointing wedge in the top-left corner
+                    juce::Path w;
+                    const float sz = juce::jmin (6.f, cell.getHeight() * 0.45f), x0 = cell.getX() + 1.5f, y0 = cell.getY() + 1.5f;
+                    w.addTriangle (x0, y0 + sz * 0.5f, x0 + sz, y0, x0 + sz, y0 + sz);
+                    g.setColour (ck::paper);
+                    g.fillPath (w);
+                }
                 if (has && k->rows[r].size() > 1)
                 {
                     g.setColour (ck::inkC);
@@ -1905,7 +1922,14 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     hasSel = false;
     if (! has) { repaint(); return; }
     const int cur = kit.hitAt (ep, r, st);
-    if (cur != 0 && ! e.mods.isAltDown())
+    if (cur != 0 && e.mods.isAltDown())
+    {
+        // alt-click a lit step: it plays reversed (or forward again)
+        kit.setReversed (ep, r, st, ! kit.revAt (ep, r, st));
+        repaint();
+        return;
+    }
+    if (cur != 0)
     {
         // a lit step: drag up / down for velocity or hit, a click (no drag) clears it, a sideways drag clears along
         drag = Drag::cell;
@@ -1913,7 +1937,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    // an empty step (or alt-click): place the row's hit, and keep placing while dragging
+    // an empty step: place the row's hit, and keep placing while dragging
     dragVal = kit.rs[r].sel.load() + 1;
     drag = Drag::paint;
     dragRow = r;
@@ -1964,7 +1988,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
                 h = ((h % nh) + nh) % nh;
                 if (h + 1 != kit.hitAt (ep, cellR, cellSt))
                 {
-                    kit.setStep (ep, cellR, cellSt, h + 1, kit.velAt (ep, cellR, cellSt));
+                    kit.setStep (ep, cellR, cellSt, h + 1, kit.rawAt (ep, cellR, cellSt));
                     audition (cellR, h);
                 }
                 dragInfo = "HIT " + juce::String (h + 1) + " " + k->rows[cellR][(size_t) h].name;
@@ -1972,7 +1996,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
             else
             {
                 const int v = juce::jlimit (1, 127, startVel + (int) std::round (-dy * 1.2f));
-                kit.vel[ep][cellR][cellSt].store ((uint8_t) v);
+                kit.vel[ep][cellR][cellSt].store ((uint8_t) (v | (kit.rawAt (ep, cellR, cellSt) & bd::KitPlayer::revBit)));
                 dragInfo = "VEL " + juce::String (v);
             }
             repaint();
@@ -2023,7 +2047,7 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
             if (const int h = kit.hitAt (p, r, st); h > 0)
             {
                 const int nh = (int) k->rows[r].size(), nhit = (((h - 1 + delta) % nh) + nh) % nh;
-                kit.setStep (p, r, st, nhit + 1, kit.velAt (p, r, st));
+                kit.setStep (p, r, st, nhit + 1, kit.rawAt (p, r, st));
                 audition (r, nhit);
                 cellR = r; cellSt = st;
                 dragInfo = "HIT " + juce::String (nhit + 1) + " " + k->rows[r][(size_t) nhit].name;
@@ -2145,16 +2169,16 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     auto page = [&] (int pg, const char* id, const char* label) { add (pageCtrls[pg], id, label, col); };
     page (pgLoop, "loopLen", "Loop Len");
     pageHelp[pgLoop] = "LOOP: repeats the next Loop Len from the grid point at the playhead.";
-    page (pgRepeat, "repLen", "Repeat Len");
-    pageHelp[pgRepeat] = "REPEAT: beat-repeats Repeat Len; the track keeps running underneath (slip).";
-    page (pgStutter, "stutRate", "Rate"); page (pgStutter, "stutRoll", "Roll"); page (pgStutter, "stutDecay", "Decay");
-    pageHelp[pgStutter] = "STUTTER: retriggers a grid slice of Rate. Roll speeds it up while held, Decay fades each hit.";
-    page (pgChop, "chopRate", "Step"); page (pgChop, "chopLen", "Len"); page (pgChop, "chopPos", "Pos");
-    pageHelp[pgChop] = "CHOP: every Step, plays a grid slice picked from a Len-long window placed by Pos.";
+    page (pgRepeat, "repLen", "Repeat Len"); page (pgRepeat, "repKit", "Kit Too");
+    pageHelp[pgRepeat] = "REPEAT: beat-repeats Repeat Len; the track keeps running underneath (slip). Kit Too: the kit repeats with it.";
+    page (pgStutter, "stutRate", "Rate"); page (pgStutter, "stutRoll", "Roll"); page (pgStutter, "stutDecay", "Decay"); page (pgStutter, "stutKit", "Kit Too");
+    pageHelp[pgStutter] = "STUTTER: retriggers a grid slice of Rate. Roll speeds it up while held, Decay fades each hit. Kit Too: the kit stutters with it.";
+    page (pgChop, "chopRate", "Step"); page (pgChop, "chopLen", "Len"); page (pgChop, "chopPos", "Pos"); page (pgChop, "chopKit", "Kit Too");
+    pageHelp[pgChop] = "CHOP: every Step, plays a grid slice picked from a Len-long window placed by Pos. Kit Too: the kit is chopped with it.";
     page (pgGlitch, "glitchGrid", "Step"); page (pgGlitch, "glitchLen", "Len"); page (pgGlitch, "glitchPos", "Pos");
     page (pgGlitch, "glitchAmt", "Chance"); page (pgGlitch, "glitchSize", "Size"); page (pgGlitch, "mash", "Mash");
-    page (pgGlitch, "glitchMode", "Mode");
-    pageHelp[pgGlitch] = "GLITCH: like Chop, but each Step rolls Chance and plays a glitch (Mode). Mash corrupts it.";
+    page (pgGlitch, "glitchMode", "Mode"); page (pgGlitch, "glitchKit", "Kit Too");
+    pageHelp[pgGlitch] = "GLITCH: like Chop, but each Step rolls Chance and plays a glitch (Mode). Mash corrupts it. Kit Too: the kit glitches with it.";
     page (pgTime, "tdDepth", "Depth"); page (pgTime, "tdMode", "Mode");
     pageHelp[pgTime] = "TIME: tape stop, wobble, half time, warp or rewind while held.";
     page (pgSeq, "seqRate", "Step");

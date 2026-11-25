@@ -426,7 +426,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 }
 
 //==============================================================================
-void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, double spStep, double srcLen, double outRate)
+void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed)
 {
     for (auto& vc : v) if (vc.active && vc.fadeStep == 0.f) vc.fadeStep = 1.f / 96.f;   // the previous hit fades out (no click)
     auto& nv = v[next];
@@ -435,6 +435,8 @@ void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, d
     const double natural = h.len / juce::jmax (1.0e-6, speed);   // the slice as cut, in output samples
     nv.end = h.start + h.len;
     nv.gate = -1.0;
+    nv.dir = reversed ? -1 : 1;
+    if (reversed) { nv.pos = h.start + h.len - 2.0; nv.end = h.start; }   // from the slice's end back to its start
     if (sus < susNatural - 0.01f)
     {
         // shorter tail: hold part of the slice, then fade over a release that grows with it (0 = a sharp stab)
@@ -450,7 +452,7 @@ void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, d
         const double held = spStep * std::pow (64.0, (sus - susNatural) / (1.0 - susNatural));
         nv.gate = juce::jmax (natural, held);
         nv.relStep = (float) (1.0 / (0.012 * outRate));
-        nv.end = srcLen;
+        nv.end = reversed ? 0.0 : srcLen;   // held: plays on through the source (backwards when reversed)
     }
 }
 
@@ -481,15 +483,16 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
         {
             const int code = trigHit[ti++];
             const int h = code & 0xff, vl = (code >> 8) & 0x7f;
+            const bool rv = (((code >> 15) & 1) != 0) != rs.backward.load();   // the step's flag flips the row's
             const float vg = vl > 0 ? std::pow ((float) vl / (float) defVel, 1.4f) : 1.f;
-            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, vg, sus, spStep, (double) len, outRate);
+            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, vg, sus, spStep, (double) len, outRate, rv);
         }
         float l = 0.f, r = 0.f;
         for (auto& vc : v)
         {
             if (! vc.active) continue;
             const int ip = (int) vc.pos;
-            if (ip < 0 || ip + 1 >= len || vc.pos >= vc.end || vc.fade <= 0.f) { vc.active = false; continue; }
+            if (ip < 0 || ip + 1 >= len || (vc.dir > 0 ? vc.pos >= vc.end : vc.pos <= vc.end) || vc.fade <= 0.f) { vc.active = false; continue; }
             const float fr = (float) (vc.pos - ip);
             float xl = dl[ip] + (dl[ip + 1] - dl[ip]) * fr, xr = dr[ip] + (dr[ip + 1] - dr[ip]) * fr;
             // attack on the hit's own clock
@@ -502,11 +505,11 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
                 vc.gate -= 1.0;
                 if (vc.gate <= 0.0 && vc.fadeStep == 0.f) vc.fadeStep = vc.relStep;   // the tail fades out
             }
-            const double left = (vc.end - vc.pos) / juce::jmax (1.0e-6, vc.speed);
+            const double left = (vc.dir > 0 ? vc.end - vc.pos : vc.pos - vc.end) / juce::jmax (1.0e-6, vc.speed);
             if (left < 96.0) g *= (float) (left / 96.0);             // fade at the end of the slice
             if (vc.fadeStep > 0.f) { vc.fade -= vc.fadeStep; g *= juce::jmax (0.f, vc.fade); }
             l += xl * g; r += xr * g;
-            vc.pos += vc.speed;
+            vc.pos += vc.speed * vc.dir;
             vc.t += 1.0 / outRate;
         }
         sL[i] = l; sR[i] = r;
