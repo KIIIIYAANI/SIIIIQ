@@ -1028,6 +1028,7 @@ void KitPlayer::resetAll()
         q.vol = 1.f; q.pitch = 0.f; q.attack = 0.f; q.sustain = susNatural; q.low = q.mid = q.high = 0.f;
         q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f; q.chop = 0.f; q.glitch = 0.f;
         q.mute = false; q.solo = false; q.backward = false; q.swing = false; q.sel = 0;
+        q.duckSrc = -1; q.duckAmt = 0.7f; q.duckRel = 0.35f;
     }
     bands.store (true);
     swing.store (0.62f);
@@ -1038,6 +1039,7 @@ void KitPlayer::prepare (double sampleRate, int maxBlock)
     outRate = sampleRate;
     scratchL.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     scratchR.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
+    for (auto* v : { &duckL, &duckR, &duckG }) v->assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     for (int r = 0; r < numRows; ++r) { trigAt[r].reserve (64); trigHit[r].reserve (64); rows[r].prepareFx (sampleRate, maxBlock); }
 }
 
@@ -1059,6 +1061,7 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
                              { &a.filt, &b.filt }, { &a.chop, &b.chop }, { &a.glitch, &b.glitch } })
             x->store (y->load());
         a.mute.store (b.mute.load()); a.solo.store (b.solo.load()); a.backward.store (b.backward.load()); a.swing.store (b.swing.load()); a.sel.store (b.sel.load());
+        a.duckSrc.store (b.duckSrc.load()); a.duckAmt.store (b.duckAmt.load()); a.duckRel.store (b.duckRel.load());
     }
     for (int pd = 0; pd < numPadSlots; ++pd) { padRow[pd].store (o.padRow[pd].load()); padHit[pd].store (o.padHit[pd].load()); }
     padBank.store (o.padBank.load()); padLen.store (o.padLen.load()); sliceSrc.store (o.sliceSrc.load());
@@ -1174,6 +1177,21 @@ void KitPlayer::randomizeRow (int r, int steps, juce::Random& rnd)
 }
 
 void KitPlayer::audition (int row, int hit) { pendingAudition.store (row * 256 + hit); }
+
+void duckCurve (float& env, int& atk, const std::vector<int>& srcAt, float amt, float rel01, double rate, float* g, int n)
+{
+    const int atkN = juce::jmax (1, (int) (0.003 * rate));   // ~3 ms down
+    const float rel = (float) std::exp (-1.0 / ((0.04 + 0.56 * juce::jlimit (0.f, 1.f, rel01)) * rate * 0.35));
+    amt = juce::jlimit (0.f, 1.f, amt);
+    size_t k = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        while (k < srcAt.size() && srcAt[k] <= i) { atk = atkN; ++k; }
+        if (atk > 0) { env += (1.f - env) / (float) atk; --atk; }
+        else env *= rel;
+        g[i] = 1.f - amt * env;
+    }
+}
 
 float KitPlayer::rowGain (int r, bool anySolo) const
 {
@@ -1389,7 +1407,24 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         const float rg = rowGain (r, anySolo);
         rows[r].bandOn = bands.load();
         rows[r].beat0 = ctx.beatPos; rows[r].bps = ctx.beatsPerSample;
-        rows[r].render (*kit, r, rs[r], L, R, n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
+        const int ds = rs[r].duckSrc.load();
+        if (ds >= 0 && ds < numRows && ds != r && n <= (int) duckL.size())
+        {
+            // DUCK: render this rank on its own, dip it on each hit of the source rank (if that rank is heard), then mix it in
+            static const std::vector<int> none;
+            const bool srcOn = rowGain (ds, anySolo) > 0.f;
+            duckCurve (duckEnv[r], duckAtk[r], srcOn ? trigAt[ds] : none, rs[r].duckAmt.load(), rs[r].duckRel.load(), outRate, duckG.data(), n);
+            std::fill (duckL.begin(), duckL.begin() + n, 0.f);
+            std::fill (duckR.begin(), duckR.begin() + n, 0.f);
+            rows[r].render (*kit, r, rs[r], duckL.data(), duckR.data(), n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
+            for (int i = 0; i < n; ++i) { L[i] += duckL[(size_t) i] * duckG[(size_t) i]; R[i] += duckR[(size_t) i] * duckG[(size_t) i]; }
+            uiDuck[r].store (1.f - duckG[(size_t) (n - 1)]);
+        }
+        else
+        {
+            duckEnv[r] = 0.f; duckAtk[r] = 0; uiDuck[r].store (0.f);
+            rows[r].render (*kit, r, rs[r], L, R, n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
+        }
         uiRowLevel[r].store (rows[r].level);
     }
 }
@@ -1407,8 +1442,10 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
     auto eng = std::make_unique<RowEngine[]> (numRows);
     const int block = 512;
     for (int r = 0; r < numRows; ++r) eng[(size_t) r].prepareFx (sampleRate, block);
-    std::vector<float> sl ((size_t) block), sr2 ((size_t) block);
+    std::vector<float> sl ((size_t) block), sr2 ((size_t) block), dg ((size_t) block);
     std::vector<int> at[numRows], hit[numRows];
+    float dEnv[numRows] {};
+    int dAtk[numRows] {};
     bool anySolo = false;
     for (auto& s : rs) anySolo |= s.solo.load();
     // two passes over the loop: the first lets tails ring into the start, the second is written
@@ -1450,7 +1487,32 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
                 const float g = rowGain (r, anySolo);
                 eng[(size_t) r].bandOn = bands.load();
                 eng[(size_t) r].beat0 = pos / spStep * 0.25; eng[(size_t) r].bps = 0.25 / spStep;
-                eng[(size_t) r].render (*k, r, rs[r], tmp.getWritePointer (0), tmp.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());
+                const int ds = rs[r].duckSrc.load();
+                if (ds >= 0 && ds < numRows && ds != r)
+                {
+                    // DUCK follows the source rank's steps, even when that rank is not in this render
+                    std::vector<int> srcAt;
+                    if (rowGain (ds, anySolo) > 0.f)
+                    {
+                        for (int st = 0; st < steps; ++st)
+                            if (pat[p][ds][st].load() > 0)
+                                for (int half = 0; half < (split[p][ds][st].load() != 0 ? 2 : 1); ++half)
+                                    if (const int o = (int) std::round ((st + 0.5 * half) * spStep) - pos; o >= 0 && o < n) srcAt.push_back (o);
+                        std::sort (srcAt.begin(), srcAt.end());
+                    }
+                    duckCurve (dEnv[r], dAtk[r], srcAt, rs[r].duckAmt.load(), rs[r].duckRel.load(), sampleRate, dg.data(), n);
+                    juce::AudioBuffer<float> one (2, n);
+                    one.clear();
+                    eng[(size_t) r].render (*k, r, rs[r], one.getWritePointer (0), one.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        auto* d = tmp.getWritePointer (ch);
+                        const auto* s1 = one.getReadPointer (ch);
+                        for (int i = 0; i < n; ++i) d[i] += s1[i] * dg[(size_t) i];
+                    }
+                }
+                else
+                    eng[(size_t) r].render (*k, r, rs[r], tmp.getWritePointer (0), tmp.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());
             }
             if (pass == 1) { out.copyFrom (0, pos, tmp, 0, 0, n); out.copyFrom (1, pos, tmp, 1, 0, n); }
         }

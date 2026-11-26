@@ -99,7 +99,13 @@ struct RowSettings
     std::atomic<bool> mute { false }, solo { false }, backward { false };   // backward: the row's slices play reversed
     std::atomic<bool> swing { false };   // SW: this rank's off-beat 1/16 steps are pushed late by the kit's SWING amount
     std::atomic<int> sel { 0 };   // hit the GUI paints with
+    // DUCK (pickwhip): this rank dips each time rank duckSrc plays (-1 = off). duckAmt = depth 0..1, duckRel = release 0..1 (40 .. 600 ms)
+    std::atomic<int> duckSrc { -1 };
+    std::atomic<float> duckAmt { 0.7f }, duckRel { 0.35f };
 };
+
+// DUCK: the gain curve for one block. env/atk carry over between blocks. srcAt = the source rank's trigger offsets.
+void duckCurve (float& env, int& atk, const std::vector<int>& srcAt, float amt, float rel01, double rate, float* g, int n);
 
 struct Biquad
 {
@@ -256,7 +262,12 @@ private:
     int padTarget (int pad, int& row) const;
     void nextPattern (long long a);
     std::vector<int> trigAt[numRows], trigHit[numRows];
-    std::vector<float> scratchL, scratchR;
+    std::vector<float> scratchL, scratchR, duckL, duckR, duckG;
+    float duckEnv[numRows] {};
+    int duckAtk[numRows] {};
+public:
+    std::atomic<float> uiDuck[numRows] {};   // how far each rank is ducked now (0..1, for the GUI)
+private:
     std::atomic<int> pendingAudition { -1 };
 };
 } // namespace bd

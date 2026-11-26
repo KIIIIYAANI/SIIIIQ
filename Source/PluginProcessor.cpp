@@ -1177,7 +1177,7 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
             for (float v : { q.vol.load(), q.pitch.load(), q.attack.load(), q.sustain.load(), q.low.load(), q.mid.load(), q.high.load(),
                              q.rev.load(), q.revSize.load(), q.dly.load(), q.dlyTime.load(), q.drive.load(), q.crush.load(), q.filt.load(),
                              q.chop.load(), q.glitch.load(), q.mute.load() ? 1.f : 0.f, q.solo.load() ? 1.f : 0.f, q.backward.load() ? 1.f : 0.f,
-                             (float) q.sel.load(), q.swing.load() ? 1.f : 0.f })
+                             (float) q.sel.load(), q.swing.load() ? 1.f : 0.f, (float) q.duckSrc.load(), q.duckAmt.load(), q.duckRel.load() })
                 u.kitVals.push_back (v);
     }
     return u;
@@ -1199,7 +1199,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
             for (int r = 0; r < bd::numRows; ++r)
                 for (int st = 0; st < bd::maxSteps; ++st, ++i)
                     if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); if (i < u.sub.size()) k.split[p][r][st].store (u.sub[i]); }
-        if (kv + 2 * bd::numPats + 2 + bd::numRows * 21 > u.kitVals.size()) break;
+        if (kv + 2 * bd::numPats + 2 + bd::numRows * 24 > u.kitVals.size()) break;
         for (int p = 0; p < bd::numPats; ++p) { k.lenIdx[p].store ((int) u.kitVals[kv++]); k.reps[p].store ((int) u.kitVals[kv++]); }
         k.chain.store (u.kitVals[kv++] > 0.5f);
         k.swing.store (u.kitVals[kv++]);
@@ -1211,6 +1211,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
             q.mute.store (u.kitVals[kv++] > 0.5f); q.solo.store (u.kitVals[kv++] > 0.5f); q.backward.store (u.kitVals[kv++] > 0.5f);
             q.sel.store ((int) u.kitVals[kv++]);
             q.swing.store (u.kitVals[kv++] > 0.5f);
+            q.duckSrc.store ((int) u.kitVals[kv++]); q.duckAmt.store (u.kitVals[kv++]); q.duckRel.store (u.kitVals[kv++]);
         }
     }
 }
@@ -1357,7 +1358,8 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                             juce::String (q.sel.load()), juce::String (q.rev.load()), juce::String (q.revSize.load()),
                                             juce::String (q.dly.load()), juce::String (q.dlyTime.load()), juce::String (q.drive.load()),
                                             juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()),
-                                            juce::String (q.chop.load()), juce::String (q.glitch.load()), juce::String ((int) q.swing.load()) }.joinIntoString (","));
+                                            juce::String (q.chop.load()), juce::String (q.glitch.load()), juce::String ((int) q.swing.load()), juce::String (q.duckSrc.load()),
+                                            juce::String (q.duckAmt.load()), juce::String (q.duckRel.load()) }.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
@@ -1562,6 +1564,10 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     q.chop = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[18].getFloatValue()) : 0.f;
                     q.glitch = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[19].getFloatValue()) : 0.f;
                     q.swing = v.size() >= 21 && v[20].getIntValue() != 0;
+                    q.duckSrc = v.size() >= 24 ? juce::jlimit (-1, bd::numRows - 1, v[21].getIntValue()) : -1;
+                    if (q.duckSrc.load() == r) q.duckSrc = -1;
+                    q.duckAmt = v.size() >= 24 ? juce::jlimit (0.f, 1.f, v[22].getFloatValue()) : 0.7f;
+                    q.duckRel = v.size() >= 24 ? juce::jlimit (0.f, 1.f, v[23].getFloatValue()) : 0.35f;
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));

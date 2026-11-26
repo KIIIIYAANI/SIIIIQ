@@ -1517,7 +1517,7 @@ KitPage::Cols KitPage::cols() const
     c.play = 0.f; c.name = 22.f; c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
     c.m = c.hitR + 15.f; c.s = c.m + 21.f; c.dice = c.s + 22.f; c.clr = c.dice + 21.f;
     c.grid = c.clr + 24.f;
-    c.drag = W - 24.f; c.rv = c.drag - 23.f; c.sw = c.rv - 23.f; c.knobs = c.sw - knobBankW - 4.f;
+    c.drag = W - 24.f; c.rv = c.drag - 23.f; c.sw = c.rv - 23.f; c.dk = c.sw - 23.f; c.knobs = c.dk - knobBankW - 4.f;
     c.gridW = c.knobs - 8.f - c.grid;
     return c;
 }
@@ -1853,6 +1853,45 @@ void KitPage::patternMenu (int p)
                      });
 }
 
+juce::Point<float> KitPage::whipEnd (int r) const
+{
+    auto c = cols();
+    auto rr = rowRect (r);
+    return { c.dk + 10.f, rr.getCentreY() };
+}
+
+void KitPage::duckMenu (int r)
+{
+    auto& q = proc.getKit (deck).rs[r];
+    const int ds = q.duckSrc.load();
+    juce::PopupMenu m;
+    m.addSectionHeader ("DUCK  " + juce::String (bd::rowNames[r]) + (ds >= 0 ? juce::String (" UNDER ") + bd::rowNames[ds] : juce::String (": OFF")));
+    juce::PopupMenu src;
+    for (int s = 0; s < bd::numRows; ++s)
+        if (s != r) src.addItem (100 + s, bd::rowNames[s], true, ds == s);
+    m.addSubMenu ("Duck under", src);
+    m.addItem (1, "Off (no duck)", ds >= 0, false);
+    m.addSeparator();
+    juce::PopupMenu depth, rel;
+    const float amts[] { 0.25f, 0.5f, 0.7f, 0.85f, 1.f };
+    for (int i = 0; i < 5; ++i) depth.addItem (200 + i, juce::String (juce::roundToInt (amts[i] * 100)) + "%" + (i == 4 ? " (full gate)" : ""), true, std::abs (q.duckAmt.load() - amts[i]) < 0.01f);
+    const float rels[] { 0.f, 0.15f, 0.35f, 0.6f, 1.f };
+    const char* relN[] { "Tight (40 ms)", "Short (120 ms)", "Medium (240 ms)", "Long (380 ms)", "Pump (600 ms)" };
+    for (int i = 0; i < 5; ++i) rel.addItem (300 + i, relN[i], true, std::abs (q.duckRel.load() - rels[i]) < 0.01f);
+    m.addSubMenu ("Depth", depth);
+    m.addSubMenu ("Release", rel);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
+                     [this, r, amts, rels] (int id)
+                     {
+                         auto& qq = proc.getKit (deck).rs[r];
+                         if (id == 1) qq.duckSrc.store (-1);
+                         else if (id >= 300) qq.duckRel.store (rels[id - 300]);
+                         else if (id >= 200) qq.duckAmt.store (amts[id - 200]);
+                         else if (id >= 100) qq.duckSrc.store (id - 100);
+                         repaint();
+                     });
+}
+
 void KitPage::padMenu (int pd)
 {
     const int pad = slotOf (pd);   // the kit pad slot (bank * 9 + pad)
@@ -2151,6 +2190,7 @@ void KitPage::paint (juce::Graphics& g)
     }
     g.drawText ("REV", juce::Rectangle<float> (c.rv - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
     g.drawText ("SW", juce::Rectangle<float> (c.sw - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
+    g.drawText ("DK", juce::Rectangle<float> (c.dk - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
     g.drawText ("WAV", juce::Rectangle<float> (c.drag - 1.f, ly - 2.f, 26.f, 11.f), juce::Justification::centred);
     g.drawText ("HEAR", juce::Rectangle<float> (c.play, ly - 2.f, 30.f, 11.f), juce::Justification::centredLeft);
     g.drawText ("M", juce::Rectangle<float> (c.m, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
@@ -2254,6 +2294,44 @@ void KitPage::paint (juce::Graphics& g)
                 g.fillRect (cell.getX() - (cw > 14.f ? 1.5f : 1.f) - 0.5f, rr.getY() + 1.f, 1.f, rr.getHeight() - 2.f);
             }
         }
+    }
+
+    // DUCK whips: a cable from each ducked rank's handle to the rank it ducks under
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        const auto a = whipEnd (r);
+        const int ds = kit.rs[r].duckSrc.load();
+        const bool linked = ds >= 0 && ds < bd::numRows && ds != r;
+        const float dv = juce::jlimit (0.f, 1.f, kit.uiDuck[r].load());
+        auto knob = juce::Rectangle<float> (9.f, 9.f).withCentre (a);
+        if (linked) ck::glowRect (g, knob.expanded (2.f), kitRowCol[ds], 0.15f + 0.8f * dv);
+        g.setColour (linked ? kitRowCol[ds] : ck::slateHi.withAlpha (0.6f));
+        if (linked) g.fillEllipse (knob); else g.drawEllipse (knob.reduced (0.5f), 1.2f);
+        g.setColour (ck::inkC); g.fillEllipse (juce::Rectangle<float> (3.f, 3.f).withCentre (a));
+    }
+    auto cable = [&] (juce::Point<float> a, juce::Point<float> b, juce::Colour cc, float w)
+    {
+        juce::Path p;
+        const float bulge = juce::jlimit (6.f, 11.f, std::abs (b.y - a.y) * 0.12f + 5.f);
+        p.startNewSubPath (a);
+        p.cubicTo (a.x - bulge, a.y, b.x - bulge, b.y, b.x, b.y);
+        g.setColour (ck::inkC.withAlpha (0.8f)); g.strokePath (p, juce::PathStrokeType (w + 2.f));
+        g.setColour (cc); g.strokePath (p, juce::PathStrokeType (w));
+    };
+    for (int r = 0; r < bd::numRows; ++r)
+        if (const int ds = kit.rs[r].duckSrc.load(); ds >= 0 && ds < bd::numRows && ds != r && ! (drag == Drag::whip && dragRow == r))
+            cable (whipEnd (r), whipEnd (ds), kitRowCol[ds].withAlpha (0.85f), 1.6f);
+    if (drag == Drag::whip && dragRow >= 0)
+    {
+        const int tr = (int) ((whipPos.y - headH) / rowH);
+        const bool ok = tr >= 0 && tr < bd::numRows && tr != dragRow && whipPos.y >= headH;
+        auto end = ok ? whipEnd (tr) : whipPos;
+        cable (whipEnd (dragRow), end, ok ? kitRowCol[tr] : ck::stencil, 2.f);
+        juce::String t = ok ? juce::String (bd::rowNames[dragRow]) + " DUCKS UNDER " + bd::rowNames[tr] : juce::String ("DROP ON A RANK (OFF HERE)");
+        g.setFont (ck::mono (9.5f));
+        auto tip = juce::Rectangle<float> (juce::jmax (4.f, end.x - 230.f), end.y - 8.f, 200.f, 16.f);
+        g.setColour (ck::inkC.withAlpha (0.92f)); g.fillRoundedRectangle (tip, 3.f);
+        g.setColour (ok ? kitRowCol[tr] : ck::stencil); g.drawText (t, tip, juce::Justification::centred);
     }
 
     if (! padView)
@@ -2408,6 +2486,13 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     if (r < 0 || r >= bd::numRows) return;
     auto k = kit.getKitForGui();
     const bool has = k != nullptr && ! k->rows[r].empty();
+    if (p.x >= c.dk && p.x < c.dk + 21.f)   // DUCK whip: drag onto another rank; right-click for depth / release
+    {
+        if (e.mods.isPopupMenu()) { duckMenu (r); return; }
+        drag = Drag::whip; dragRow = r; whipPos = p;
+        repaint();
+        return;
+    }
     // < > : with a box over this row, its steps change hit; without, the hit for new steps changes
     const bool boxOnRow = hasSel && r >= selR0 && r <= selR1;
     if (p.x >= c.hitL && p.x < c.hitName) { if (boxOnRow) nudgeHits (r, -1); else setSel (r, kit.rs[r].sel.load() - 1, auditionOn()); return; }
@@ -2479,6 +2564,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     auto c = cols();
     const int ep = kit.editPat.load();
     const int total = totalSteps();
+    if (drag == Drag::whip) { whipPos = e.position; repaint(); return; }
     if (drag == Drag::slice)
     {
         if (e.getDistanceFromDragStart() > 5)
@@ -2567,6 +2653,13 @@ void KitPage::mouseUp (const juce::MouseEvent& e)
     if (e.eventComponent != this) return;
     auto& kit = proc.getKit (deck);
     if (drag == Drag::pad && padDownIdx >= 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, deck, padDownIdx);
+    if (drag == Drag::whip && dragRow >= 0)
+    {
+        const int tr = (int) ((e.position.y - headH) / rowH);
+        if (e.getDistanceFromDragStart() < 4) duckMenu (dragRow);   // a click: the menu
+        else if (e.position.y >= headH && tr >= 0 && tr < bd::numRows && tr != dragRow) kit.rs[dragRow].duckSrc.store (tr);
+        else if (tr != dragRow) kit.rs[dragRow].duckSrc.store (-1);   // dropped off the ranks: unhook
+    }
     if (drag == Drag::cell && axis == 0) kit.setStep (kit.editPat.load(), cellR, cellSt, 0);   // a click on a lit step clears it
     if (drag == Drag::marquee && selR0 == selR1 && selS0 == selS1 && ! selBtn.getToggleState()) hasSel = false;
     padDownIdx = -1;

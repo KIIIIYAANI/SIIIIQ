@@ -1160,6 +1160,35 @@ int main (int argc, char** argv)
                 kit.rs[kr].glitch.store (1.f);
                 kit.renderOffline (1 << kr, D, bpm, sr, glitched);
                 kit.rs[kr].glitch.store (0.f);
+                {
+                    // DUCK (pickwhip): the rank dips on each hit of the rank it is whipped to
+                    float env = 0.f; int atk = 0;
+                    std::vector<float> gc (4410);
+                    std::vector<int> src { 100 };
+                    bd::duckCurve (env, atk, src, 0.8f, 0.f, 44100.0, gc.data(), 4410);
+                    check (gc[50] > 0.99f && gc[240] < 0.4f && gc[4000] > 0.95f, "duck curve: flat, dips 80% on the hit, comes back (" + juce::String (gc[240], 2) + ")");
+                    const int sR = (kr + 1) % bd::numRows;
+                    std::vector<int> sh, sv;
+                    for (int st = 0; st < bd::maxSteps; ++st) { sh.push_back (kit.hitAt (D, sR, st)); sv.push_back (kit.rawAt (D, sR, st)); }
+                    kit.clearRow (sR, D);
+                    for (int st = 1; st < kit.patSteps (D); st += 2) kit.setStep (D, sR, st, 1, 100);
+                    juce::AudioBuffer<float> undk, dk;
+                    kit.renderOffline (1 << kr, D, bpm, sr, undk);
+                    kit.rs[kr].duckSrc.store (sR); kit.rs[kr].duckAmt.store (1.f); kit.rs[kr].duckRel.store (0.35f);
+                    kit.renderOffline (1 << kr, D, bpm, sr, dk);
+                    const double a = undk.getRMSLevel (0, 0, undk.getNumSamples()), b = dk.getRMSLevel (0, 0, dk.getNumSamples());
+                    check (a > 0.001 && b < a * 0.8, "DUCK: whipped to another rank, the rank dips on its hits (" + juce::String (b, 4) + " vs " + juce::String (a, 4) + ")");
+                    kit.rs[sR].mute.store (true);
+                    juce::AudioBuffer<float> dm;
+                    kit.renderOffline (1 << kr, D, bpm, sr, dm);
+                    kit.rs[sR].mute.store (false);
+                    check (std::abs (dm.getRMSLevel (0, 0, dm.getNumSamples()) - a) < a * 0.02, "DUCK: a muted source rank does not duck");
+                    bd::KitPlayer cp;
+                    cp.copySettingsFrom (kit);
+                    check (cp.rs[kr].duckSrc.load() == sR && cp.rs[kr].duckAmt.load() == 1.f, "DUCK whip copies with the kit");
+                    kit.rs[kr].duckSrc.store (-1);
+                    for (int st = 0; st < bd::maxSteps; ++st) kit.setStep (D, sR, st, sh[(size_t) st], sv[(size_t) st]);
+                }
                 kit.rs[kr].sustain.store (bd::susNatural);
                 for (int st = 0; st < bd::maxSteps; ++st) kit.setStep (D, kr, st, keepHit[(size_t) st], keepVel[(size_t) st]);
                 double eOpen = 0, eClosed = 0, eDry = 0, diff = 0, eG = 0;

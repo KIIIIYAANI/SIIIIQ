@@ -343,7 +343,7 @@ private:
     void playRow (int r);
     int zoomBars = 2;
     bool follow = true;
-    struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, sw, m, s, drag; };
+    struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, sw, dk, m, s, drag; };
     Cols cols() const;
     juce::Rectangle<float> rowRect (int r) const { return { 0.f, (float) (headH + r * rowH), (float) getWidth(), (float) rowH }; }
     juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }
@@ -396,7 +396,10 @@ private:
     int page = 0;
     juce::uint32 manualUntil = 0;
     // mouse
-    enum class Drag { none, paint, cell, marquee, pad, slice };
+    enum class Drag { none, paint, cell, marquee, pad, slice, whip };
+    juce::Point<float> whipPos;
+    juce::Point<float> whipEnd (int r) const;   // a rank's DUCK whip handle
+    void duckMenu (int r);
     Drag drag = Drag::none;
     int dragRow = -1, dragVal = 0, lastStep = -1;
     int cellR = -1, cellSt = -1, startVel = 0, startHit = 0, axis = 0;
