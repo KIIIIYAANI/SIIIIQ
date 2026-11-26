@@ -440,7 +440,7 @@ void MeltdeckProcessor::handleMidi (const juce::MidiMessage& m, const BeatContex
         auto& kit = kits[(size_t) juce::jlimit (0, Params::numDecks - 1, kitFocusDeck.load())];
         if (const int pl = kit.padLearn.load(); pl >= 0 && m.isNoteOn())
         {
-            for (int i = 0; i < bd::numPads; ++i) if (kit.padMidi[i].load() == (int) key) kit.padMidi[i].store (-1);
+            for (int i = 0; i < bd::numPadSlots; ++i) if (kit.padMidi[i].load() == (int) key) kit.padMidi[i].store (-1);
             kit.padMidi[pl].store ((int) key);
             kit.padLearn.store (-1);
             return;
@@ -1102,7 +1102,7 @@ bool undoSkips (const juce::String& id)
 }
 bool sameSnap (const MeltdeckProcessor::UndoSnap& a, const MeltdeckProcessor::UndoSnap& b)
 {
-    return a.params == b.params && a.pat == b.pat && a.vel == b.vel && a.kitVals == b.kitVals;
+    return a.params == b.params && a.pat == b.pat && a.vel == b.vel && a.sub == b.sub && a.kitVals == b.kitVals;
 }
 }
 
@@ -1113,13 +1113,13 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
             u.params.push_back (undoSkips (rp->getParameterID()) ? -1.f : rp->getValue());
     const size_t per = (size_t) bd::numPats * bd::numRows * bd::maxSteps;
-    u.pat.resize (per * Params::numDecks); u.vel.resize (per * Params::numDecks);
+    u.pat.resize (per * Params::numDecks); u.vel.resize (per * Params::numDecks); u.sub.resize (per * Params::numDecks);
     size_t i = 0;
     for (auto& k : kits)
     {
         for (int p = 0; p < bd::numPats; ++p)
             for (int r = 0; r < bd::numRows; ++r)
-                for (int st = 0; st < bd::maxSteps; ++st, ++i) { u.pat[i] = k.pat[p][r][st].load (std::memory_order_relaxed); u.vel[i] = k.vel[p][r][st].load (std::memory_order_relaxed); }
+                for (int st = 0; st < bd::maxSteps; ++st, ++i) { u.pat[i] = k.pat[p][r][st].load (std::memory_order_relaxed); u.vel[i] = k.vel[p][r][st].load (std::memory_order_relaxed); u.sub[i] = k.split[p][r][st].load (std::memory_order_relaxed); }
         for (int p = 0; p < bd::numPats; ++p) { u.kitVals.push_back ((float) k.lenIdx[p].load()); u.kitVals.push_back ((float) k.reps[p].load()); }
         u.kitVals.push_back (k.chain.load() ? 1.f : 0.f);
         u.kitVals.push_back (k.swing.load());
@@ -1148,7 +1148,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
         for (int p = 0; p < bd::numPats; ++p)
             for (int r = 0; r < bd::numRows; ++r)
                 for (int st = 0; st < bd::maxSteps; ++st, ++i)
-                    if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); }
+                    if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); if (i < u.sub.size()) k.split[p][r][st].store (u.sub[i]); }
         if (kv + 2 * bd::numPats + 2 + bd::numRows * 21 > u.kitVals.size()) break;
         for (int p = 0; p < bd::numPats; ++p) { k.lenIdx[p].store ((int) u.kitVals[kv++]); k.reps[p].store ((int) u.kitVals[kv++]); }
         k.chain.store (u.kitVals[kv++] > 0.5f);
@@ -1288,14 +1288,15 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                 {
                     juce::StringArray st;
                     for (int k = 0; k < bd::maxSteps; ++k)
-                        if (const int v = kit.hitAt (p, r, k); v > 0) st.add (juce::String (k) + ":" + juce::String (v) + ":" + juce::String (kit.rawAt (p, r, k)));
+                        if (const int v = kit.hitAt (p, r, k); v > 0)
+                            st.add (juce::String (k) + ":" + juce::String (v) + ":" + juce::String (kit.rawAt (p, r, k)) + (kit.splitAt (p, r, k) ? ":1" : ""));   // :1 = split
                     kp.add (st.joinIntoString ("."));
                 }
                 dx->setAttribute ("kitPat" + juce::String (p), kp.joinIntoString ("|"));
             }
             juce::StringArray lens, reps, pads, kr;
             for (int p = 0; p < bd::numPats; ++p) { lens.add (juce::String (kit.lenIdx[p].load())); reps.add (juce::String (kit.reps[p].load())); }
-            for (int pd = 0; pd < bd::numPads; ++pd)
+            for (int pd = 0; pd < bd::numPadSlots; ++pd)
                 pads.add (juce::String (kit.padRow[pd].load()) + ":" + juce::String (kit.padHit[pd].load()) + ":" + juce::String (kit.padMidi[pd].load()));
             for (int r = 0; r < bd::numRows; ++r)
             {
@@ -1316,6 +1317,8 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
             dx->setAttribute ("kitPads", pads.joinIntoString (","));
             dx->setAttribute ("kitPadOpts", juce::String ((int) kit.noteRepeat.load()) + "," + juce::String (kit.nrRate.load()) + ","
                                               + juce::String ((int) kit.fullLevel.load()));
+            dx->setAttribute ("kitPadLen", kit.padLen.load());
+            dx->setAttribute ("kitPadBank", kit.padBank.load());
             dx->setAttribute ("kitFile", kitSrc);
             dx->setAttribute ("kitRows", kr.joinIntoString ("|"));
         }
@@ -1434,8 +1437,9 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                         {
                             juce::StringArray f; f.addTokens (t, ":", {});
                             if (f.size() < 2) continue;
-                            kit.setStep (p, r, juce::jlimit (0, bd::maxSteps - 1, f[0].getIntValue()), f[1].getIntValue(),
-                                         f.size() > 2 ? f[2].getIntValue() : bd::defVel);
+                            const int sk = juce::jlimit (0, bd::maxSteps - 1, f[0].getIntValue());
+                            kit.setStep (p, r, sk, f[1].getIntValue(), f.size() > 2 ? f[2].getIntValue() : bd::defVel);
+                            kit.setSplit (p, r, sk, f.size() > 3 && f[3].getIntValue() != 0 && f[1].getIntValue() > 0);
                         }
                     }
                 };
@@ -1452,7 +1456,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                         kit.lenIdx[p].store (p < lens.size() ? juce::jlimit (0, 5, lens[p].getIntValue()) : juce::jlimit (0, 5, (int) pKitLen[i]->load()));
                         kit.reps[p].store (p < reps.size() ? juce::jlimit (0, 16, reps[p].getIntValue()) : 1);
                     }
-                    for (int pd = 0; pd < juce::jmin (pads.size(), (int) bd::numPads); ++pd)
+                    for (int pd = 0; pd < juce::jmin (pads.size(), (int) bd::numPadSlots); ++pd)
                     {
                         juce::StringArray f; f.addTokens (pads[pd], ":", {});
                         if (f.size() < 3) continue;
@@ -1461,7 +1465,10 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                         kit.padHit[pd].store (f[1].getIntValue());
                         kit.padMidi[pd].store (f[2].getIntValue());
                     }
-                    if (opts.size() >= 3) { kit.noteRepeat.store (opts[0].getIntValue() != 0); kit.nrRate.store (juce::jlimit (0, 3, opts[1].getIntValue())); kit.fullLevel.store (opts[2].getIntValue() != 0); }
+                    kit.padLen.store (juce::jlimit (0, bd::numPadLens - 1, dx->getIntAttribute ("kitPadLen", 0)));
+                    kit.padBank.store (juce::jlimit (0, bd::numPadBanks - 1, dx->getIntAttribute ("kitPadBank", 0)));
+                    if (opts.size() >= 3) { kit.noteRepeat.store (false);   // NOTE REPEAT is now SLICE LEN
+                                             kit.nrRate.store (juce::jlimit (0, 3, opts[1].getIntValue())); kit.fullLevel.store (opts[2].getIntValue() != 0); }
                     kit.chain.store (dx->getIntAttribute ("kitChain") != 0);
                     kit.swing.store (juce::jlimit (0.5f, 0.75f, (float) dx->getDoubleAttribute ("kitSwing", 0.62)));
                     const int ep = juce::jlimit (0, bd::numPats - 1, dx->getIntAttribute ("kitEdit"));

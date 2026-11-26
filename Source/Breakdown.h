@@ -34,7 +34,13 @@ inline const int rowMapV1[] { kick, snare, hat, cym, perc, fill, brk, bass, note
 inline const int rowMapV2[] { kick, snare, hat, cym, perc, fill, brk, sub, midb, notes, vox, adlib, uniq };
 inline const int rowMapV3[] { kick, snare, hat, cym, perc, fill, brk, bass, sub, midb, notes, vox, adlib, uniq };
 constexpr int numPats = 4;                            // patterns A-D per kit
-constexpr int numPads = 9;                            // 3 x 3 pad mode
+constexpr int numPads = 9;                            // 3 x 3 pad mode (one bank)
+constexpr int numPadBanks = 4, numPadSlots = numPads * numPadBanks;   // banks 5 6 7 8: drums, perc, melody, bass
+inline const char* padBankNames[numPadBanks] { "DRUMS", "PERC", "MELODY", "BASS" };
+// pad SLICE LEN: how long a pad hit plays (Full = the slice as cut and the rank's SUS)
+constexpr int numPadLens = 7;
+inline const char* padLenNames[numPadLens] { "Full", "1 Bar", "1/2", "1/4", "1/8", "1/16", "1/32" };
+inline const double padLenBeats[numPadLens] { 0.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125 };
 constexpr int defVel = 100;
 inline const int lenBars[] { 1, 2, 4, 8, 16, 32 };
 // SUS (0..1): the tail. 0 = a sharp stab, up to 0.5 the tail is shortened (it fades), 0.5 = the slice as cut,
@@ -139,7 +145,7 @@ struct RowEngine
     void stop (double outRate, int fxSamples);
     float eqKey[3] { 1e9f, 1e9f, 1e9f };
     float level = 0.f;
-    void trigger (const Hit& h, double speed, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false);
+    void trigger (const Hit& h, double speed, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false, double forceLen = 0.0);
     // adds this row into L/R (n samples); gain includes row volume, mute/solo and the deck gain.
     // trigHit: hit index | velocity << 8
     void render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, double samplesPerStep,
@@ -171,8 +177,12 @@ public:
     bool revAt (int p, int r, int s) const { return (vel[p][r][s].load (std::memory_order_relaxed) & revBit) != 0; }
     int rawAt (int p, int r, int s) const { return vel[p][r][s].load (std::memory_order_relaxed); }   // velocity + reverse flag
     void setReversed (int p, int r, int s, bool on) { const int v = rawAt (p, r, s); vel[p][r][s].store ((uint8_t) (on ? (v | revBit) : (v & 0x7f))); }
+    // SPLIT: the step plays twice, as two 1/32 notes (right-click a step or a rank)
+    bool splitAt (int p, int r, int s) const { return split[p][r][s].load (std::memory_order_relaxed) != 0; }
+    void setSplit (int p, int r, int s, bool on) { split[p][r][s].store ((uint8_t) (on ? 1 : 0)); }
     void setStep (int p, int r, int s, int hit, int v = defVel)
     {
+        if (hit <= 0) split[p][r][s].store (0);
         vel[p][r][s].store ((uint8_t) (juce::jlimit (1, 127, v & 0x7f) | (v & revBit)));
         pat[p][r][s].store ((int8_t) juce::jlimit (0, maxHits, hit));
     }
@@ -195,20 +205,23 @@ public:
     RowSettings rs[numRows];
     std::atomic<int8_t> pat[numPats][numRows][maxSteps];
     std::atomic<uint8_t> vel[numPats][numRows][maxSteps];
+    std::atomic<uint8_t> split[numPats][numRows][maxSteps];   // 1 = split into two 1/32 notes
     std::atomic<int> lenIdx[numPats];            // index into lenBars
     std::atomic<int> reps[numPats];              // chain: times each pattern plays (0 = skipped)
     std::atomic<bool> chain { false };
     std::atomic<int> editPat { 0 }, playPat { 0 }, cuedPat { -1 };
     std::atomic<int> uiPat { 0 }, uiRep { 0 };
     // pads
-    std::atomic<int> padRow[numPads], padHit[numPads];   // padHit -1 = the row's selected hit
-    std::atomic<int> padMidi[numPads];                   // channel * 128 + note
+    std::atomic<int> padRow[numPadSlots], padHit[numPadSlots];   // padHit -1 = the row's selected hit (slot = bank * 9 + pad)
+    std::atomic<int> padMidi[numPadSlots];                       // channel * 128 + note
+    std::atomic<int> padBank { 0 }, padLen { 0 };                // the bank on screen; pad SLICE LEN (padLenNames)
+    void defaultPads();
     std::atomic<int> padLearn { -1 };
     std::atomic<bool> padRec { false }, noteRepeat { false }, fullLevel { false }, erase { false };
     std::atomic<float> swing { 0.62f };   // kit SWING: 0.50 = straight .. 0.75 = hard shuffle (share of each 1/8 the first 1/16 takes)
     std::atomic<bool> bands { true };   // BANDS: each row plays through its own frequency band (rowBand)
     std::atomic<int> nrRate { 2 };
-    std::atomic<float> uiPadFlash[numPads] {};
+    std::atomic<float> uiPadFlash[numPadSlots] {};
     std::atomic<int> uiStep { -1 };
     std::atomic<float> uiRowLevel[numRows] {};
     std::atomic<int> uiState { 0 };          // 0 nothing, 1 analysing, 2 ready
@@ -227,8 +240,9 @@ private:
     long long lastStepAbs = LLONG_MIN, last32 = LLONG_MIN, patStartAbs = 0, skipAbs[numRows];
     int swPend[numRows] { -1, -1, -1, -1, -1, -1, -1, -1, -1 }, swHit[numRows] {};   // a swung step that lands in a later block (samples left)
     int curPat = 0, repCount = 0;
-    uint32_t held = 0;
-    int heldVel[numPads] {};
+    uint64_t held = 0;
+    int heldVel[numPadSlots] {};
+    int lastSt = -1;   // the step playing now (its split half comes 1/32 later)
     struct PadEvt { int pad, vel; };
     std::vector<PadEvt> padEvts;   // audio thread only
     int padTarget (int pad, int& row) const;

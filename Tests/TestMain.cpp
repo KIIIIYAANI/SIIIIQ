@@ -1763,6 +1763,48 @@ int main (int argc, char** argv)
                "undo puts BPM and a rank's swing back, redo does them again");
         proc.undo();
     }
+    // ---- split steps (2 x 1/32), pad banks, slice len ----
+    {
+        auto& kit = proc.getKit (0);
+        auto kd = kit.getKitForGui();
+        int kr = -1;
+        if (kd != nullptr) for (int r = 0; r < bd::numRows; ++r) if (bd::isDrumRow (r) && ! kd->rows[r].empty()) { kr = r; break; }
+        if (kr >= 0)
+        {
+            auto energy = [] (const juce::AudioBuffer<float>& b, int from, int to)
+            { double e = 0; for (int c = 0; c < b.getNumChannels(); ++c) for (int i = juce::jmax (0, from); i < juce::jmin (to, b.getNumSamples()); ++i) e += b.getSample (c, i) * b.getSample (c, i); return e; };
+            const int D = 3;
+            const double bpm = 120.0, sr = 44100.0, spStep = 0.25 * 60.0 / bpm * sr;
+            kit.clearPattern (D); kit.lenIdx[D].store (0);
+            const float sus0 = kit.rs[kr].sustain.load();
+            kit.rs[kr].sustain.store (0.05f);   // a short stab: the first hit is gone before the half step
+            kit.setStep (D, kr, 0, 1, 120);
+            juce::AudioBuffer<float> one, two;
+            kit.renderOffline (1 << kr, D, bpm, sr, one);
+            kit.setSplit (D, kr, 0, true);
+            kit.renderOffline (1 << kr, D, bpm, sr, two);
+            const int h0 = (int) (spStep * 0.5) + 20, h1 = (int) spStep;
+            check (energy (two, h0, h1) > energy (one, h0, h1) * 3.0 + 1e-9, "split step: a second hit plays a 1/32 later");
+            kit.setStep (D, kr, 0, 0);
+            check (! kit.splitAt (D, kr, 0), "clearing a step clears its split");
+            // undo covers splits
+            kit.setStep (D, kr, 4, 1, 100);
+            proc.undoTick(); pump (50); proc.undoTick(); pump (700); proc.undoTick();
+            kit.setSplit (D, kr, 4, true);
+            proc.undo();
+            check (! kit.splitAt (D, kr, 4), "undo removes a split");
+            kit.clearPattern (D);
+            kit.rs[kr].sustain.store (sus0);
+        }
+        else check (false, "split test: deck 1 has a kit with a drum rank");
+        // banks: 4 x 9 pads, MIDI ch 10 notes 36-71; slice len and bank are copied with the deck
+        check (kit.padForNote (9, 36) == 0 && kit.padForNote (9, 36 + 9 * 2 + 4) == 22 && kit.padRow[22].load() == bd::notes && kit.padHit[22].load() == 4,
+               "pad banks: MELODY pad 5 = melody slice 5, MIDI note 58");
+        kit.padLen.store (5); kit.padBank.store (3);
+        proc.getKit (3).copySettingsFrom (kit);
+        check (proc.getKit (3).padLen.load() == 5 && proc.getKit (3).padBank.load() == 3, "slice len and pad bank copy with the kit");
+        kit.padLen.store (0); kit.padBank.store (0);
+    }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;
 }

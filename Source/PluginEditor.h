@@ -305,7 +305,7 @@ private:
 // velocity (VEL) or to choose which hit it plays (HIT). SELECT (or shift-drag) draws a box: copy, paste, duplicate.
 // Patterns A-D: click to edit (and play it next); CHAIN plays them in order, each for its repeat count.
 // PADS view: 9 MPC-style pads (pad 1 bottom left) with REC, note repeat, full level, erase and MIDI learn.
-class KitPage : public juce::Component
+class KitPage : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     KitPage (MeltdeckProcessor&, int deck, juce::Colour, const SkinState&);
@@ -318,14 +318,22 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
     void tick();
     bool showsPads() const { return padView && isShowing(); }
-    // laptop keys for the pads: Z X C = pads 1-3, A S D = 4-6, Q W E = 7-9 (as the pads sit on screen)
-    static constexpr const char* padKeys = "zxcasdqwe";
+    // laptop keys for the pads: B N M = pads 1-3, G H J = 4-6, T Y U = 7-9 (as the pads sit on screen); 5 6 7 8 = bank
+    static constexpr const char* padKeys = "bnmghjtyu";
     void padKey (int pad, bool down);
+    int slotOf (int pd) const { return proc.getKit (deck).padBank.load() * bd::numPads + pd; }   // bank pad -> kit pad slot
+    void setPadBank (int b);
+    static bool padKeysOn (MeltdeckProcessor& p) { return (bool) p.apvts.state.getProperty ("padKeys", true); }
+    // drag a rank's slice (its name box) onto a pad
+    bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("slice:"); }
+    void itemDropped (const SourceDetails& d) override;
+    void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dropHover = false; repaint(); }
     static constexpr int headH = 64, rowH = 20;
     // set by the editor: true while the laptop KEYS play the decks (then plain letter hotkeys need Shift)
     static inline std::function<bool()> laptopKeysOn;
 private:
-    int vis() const { return zoomSteps; }   // steps on screen: 16 (1 bar), 32 (2 bars) or 64 (4 bars)
+    int vis() const { return zoomSteps; }   // steps on screen: 16 (1 bar) .. 256 (16 bars)
     void setZoom (int steps);
     void setFollow (bool on);
     void pageBy (int delta);
@@ -346,6 +354,7 @@ private:
     void nudgeHits (int row, int delta);   // the selected steps on this row play the next / previous hit
     void patternMenu (int p);
     void padMenu (int pad);
+    void stepMenu (int row, int step);   // right-click a step: split it / the rank into 1/32s
     void audition (int row, int hit);
     bool auditionOn() const { return audBtn.getToggleState(); }
     void copySel();
@@ -363,7 +372,9 @@ private:
         selBtn { "SELECT" };
     juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
         copyBtn { "COPY" }, pasteBtn { "PASTE" }, dupBtn { "DUP" }, prevBtn { "<" }, nextBtn { ">" }, followBtn { "FOLLOW" }, zoomBtn { "2 BARS" };
-    juce::TextButton recBtn { "REC" }, nrBtn { "NOTE REPEAT" }, fullBtn { "FULL LEVEL" }, eraseBtn { "ERASE" }, learnBtn { "LEARN MIDI" };
+    juce::TextButton bankBtns[bd::numPadBanks], padKeysBtn { "KEYS > PADS" };
+    bool dropHover = false;
+    juce::TextButton recBtn { "REC > STEPS" }, nrBtn { "SLICE LEN" }, fullBtn { "FULL LEVEL" }, eraseBtn { "ERASE" }, learnBtn { "LEARN MIDI" };
     juce::Label status;
     juce::OwnedArray<Knob> knobs;                 // numRows x 7 (TONE)
     juce::OwnedArray<Knob> fxKnobs;               // numRows x 7 (FX)
@@ -380,7 +391,7 @@ private:
     int page = 0;
     juce::uint32 manualUntil = 0;
     // mouse
-    enum class Drag { none, paint, cell, marquee, pad };
+    enum class Drag { none, paint, cell, marquee, pad, slice };
     Drag drag = Drag::none;
     int dragRow = -1, dragVal = 0, lastStep = -1;
     int cellR = -1, cellSt = -1, startVel = 0, startHit = 0, axis = 0;
@@ -389,7 +400,7 @@ private:
     // selection (rows / steps, inclusive) and the cursor (paste point)
     bool hasSel = false;
     int selR0 = 0, selR1 = 0, selS0 = 0, selS1 = 0, anchorR = 0, anchorS = 0, cursorR = 0, cursorSt = 0;
-    struct Clip { int row0 = 0, rows = 0, steps = 0; std::vector<int> hit, vel; };
+    struct Clip { int row0 = 0, rows = 0, steps = 0; std::vector<int> hit, vel, split; };
     static Clip clip;
     int padSel = 0, padDownIdx = -1;
 };
@@ -577,7 +588,7 @@ private:
     bool keysOn() const { return keysBtn.getToggleState(); }
     int heldKeyCode[32] {};       // keyboard key code held per pad key (0 = up)
     int heldKitKey[9] {};         // ... and per kit pad (pad view)
-    int heldKitDeck[9] {};
+    int heldKitDeck[9] {}, heldKitSlot[9] {};
 
     MeltdeckProcessor& proc;
     ui::LookAndFeel lnf;

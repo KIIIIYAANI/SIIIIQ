@@ -49,7 +49,7 @@ public:
     bool redo();
     bool canUndo() const { return ! undoStack.empty() || undoPendingChange; }
     bool canRedo() const { return ! redoStack.empty(); }
-    struct UndoSnap { std::vector<float> params; std::vector<int8_t> pat; std::vector<uint8_t> vel; std::vector<float> kitVals; };
+    struct UndoSnap { std::vector<float> params; std::vector<int8_t> pat; std::vector<uint8_t> vel, sub; std::vector<float> kitVals; };
     UndoSnap captureUndo() const;
     void applyUndo (const UndoSnap&);
     std::vector<UndoSnap> undoStack, redoStack;

@@ -652,7 +652,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 }
 
 //==============================================================================
-void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed)
+void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed, double forceLen)
 {
     // the next hit on the row cuts the one before it (a fast fade, no click), also one already in its release
     for (auto& vc : v) if (vc.active) vc.fadeStep = juce::jmax (vc.fadeStep, 1.f / 96.f);
@@ -681,6 +681,14 @@ void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, d
         nv.gate = juce::jmax (natural, held);
         nv.relStep = (float) (1.0 / (0.012 * outRate));
         nv.end = reversed ? 0.0 : srcLen;   // held: plays on through the source (backwards when reversed)
+    }
+    if (forceLen > 0.0)
+    {
+        // pad SLICE LEN: exactly this long (a short fade at the end); longer than the slice plays on through the source
+        const double rel = juce::jmin (0.006 * outRate, forceLen * 0.3);
+        nv.gate = juce::jmax (1.0, forceLen - rel);
+        nv.relStep = (float) (1.0 / juce::jmax (1.0, rel));
+        nv.end = forceLen > natural ? (reversed ? 0.0 : srcLen) : (reversed ? h.start : h.start + h.len);
     }
 }
 
@@ -713,7 +721,9 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             const int h = code & 0xff, vl = (code >> 8) & 0x7f;
             const bool rv = (((code >> 15) & 1) != 0) != rs.backward.load();   // the step's flag flips the row's
             const float vg = vl > 0 ? std::pow ((float) vl / (float) defVel, 1.4f) : 1.f;
-            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, vg, sus, spStep, (double) len, outRate, rv);
+            const int pl = (code >> 16) & 7;   // pad SLICE LEN (0 = full)
+            const double force = pl > 0 && pl < numPadLens ? padLenBeats[pl] * 4.0 * spStep : 0.0;
+            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, vg, sus, spStep, (double) len, outRate, rv, force);
         }
         float l = 0.f, r = 0.f;
         for (auto& vc : v)
@@ -945,10 +955,25 @@ KitPlayer::KitPlayer()
 {
     clearPattern (-2);
     for (int p = 0; p < numPats; ++p) { lenIdx[p].store (2); reps[p].store (1); }
-    const int defRows[numPads] { kick, snare, clap, hat, perc, bass, notes, vox, sub };   // pad 1 = bottom left
-    for (int i = 0; i < numPads; ++i) { padRow[i].store (defRows[i]); padHit[i].store (-1); padMidi[i].store (9 * 128 + 36 + i); }
+    defaultPads();
     for (auto& s : skipAbs) s = LLONG_MIN;
     padEvts.reserve (64);
+}
+
+// pad banks: 5 DRUMS (one rank per pad), 6 PERC, 7 MELODY (the melody rank's hits 1-9), 8 BASS (the bassline's hits 1-9).
+// Pad 1 is bottom left. MIDI: ch 10, notes 36 + slot (36-71).
+void KitPlayer::defaultPads()
+{
+    const int drums[numPads] { kick, snare, clap, hat, perc, bass, notes, vox, sub };
+    const int percs[numPads] { perc, clap, hat, cym, uniq, fill, brk, adlib, snare };
+    for (int i = 0; i < numPads; ++i)
+    {
+        padRow[i].store (drums[i]); padHit[i].store (-1);
+        padRow[numPads + i].store (percs[i]); padHit[numPads + i].store (-1);
+        padRow[2 * numPads + i].store (notes); padHit[2 * numPads + i].store (i);
+        padRow[3 * numPads + i].store (bass); padHit[3 * numPads + i].store (i);
+    }
+    for (int i = 0; i < numPadSlots; ++i) padMidi[i].store (9 * 128 + 36 + i);
 }
 
 void KitPlayer::resetAll()
@@ -958,8 +983,8 @@ void KitPlayer::resetAll()
     clearPattern (-2);
     for (int p = 0; p < numPats; ++p) { lenIdx[p].store (2); reps[p].store (1); }
     chain.store (false); editPat.store (0); playPat.store (0); cuedPat.store (-1);
-    const int defRows[numPads] { kick, snare, clap, hat, perc, bass, notes, vox, sub };
-    for (int i = 0; i < numPads; ++i) { padRow[i].store (defRows[i]); padHit[i].store (-1); padMidi[i].store (9 * 128 + 36 + i); }
+    defaultPads();
+    padBank.store (0); padLen.store (0);
     for (auto& q : rs)
     {
         q.vol = 1.f; q.pitch = 0.f; q.attack = 0.f; q.sustain = susNatural; q.low = q.mid = q.high = 0.f;
@@ -983,7 +1008,7 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
     for (int p = 0; p < numPats; ++p)
     {
         for (int r = 0; r < numRows; ++r)
-            for (int st = 0; st < maxSteps; ++st) { pat[p][r][st].store (o.pat[p][r][st].load()); vel[p][r][st].store (o.vel[p][r][st].load()); }
+            for (int st = 0; st < maxSteps; ++st) { pat[p][r][st].store (o.pat[p][r][st].load()); vel[p][r][st].store (o.vel[p][r][st].load()); split[p][r][st].store (o.split[p][r][st].load()); }
         lenIdx[p].store (o.lenIdx[p].load()); reps[p].store (o.reps[p].load());
     }
     chain.store (o.chain.load()); editPat.store (o.editPat.load()); playPat.store (o.playPat.load()); bands.store (o.bands.load()); swing.store (o.swing.load());
@@ -997,7 +1022,8 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
             x->store (y->load());
         a.mute.store (b.mute.load()); a.solo.store (b.solo.load()); a.backward.store (b.backward.load()); a.swing.store (b.swing.load()); a.sel.store (b.sel.load());
     }
-    for (int pd = 0; pd < numPads; ++pd) { padRow[pd].store (o.padRow[pd].load()); padHit[pd].store (o.padHit[pd].load()); }
+    for (int pd = 0; pd < numPadSlots; ++pd) { padRow[pd].store (o.padRow[pd].load()); padHit[pd].store (o.padHit[pd].load()); }
+    padBank.store (o.padBank.load()); padLen.store (o.padLen.load());
 }
 
 void KitPlayer::setKit (std::shared_ptr<KitData> k, bool keepPattern)
@@ -1017,20 +1043,20 @@ void KitPlayer::clearPattern (int p)
 {
     for (int q = 0; q < numPats; ++q)
         if (p == -2 || q == (p < 0 ? editPat.load() : p))
-            for (int r = 0; r < numRows; ++r) for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); vel[q][r][s].store ((uint8_t) defVel); }
+            for (int r = 0; r < numRows; ++r) for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); vel[q][r][s].store ((uint8_t) defVel); split[q][r][s].store (0); }
 }
 
 void KitPlayer::clearRow (int r, int p)
 {
     const int q = p < 0 ? editPat.load() : p;
-    for (int s = 0; s < maxSteps; ++s) pat[q][r][s].store (0);
+    for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); split[q][r][s].store (0); }
 }
 
 void KitPlayer::copyPattern (int from, int to)
 {
     if (from == to) return;
     for (int r = 0; r < numRows; ++r)
-        for (int s = 0; s < maxSteps; ++s) { vel[to][r][s].store (vel[from][r][s].load()); pat[to][r][s].store (pat[from][r][s].load()); }
+        for (int s = 0; s < maxSteps; ++s) { vel[to][r][s].store (vel[from][r][s].load()); pat[to][r][s].store (pat[from][r][s].load()); split[to][r][s].store (split[from][r][s].load()); }
     lenIdx[to].store (lenIdx[from].load());
 }
 
@@ -1125,19 +1151,19 @@ int KitPlayer::padTarget (int pad, int& row) const
 
 void KitPlayer::padDown (int pad, int velocity)
 {
-    if (pad < 0 || pad >= numPads) return;
+    if (pad < 0 || pad >= numPadSlots) return;
     if (padEvts.size() < 64) padEvts.push_back ({ pad, juce::jlimit (1, 127, velocity) });
 }
 
 void KitPlayer::padUp (int pad)
 {
-    if (pad >= 0 && pad < numPads) held &= ~(1u << pad);
+    if (pad >= 0 && pad < numPadSlots) held &= ~(1ull << pad);
 }
 
 int KitPlayer::padForNote (int ch, int note) const
 {
     const int key = ch * 128 + note;
-    for (int i = 0; i < numPads; ++i) if (padMidi[i].load() == key) return i;
+    for (int i = 0; i < numPadSlots; ++i) if (padMidi[i].load() == key) return i;
     return -1;
 }
 
@@ -1185,12 +1211,12 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         int r = 0;
         const int h = padTarget (e.pad, r);
         const int v = fullLevel.load() ? 127 : e.vel;
-        held |= 1u << e.pad;
+        held |= 1ull << e.pad;
         heldVel[e.pad] = v;
         uiPadFlash[e.pad].store (1.f);
         if (kit->rows[r].empty() || h < 0 || h >= (int) kit->rows[r].size()) continue;
         if (erase.load()) continue;   // ERASE + pad: removes the pad's row as the steps go by (below)
-        trigAt[r].push_back (0); trigHit[r].push_back (h | (v << 8));
+        trigAt[r].push_back (0); trigHit[r].push_back (h | (v << 8) | (juce::jlimit (0, numPadLens - 1, padLen.load()) << 16));   // SLICE LEN
         if (run && padRec.load() && lastStepAbs != LLONG_MIN)
         {
             const long long aR = (long long) std::llround (ctx.beatPos * 4.0);
@@ -1221,8 +1247,8 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             last32 = a32;
             // note repeat: held pads retrigger on the rate grid (and record with REC)
             if (noteRepeat.load() && held != 0 && a32 % nrStep == 0)
-                for (int pd = 0; pd < numPads; ++pd)
-                    if (((held >> pd) & 1u) != 0 && ! erase.load())
+                for (int pd = 0; pd < numPadSlots; ++pd)
+                    if (((held >> pd) & 1ull) != 0 && ! erase.load())
                     {
                         int r = 0;
                         const int h = padTarget (pd, r);
@@ -1230,7 +1256,21 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                         if (a32 % 2 == 0 && padRec.load() && lastStepAbs != LLONG_MIN) continue;   // on a 1/16: written + played below
                         trigAt[r].push_back (i); trigHit[r].push_back (h | (heldVel[pd] << 8));
                     }
-            if (a32 % 2 != 0) continue;
+            if (a32 % 2 != 0)
+            {
+                // the second half of a split step: a 1/32 later, same hit and velocity
+                if (lastSt >= 0 && lastStepAbs != LLONG_MIN && lastStepAbs == (a32 - 1) / 2)
+                    for (int r = 0; r < numRows; ++r)
+                        if (split[curPat][r][lastSt].load (std::memory_order_relaxed) != 0)
+                            if (const int v = pat[curPat][r][lastSt].load (std::memory_order_relaxed); v > 0)
+                            {
+                                const int at = (rs[r].swing.load() && (lastStepAbs & 1) != 0) ? i + swDelay : i;
+                                const int code = (v - 1) | (vel[curPat][r][lastSt].load (std::memory_order_relaxed) << 8);
+                                if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
+                                else if (swPend[r] < 0) { swPend[r] = at - n; swHit[r] = code; }
+                            }
+                continue;
+            }
             const long long a = a32 / 2;
             if (a == lastStepAbs) continue;
             if (lastStepAbs == LLONG_MIN)
@@ -1248,14 +1288,15 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             if (a < patStartAbs) patStartAbs = a - (((a % patSteps (curPat)) + patSteps (curPat)) % patSteps (curPat));   // the clock jumped back
             if (a - patStartAbs >= patSteps (curPat)) nextPattern (a);
             const int st = (int) (a - patStartAbs);
+            lastSt = st;
             uiStep.store (st);
             uiPat.store (curPat);
             uiRep.store (repCount);
             for (int r = 0; r < numRows; ++r)
             {
                 if (erase.load())
-                    for (int pd = 0; pd < numPads; ++pd)
-                        if (((held >> pd) & 1u) != 0 && padRow[pd].load() == r) pat[curPat][r][st].store (0);
+                    for (int pd = 0; pd < numPadSlots; ++pd)
+                        if (((held >> pd) & 1ull) != 0 && padRow[pd].load() == r) pat[curPat][r][st].store (0);
                 if (skipAbs[r] == a) { skipAbs[r] = LLONG_MIN; continue; }
                 if (const int v = pat[curPat][r][st].load (std::memory_order_relaxed); v > 0)
                 {
@@ -1268,8 +1309,8 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             }
             // note repeat + REC: held pads are written on each 1/16 they land on
             if (noteRepeat.load() && padRec.load() && held != 0 && a32 % nrStep == 0 && ! erase.load())
-                for (int pd = 0; pd < numPads; ++pd)
-                    if (((held >> pd) & 1u) != 0)
+                for (int pd = 0; pd < numPadSlots; ++pd)
+                    if (((held >> pd) & 1ull) != 0)
                     {
                         int r = 0;
                         const int h = padTarget (pd, r);
@@ -1279,7 +1320,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                     }
         }
     }
-    else { lastStepAbs = LLONG_MIN; last32 = LLONG_MIN; uiStep.store (-1); }
+    else { lastStepAbs = LLONG_MIN; last32 = LLONG_MIN; lastSt = -1; uiStep.store (-1); }
     for (auto& f : uiPadFlash) f.store (f.load() * 0.85f);
     for (int r = 0; r < numRows; ++r)
         if (trigAt[r].size() > 1)   // pads + steps in one block: keep them in time order
@@ -1326,16 +1367,31 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
     for (int pass = 0; pass < 2; ++pass)
     {
         int nextStep = 0;
+        int pendOff[numRows], pendHit[numRows] {};
+        for (auto& po : pendOff) po = -1;
         for (int pos = 0; pos < total; pos += block)
         {
             const int n = juce::jmin (block, total - pos);
-            for (int r = 0; r < numRows; ++r) { at[r].clear(); hit[r].clear(); }
+            for (int r = 0; r < numRows; ++r)
+            {
+                at[r].clear(); hit[r].clear();
+                if (pendOff[r] >= 0) { if (pendOff[r] < n) { at[r].push_back (pendOff[r]); hit[r].push_back (pendHit[r]); pendOff[r] = -1; } else pendOff[r] -= n; }
+            }
             while (nextStep < steps && (int) std::round (nextStep * spStep) < pos + n)
             {
                 const int off = juce::jmax (0, (int) std::round (nextStep * spStep) - pos);
                 for (int r = 0; r < numRows; ++r)
                     if (((rowMask >> r) & 1) != 0)
-                        if (const int v = pat[p][r][nextStep].load(); v > 0) { at[r].push_back (off); hit[r].push_back ((v - 1) | (vel[p][r][nextStep].load() << 8)); }
+                        if (const int v = pat[p][r][nextStep].load(); v > 0)
+                        {
+                            at[r].push_back (off); hit[r].push_back ((v - 1) | (vel[p][r][nextStep].load() << 8));
+                            if (split[p][r][nextStep].load() != 0)   // split: the second 1/32 (in this block or the next one)
+                            {
+                                const int off2 = (int) std::round ((nextStep + 0.5) * spStep) - pos;
+                                if (off2 < n) { at[r].push_back (off2); hit[r].push_back ((v - 1) | (vel[p][r][nextStep].load() << 8)); }
+                                else { pendOff[r] = off2 - n; pendHit[r] = (v - 1) | (vel[p][r][nextStep].load() << 8); }
+                            }
+                        }
                 ++nextStep;
             }
             juce::AudioBuffer<float> tmp (2, n);
