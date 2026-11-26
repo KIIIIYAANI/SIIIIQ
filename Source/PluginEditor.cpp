@@ -1,5 +1,8 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
+#if JucePlugin_Build_Standalone
+ #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
+#endif
 
 using namespace ui;
 
@@ -1224,8 +1227,31 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     diceAllBtn.onClick = [this] { proc.backup ("before dice all"); for (int r = 0; r < bd::numRows; ++r) proc.getKit (deck).randomizeRow (r, totalSteps(), rnd); repaint(); };
     clearBtn.setTooltip ("Clear every row of this pattern");
     clearBtn.onClick = [this] { proc.backup ("before clear pattern"); proc.getKit (deck).clearPattern(); hasSel = false; repaint(); };
-    scanBtn.setTooltip ("Break the track down again (keeps your patterns)");
-    scanBtn.onClick = [this] { proc.breakDown (deck); };
+    scanBtn.setTooltip ("RESCAN: break the track down again (keeps your patterns). Pick a stem to cut every rank from that stem only (e.g. chop the vocals into the pads), or Full mix.");
+    scanBtn.onClick = [this]
+    {
+        // RESCAN: cut the kit again, from the same source or from one stem (reslice your own sample by stem)
+        auto& k = proc.getKit (deck);
+        auto smp = proc.getDeck (deck).getSampleForGui();
+        const bool stemsReady = smp != nullptr && smp->hasStems && smp->stemProgress.load() >= 0.999f;
+        juce::PopupMenu m;
+        m.addItem ("Rescan (" + juce::String (bd::sliceSourceNames[juce::jlimit (0, 5, k.sliceSrc.load() + 1)]) + ")", smp != nullptr, false, [this] { proc.breakDown (deck); });
+        m.addSeparator();
+        m.addSectionHeader ("Slice every rank from:");
+        for (int src = -1; src <= 4; ++src)
+        {
+            const bool needsStems = src >= 0 && src <= 3;
+            m.addItem (bd::sliceSourceNames[src + 1], smp != nullptr && (! needsStems || stemsReady), k.sliceSrc.load() == src, [this, src]
+            {
+                proc.backup ("before rescan", true);
+                proc.getKit (deck).sliceSrc.store (src);
+                proc.breakDown (deck);
+            });
+        }
+        if (smp != nullptr && ! stemsReady)
+            m.addItem ("Separate stems first (then pick a stem)", [this] { proc.requestStems (deck); });
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&scanBtn));
+    };
     copyBtn.setTooltip ("Copy the selected steps (Cmd+C)");
     copyBtn.onClick = [this] { copySel(); };
     pasteBtn.setTooltip ("Paste at the last step you clicked (Cmd+V). One copied row pastes into the clicked row.");
@@ -1245,7 +1271,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     zoomBtn.onClick = [this]
     {
         juce::PopupMenu m;
-        for (int b : { 1, 2, 4, 8, 16 }) m.addItem (juce::String (b) + (b == 1 ? " bar" : " bars") + " on screen", true, zoomSteps == b * bd::stepsPerBar, [this, b] { setZoom (b * bd::stepsPerBar); });
+        for (int b : { 1, 2, 4, 8, 16 }) m.addItem (juce::String (b) + (b == 1 ? " bar" : " bars") + " on screen", true, zoomBars == b, [this, b] { setZoom (b * bd::stepsPerBar); });
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&zoomBtn));
     };
     follow = (bool) proc.apvts.state.getProperty ("kitFollow" + juce::String (d), true);
@@ -1296,17 +1322,29 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     for (int i = 0; i < bd::numPadBanks; ++i)
     {
         auto& bb = bankBtns[i];
-        bb.setButtonText (juce::String (5 + i) + " " + bd::padBankNames[i]);
+        bb.setButtonText (bankLabel (i));
+        bb.addMouseListener (this, false);   // right-click: rename
         bb.setClickingTogglesState (true);
         bb.setRadioGroupId (500 + d);
         bb.setColour (juce::TextButton::buttonOnColourId, ck::orange);
         bb.setColour (juce::TextButton::textColourOnId, ink);
-        bb.setTooltip (juce::String ("Pad bank ") + bd::padBankNames[i] + " (key " + juce::String (5 + i) + "): its own 9 pads. "
-                       + (i == 0 ? "One rank per pad." : (i == 1 ? "Percussion ranks." : (i == 2 ? "The melody rank's slices 1-9." : "The bassline's slices 1-9."))));
+        bb.setTooltip ("Pad bank " + juce::String (i + 1) + " (key " + juce::String (5 + i) + "): its own 9 pads. Right-click to rename it. "
+                       + (i == 0 ? "Starts as one rank per pad." : (i == 1 ? "Starts with percussion ranks." : (i == 2 ? "Starts with the melody rank's slices 1-9." : "Starts with the bassline's slices 1-9."))));
         bb.onClick = [this, i] { setPadBank (i); };
         addChildComponent (bb);
     }
     addChildComponent (padKeysBtn);
+    // CLICK (metronome on the master tempo) and the time signature, for drumming on the pads
+    metroBtn.setClickingTogglesState (true);
+    metroBtn.setColour (juce::TextButton::buttonOnColourId, ck::orange);
+    metroBtn.setColour (juce::TextButton::textColourOnId, ink);
+    metroBtn.setTooltip ("CLICK: a metronome on the master tempo (accent on the first beat of the bar). Only in your speakers: not recorded, not sent to virtual out.");
+    metroAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "metro", metroBtn);
+    sigBox.addItemList (Params::timeSigNames, 1);
+    sigBox.setTooltip ("Time signature (whole app): the click, kit bars and pattern lengths, and the launch grid's 1 Bar. 6/8, 7/8 and 12/8 click on eighths.");
+    sigAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, "timeSig", sigBox);
+    addChildComponent (metroBtn);
+    addChildComponent (sigBox);
     bankBtns[juce::jlimit (0, bd::numPadBanks - 1, kit.padBank.load())].setToggleState (true, juce::dontSendNotification);
     toggle (fullBtn, ck::lime);
     fullBtn.setTooltip ("FULL LEVEL: every pad hit plays at full velocity");
@@ -1576,6 +1614,7 @@ void KitPage::resized()
     auto r1 = side; recBtn.setBounds (r1.removeFromLeft (bw).reduced (2, 0)); learnBtn.setBounds (r1.removeFromLeft (bw).reduced (2, 0));
     auto r2 = side.translated (0, 32); nrBtn.setBounds (r2.removeFromLeft (bw).reduced (2, 0)); nrCombo.setBounds (r2.removeFromLeft (bw).reduced (2, 0));
     { auto r4 = side.translated (0, 96); padKeysBtn.setBounds (r4.removeFromLeft (bw).reduced (2, 0)); }
+    { auto r5 = side.translated (0, 128); metroBtn.setBounds (r5.removeFromLeft (bw).reduced (2, 0)); sigBox.setBounds (r5.removeFromLeft (bw).reduced (2, 0)); }
     {
         // pad view: the bank tabs on the second line, over the pads
         auto tb = juce::Rectangle<int> ((int) c.grid, y2, juce::jmin ((int) c.gridW, 4 * 92), 22);
@@ -1589,7 +1628,7 @@ void KitPage::setView (bool pads)
 {
     padView = pads;
     proc.apvts.state.setProperty ("kitPads" + juce::String (deck), pads, nullptr);
-    for (auto* ctl : std::initializer_list<juce::Component*> { &recBtn, &nrBtn, &nrCombo, &fullBtn, &eraseBtn, &learnBtn, &padKeysBtn }) ctl->setVisible (pads);
+    for (auto* ctl : std::initializer_list<juce::Component*> { &recBtn, &nrBtn, &nrCombo, &fullBtn, &eraseBtn, &learnBtn, &padKeysBtn, &metroBtn, &sigBox }) ctl->setVisible (pads);
     for (auto& bb : bankBtns) bb.setVisible (pads);
     for (auto* ctl : std::initializer_list<juce::Component*> { &velBtn, &hitBtn, &selBtn, &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &followBtn, &zoomBtn })
         ctl->setVisible (! pads);
@@ -1619,11 +1658,12 @@ int KitPage::stepAt (float x) const
 void KitPage::setZoom (int steps)
 {
     const int first = pageFirst();
-    zoomSteps = 16;
-    while (zoomSteps < steps && zoomSteps < 16 * bd::stepsPerBar) zoomSteps *= 2;   // 1, 2, 4, 8 or 16 bars
-    page = first / zoomSteps;
-    proc.apvts.state.setProperty ("kitZoom" + juce::String (deck), zoomSteps, nullptr);
-    const int bars = zoomSteps / bd::stepsPerBar;
+    // steps = the 4/4 count (16 per bar), as saved: 1, 2, 4, 8 or 16 bars of the time signature on screen
+    zoomBars = 1;
+    while (zoomBars * bd::stepsPerBar < steps && zoomBars < 16) zoomBars *= 2;
+    page = first / vis();
+    proc.apvts.state.setProperty ("kitZoom" + juce::String (deck), zoomBars * bd::stepsPerBar, nullptr);
+    const int bars = zoomBars;
     zoomBtn.setButtonText (juce::String (bars) + (bars == 1 ? " BAR" : " BARS"));
     repaint();
 }
@@ -1701,6 +1741,29 @@ void KitPage::padKey (int pad, bool down)
 {
     if (down) { padSel = pad; proc.sendCommand (MeltdeckProcessor::CmdType::KitPad, deck, slotOf (pad) * 256 + bd::defVel); }
     else proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, deck, slotOf (pad));
+}
+
+juce::String KitPage::bankLabel (int b) const
+{
+    const auto& n = proc.getKit (deck).bankName[juce::jlimit (0, bd::numPadBanks - 1, b)];
+    return n.isEmpty() ? juce::String (b + 1) : n;
+}
+
+void KitPage::renameBank (int b)
+{
+    auto* w = new juce::AlertWindow ("Rename pad bank " + juce::String (b + 1), "A short name for this tab (empty = " + juce::String (b + 1) + ").", juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", proc.getKit (deck).bankName[b], {});
+    w->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<KitPage> (this), w, b] (int r)
+    {
+        if (safe != nullptr && r == 1)
+        {
+            safe->proc.getKit (safe->deck).bankName[b] = w->getTextEditorContents ("name").trim().removeCharacters ("|").substring (0, 14);
+            safe->bankBtns[b].setButtonText (safe->bankLabel (b));
+            safe->repaint();
+        }
+    }), true);
 }
 
 void KitPage::setPadBank (int b)
@@ -1796,11 +1859,13 @@ void KitPage::padMenu (int pd)
     auto& kit = proc.getKit (deck);
     auto k = kit.getKitForGui();
     juce::PopupMenu m;
-    m.addSectionHeader (juce::String (bd::padBankNames[pad / bd::numPads]) + " PAD " + juce::String (pd + 1));
+    m.addSectionHeader ("BANK " + bankLabel (pad / bd::numPads) + "  PAD " + juce::String (pd + 1));
     for (int r = 0; r < bd::numRows; ++r)
     {
         juce::PopupMenu sub;
-        sub.addItem (1000 + r * 100, "Follow the row's hit", true, kit.padRow[pad].load() == r && kit.padHit[pad].load() < 0);
+        sub.addItem (1000 + r * 100, "Follow the rank's chosen slice", true, kit.padRow[pad].load() == r && kit.padHit[pad].load() == -1);
+        sub.addItem (1000 + r * 100 + 90, "NEXT: each hit plays the next slice (the phrase in order)", true, kit.padRow[pad].load() == r && kit.padHit[pad].load() == bd::KitPlayer::padNextHit);
+        sub.addSeparator();
         if (k != nullptr)
             for (int i = 0; i < (int) k->rows[r].size(); ++i)
                 sub.addItem (1000 + r * 100 + 1 + i, k->rows[r][(size_t) i].name, true, kit.padRow[pad].load() == r && kit.padHit[pad].load() == i);
@@ -1816,7 +1881,12 @@ void KitPage::padMenu (int pd)
                          auto& kk = safe->proc.getKit (safe->deck);
                          if (res == 2) { kk.padLearn.store (pad); safe->learnBtn.setToggleState (true, juce::dontSendNotification); }
                          else if (res == 3) kk.padMidi[pad].store (-1);
-                         else if (res >= 1000) { kk.padRow[pad].store ((res - 1000) / 100); kk.padHit[pad].store ((res - 1000) % 100 - 1); }
+                         else if (res >= 1000)
+                         {
+                             kk.padRow[pad].store ((res - 1000) / 100);
+                             kk.padHit[pad].store ((res - 1000) % 100 == 90 ? bd::KitPlayer::padNextHit : (res - 1000) % 100 - 1);
+                             kk.padNext[pad].store (0);
+                         }
                          safe->repaint();
                      });
 }
@@ -1907,8 +1977,8 @@ bool KitPage::keyPressed (const juce::KeyPress& key)
     const auto ch = juce::CharacterFunctions::toLowerCase (key.getTextCharacter());
     if (ch == '[') { pageBy (-1); return true; }
     if (ch == ']') { pageBy (1); return true; }
-    if (ch == '-' || ch == '_') { setZoom (zoomSteps * 2); return true; }
-    if (ch == '=' || ch == '+') { setZoom (zoomSteps / 2); return true; }
+    if (ch == '-' || ch == '_') { setZoom (zoomBars * 2 * bd::stepsPerBar); return true; }
+    if (ch == '=' || ch == '+') { setZoom (zoomBars / 2 * bd::stepsPerBar); return true; }
     // the row under the mouse: arrows change its slice, Return plays it
     const int hr = hoverRow();
     if (hr >= 0 && (kc == juce::KeyPress::leftKey || kc == juce::KeyPress::rightKey))
@@ -1957,8 +2027,9 @@ void KitPage::tick()
     }
     if (! padView)
     {
-        const int total = totalSteps(), first = pageFirst(), bars = juce::jmax (1, total / bd::stepsPerBar);
-        const int b0 = first / bd::stepsPerBar + 1, b1 = juce::jmin (bars, (first + vis()) / bd::stepsPerBar);
+        const int bsT = juce::jmax (4, proc.getKit (deck).barSteps.load());
+        const int total = totalSteps(), first = pageFirst(), bars = juce::jmax (1, total / bsT);
+        const int b0 = first / bsT + 1, b1 = juce::jmin (bars, (first + vis()) / bsT);
         t = (b1 > b0 ? "BARS " + juce::String (b0) + "-" + juce::String (b1) : "BAR " + juce::String (b0)) + "/" + juce::String (bars)
             + (follow ? "  " : " HOLD  ") + t;
     }
@@ -1972,7 +2043,11 @@ void KitPage::tick()
     chainBtn.setToggleState (kit.chain.load(), juce::dontSendNotification);
     recBtn.setToggleState (kit.padRec.load(), juce::dontSendNotification);
     if (! nrCombo.isPopupActive() && nrCombo.getSelectedId() != kit.padLen.load() + 1) nrCombo.setSelectedId (kit.padLen.load() + 1, juce::dontSendNotification);
-    for (int i = 0; i < bd::numPadBanks; ++i) bankBtns[i].setToggleState (i == kit.padBank.load(), juce::dontSendNotification);
+    for (int i = 0; i < bd::numPadBanks; ++i)
+    {
+        bankBtns[i].setToggleState (i == kit.padBank.load(), juce::dontSendNotification);
+        if (bankBtns[i].getButtonText() != bankLabel (i)) bankBtns[i].setButtonText (bankLabel (i));   // a session load / duplicate
+    }
     padKeysBtn.setToggleState (padKeysOn (proc), juce::dontSendNotification);
     fullBtn.setToggleState (kit.fullLevel.load(), juce::dontSendNotification);
     eraseBtn.setToggleState (kit.erase.load(), juce::dontSendNotification);
@@ -2056,8 +2131,9 @@ void KitPage::paint (juce::Graphics& g)
     const float ly = 53.f;
     if (! padView)
     {
-        const int bars = total / bd::stepsPerBar;
-        const int b0 = first / bd::stepsPerBar + 1, b1 = juce::jmin (bars, (first + vs) / bd::stepsPerBar);
+        const int bsP = juce::jmax (4, kit.barSteps.load());
+        const int bars = total / bsP;
+        const int b0 = first / bsP + 1, b1 = juce::jmin (bars, (first + vs) / bsP);
         juce::String rd = (b1 > b0 ? "BARS " + juce::String (b0) + "-" + juce::String (b1) : "BAR " + juce::String (b0)) + " / " + juce::String (bars)
                         + (follow ? "" : "  HOLD");
         juce::ignoreUnused (rd);   // the bar readout is in the status line (left of the grid)
@@ -2172,7 +2248,7 @@ void KitPage::paint (juce::Graphics& g)
                 g.setColour (ck::paper.withAlpha (0.85f));
                 ck::brackets (g, cell.expanded (1.f, 2.f), 3.f, 1.2f);
             }
-            if (kk > 0 && st % bd::stepsPerBar == 0)
+            if (kk > 0 && st % juce::jmax (4, kit.barSteps.load()) == 0)
             {
                 g.setColour (ck::stencil.withAlpha (0.5f));
                 g.fillRect (cell.getX() - (cw > 14.f ? 1.5f : 1.f) - 0.5f, rr.getY() + 1.f, 1.f, rr.getHeight() - 2.f);
@@ -2250,8 +2326,13 @@ void KitPage::paint (juce::Graphics& g)
         juce::String hn = "--";
         if (has)
         {
-            const int hi = hsel >= 0 ? hsel : kit.rs[r].sel.load();
-            if (hi >= 0 && hi < (int) k->rows[r].size()) hn = k->rows[r][(size_t) hi].name + (hsel < 0 ? " *" : "");
+            if (hsel == bd::KitPlayer::padNextHit)
+                hn = "NEXT > " + juce::String ((kit.padNext[sl].load() % juce::jmax (1, (int) k->rows[r].size())) + 1) + "/" + juce::String ((int) k->rows[r].size());
+            else
+            {
+                const int hi = hsel >= 0 ? hsel : kit.rs[r].sel.load();
+                if (hi >= 0 && hi < (int) k->rows[r].size()) hn = k->rows[r][(size_t) hi].name + (hsel < 0 ? " *" : "");
+            }
         }
         g.drawText (hn, face.withTrimmedTop (face.getHeight() * 0.5f).withHeight (face.getHeight() * 0.2f), juce::Justification::centred);
         const bool learning = kit.padLearn.load() == sl;
@@ -2267,19 +2348,25 @@ void KitPage::paint (juce::Graphics& g)
     {
         const int ps = slotOf (padSel);
         const int r = juce::jlimit (0, bd::numRows - 1, kit.padRow[ps].load());
-        g.drawText (juce::String (bd::padBankNames[ps / bd::numPads]) + " PAD " + juce::String (padSel + 1) + "  " + bd::rowNames[r] + "  " + midiNoteText (kit.padMidi[ps].load()), info, juce::Justification::centredLeft);
+ g.drawText ("BANK " + bankLabel (ps / bd::numPads) + "  PAD " + juce::String (padSel + 1) + "  " + bd::rowNames[r] + "  " + midiNoteText (kit.padMidi[ps].load()), info, juce::Justification::centredLeft);
     }
     g.setColour (ck::stencil); g.setFont (ck::mono (9.f));
     const char* help[] { "Click a pad: higher on the pad = harder hit.", "Right-click a pad: pick its rank and hit.",
-                         "Drag a slice name (left) onto a pad to put it there.", "* = the pad follows the rank's hit.",
+                         "Drag a slice name (left) onto a pad to put it there.",
                          "Keys: T Y U / G H J / B N M play the pads, 5 6 7 8 = bank.", "MIDI: ch 10, notes 36-71 (4 banks), or LEARN.",
-                         "REC > STEPS: what you drum is written on the rank's steps." };
-    auto hl = info.withY ((float) headH + 156.f).withHeight (23.f);   // under the pad controls; each line may wrap once
+                         "REC > STEPS: what you drum is written on the rank's steps.", "CLICK: metronome; the box sets the time signature." };
+    auto hl = info.withY ((float) headH + 188.f).withHeight (23.f);   // under the pad controls; each line may wrap once
     for (auto* line : help) { g.drawFittedText (line, hl.toNearestInt(), juce::Justification::topLeft, 2, 1.f); hl.translate (0.f, 24.f); }
 }
 
 void KitPage::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.eventComponent != this)   // a bank tab (listened to): right-click renames it; a left click is the tab's own
+    {
+        for (int b = 0; b < bd::numPadBanks; ++b)
+            if (e.eventComponent == &bankBtns[b] && e.mods.isPopupMenu()) renameBank (b);
+        return;
+    }
     drag = Drag::none;
     dragRow = -1;
     lastStep = -1;
@@ -2387,6 +2474,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
 
 void KitPage::mouseDrag (const juce::MouseEvent& e)
 {
+    if (e.eventComponent != this) return;
     auto& kit = proc.getKit (deck);
     auto c = cols();
     const int ep = kit.editPat.load();
@@ -2474,8 +2562,9 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     repaint();
 }
 
-void KitPage::mouseUp (const juce::MouseEvent&)
+void KitPage::mouseUp (const juce::MouseEvent& e)
 {
+    if (e.eventComponent != this) return;
     auto& kit = proc.getKit (deck);
     if (drag == Drag::pad && padDownIdx >= 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, deck, padDownIdx);
     if (drag == Drag::cell && axis == 0) kit.setStep (kit.editPat.load(), cellR, cellSt, 0);   // a click on a lit step clears it
@@ -2489,6 +2578,7 @@ void KitPage::mouseUp (const juce::MouseEvent&)
 
 void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (e.eventComponent != this) return;
     auto& kit = proc.getKit (deck);
     // over a pattern: its chain count
     for (int q = 0; q < bd::numPats; ++q)
@@ -3986,6 +4076,29 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
 {
     setLookAndFeel (&lnf);
     lnf.skinPtr = &skin;
+   #if JucePlugin_Build_Standalone
+    // the app on its own: a small audio buffer (128 samples, ~3 ms) once, so pads and keys answer fast.
+    // The user can still pick another size in AUDIO settings; that choice is kept.
+    if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        juce::MessageManager::callAsync ([]
+        {
+            auto* h = juce::StandalonePluginHolder::getInstance();
+            if (h == nullptr || h->settings == nullptr || h->settings->getBoolValue ("siiqLowLatency", false)) return;
+            if (auto* dev = h->deviceManager.getCurrentAudioDevice())
+            {
+                int best = dev->getCurrentBufferSizeSamples();
+                for (int sz : dev->getAvailableBufferSizes()) if (sz >= 128 && sz < best) best = sz;
+                if (best < dev->getCurrentBufferSizeSamples())
+                {
+                    auto setup = h->deviceManager.getAudioDeviceSetup();
+                    setup.bufferSize = best;
+                    h->deviceManager.setAudioDeviceSetup (setup, true);
+                }
+                h->settings->setValue ("siiqLowLatency", true);
+                h->saveAudioDeviceState();
+            }
+        });
+   #endif
     proc.magnet = (bool) proc.apvts.state.getProperty ("magnet", true);
     lnf.detentProvider = [this] (juce::Slider& s, std::vector<std::pair<double, bool>>& ticks, bool& active)
     {

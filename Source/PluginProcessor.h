@@ -150,6 +150,11 @@ private:
     void handleMidi (const juce::MidiMessage& m, const BeatContext& ctx);
     void applyTarget (int target, float norm, bool on, const BeatContext& ctx);
     void handleCommands (const BeatContext& ctx);
+    // pad timing: each GUI pad hit is placed in the block at the time it came in, one block late (steady, no jitter)
+    double prevBlockMs = 0.0, curBlockMs = 0.0;
+    long long metroLast = LLONG_MIN;
+    float metroEnv = 0.f, metroPh = 0.f, metroInc = 0.f;
+    int curBlockN = 0;
     void finishRecording (const juce::File& f, juce::int64 samples);
     void finishTake (const juce::File& folder, const juce::Array<juce::File>& files);
     friend class RecordWriterThread;

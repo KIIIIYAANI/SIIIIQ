@@ -306,6 +306,7 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
 void MeltdeckProcessor::sendCommand (CmdType t, int deck, int idx, double value)
 {
     int s1, n1, s2, n2;
+    if (t == CmdType::KitPad && value == 0.0) value = juce::Time::getMillisecondCounterHiRes();   // when the pad was hit
     cmdFifo.prepareToWrite (1, s1, n1, s2, n2);
     if (n1 > 0) cmdBuf[(size_t) s1] = { t, deck, idx, value };
     else if (n2 > 0) cmdBuf[(size_t) s2] = { t, deck, idx, value };
@@ -336,7 +337,8 @@ void MeltdeckProcessor::handleCommands (const BeatContext& ctx)
                     for (auto& dd : decks) { const bool keep = dd->pauseToStart; dd->pauseToStart = true; dd->pauseDeck(); dd->pauseToStart = keep; }
                 else
                 {
-                    const double q = Params::launchBeats[juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load())];
+                    const int li = juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load());
+                    const double q = li == 1 ? Params::barBeatsFor ((int) apvts.getRawParameterValue ("timeSig")->load()) : Params::launchBeats[li];
                     const double at = q > 0.0 ? std::ceil (ctx.beatPos / q - 1.0e-6) * q : ctx.beatPos;
                     for (auto& dd : decks) if (dd->getSampleForGui() != nullptr) dd->launchAt (at, ctx);
                 }
@@ -348,7 +350,16 @@ void MeltdeckProcessor::handleCommands (const BeatContext& ctx)
             case CmdType::SetGrid:    d.setGridAnchorHere(); break;
             case CmdType::MoveLoop:   d.moveLoop (c.value); break;
             case CmdType::KitHit:     kits[(size_t) c.deck].audition (c.idx / 256, c.idx % 256); break;
-            case CmdType::KitPad:     kits[(size_t) c.deck].padDown (c.idx / 256, c.idx % 256); break;
+            case CmdType::KitPad:
+            {
+                // offset in this block = how long after the last block started the hit came in: every hit is exactly
+                // one block late, so a typed beat keeps its timing (no block-size jitter)
+                int at = 0;
+                if (c.value > 0.0 && prevBlockMs > 0.0 && curBlockMs - prevBlockMs < 250.0)
+                    at = (int) ((c.value - prevBlockMs) * 0.001 * sr);
+                kits[(size_t) c.deck].padDown (c.idx / 256, c.idx % 256, juce::jlimit (0, juce::jmax (0, curBlockN - 1), at));
+                break;
+            }
             case CmdType::KitPadUp:   kits[(size_t) c.deck].padUp (c.idx); break;
             case CmdType::Key:
                 handleMidi (c.value > 0.5 ? juce::MidiMessage::noteOn (Params::keyMidiChannel, c.idx, 1.f)
@@ -511,6 +522,9 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
+    prevBlockMs = curBlockMs;
+    curBlockMs = juce::Time::getMillisecondCounterHiRes();
+    curBlockN = n;
     if (n > fxBus.getNumSamples())
     {
         for (auto& b : deckBufs) b.setSize (2, n, false, false, true);
@@ -558,7 +572,10 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     // ---- Events ----
     {
-        const double lb = Params::launchBeats[juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load())];
+        const int li = juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load());
+        const int sig = (int) apvts.getRawParameterValue ("timeSig")->load();
+        const double lb = li == 1 ? Params::barBeatsFor (sig) : Params::launchBeats[li];
+        for (auto& k : kits) k.barSteps.store (juce::jmax (4, (int) std::lround (Params::barBeatsFor (sig) * 4.0)));
         const bool pts = apvts.getRawParameterValue ("pauseToStart")->load() > 0.5f;
         for (auto& d : decks) { d->launchBeats = lb; d->pauseToStart = pts; }
     }
@@ -922,6 +939,39 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     // ---- Virtual output ----
     externalIO.pushOutput (buffer.getReadPointer (0), buffer.getReadPointer (juce::jmin (1, buffer.getNumChannels() - 1)), n);
+
+    // ---- Metronome (CLICK): only in your speakers, after recording and the virtual out ----
+    {
+        const int sig = juce::jlimit (0, 6, (int) apvts.getRawParameterValue ("timeSig")->load());
+        const double unit = Params::timeSigUnitBeats[sig];
+        const bool on = apvts.getRawParameterValue ("metro")->load() > 0.5f;
+        float* L = buffer.getWritePointer (0);
+        float* R = buffer.getWritePointer (juce::jmin (1, buffer.getNumChannels() - 1));
+        const float decay = (float) std::exp (-1.0 / (0.018 * sr));
+        for (int i = 0; i < n; ++i)
+        {
+            const long long u = (long long) std::floor ((uiBeat.load() + i * (uiBpm.load() / 60.0 / sr)) / unit + 1.0e-9);
+            if (u != metroLast)
+            {
+                metroLast = u;
+                if (on)
+                {
+                    const bool accent = (((u % Params::timeSigUnits[sig]) + Params::timeSigUnits[sig]) % Params::timeSigUnits[sig]) == 0;
+                    metroEnv = accent ? 0.42f : 0.24f;
+                    metroInc = (float) (juce::MathConstants<double>::twoPi * (accent ? 1760.0 : 1175.0) / sr);
+                    metroPh = 0.f;
+                }
+            }
+            if (metroEnv > 1.0e-4f)
+            {
+                const float x = std::sin (metroPh) * metroEnv;
+                metroPh += metroInc;
+                metroEnv *= decay;
+                L[i] += x;
+                if (R != L) R[i] += x;
+            }
+        }
+    }
 }
 
 //==============================================================================
@@ -1319,6 +1369,12 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                               + juce::String ((int) kit.fullLevel.load()));
             dx->setAttribute ("kitPadLen", kit.padLen.load());
             dx->setAttribute ("kitPadBank", kit.padBank.load());
+            dx->setAttribute ("kitSliceSrc", kit.sliceSrc.load());
+            {
+                juce::StringArray bn;
+                for (auto& n : kit.bankName) bn.add (n.removeCharacters ("|"));
+                dx->setAttribute ("kitBankNames", bn.joinIntoString ("|"));
+            }
             dx->setAttribute ("kitFile", kitSrc);
             dx->setAttribute ("kitRows", kr.joinIntoString ("|"));
         }
@@ -1467,6 +1523,11 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     }
                     kit.padLen.store (juce::jlimit (0, bd::numPadLens - 1, dx->getIntAttribute ("kitPadLen", 0)));
                     kit.padBank.store (juce::jlimit (0, bd::numPadBanks - 1, dx->getIntAttribute ("kitPadBank", 0)));
+                    kit.sliceSrc.store (juce::jlimit (-1, 4, dx->getIntAttribute ("kitSliceSrc", -1)));
+                    {
+                        juce::StringArray bn; bn.addTokens (dx->getStringAttribute ("kitBankNames"), "|", {});
+                        for (int b = 0; b < bd::numPadBanks; ++b) kit.bankName[b] = b < bn.size() ? bn[b] : juce::String();
+                    }
                     if (opts.size() >= 3) { kit.noteRepeat.store (false);   // NOTE REPEAT is now SLICE LEN
                                              kit.nrRate.store (juce::jlimit (0, 3, opts[1].getIntValue())); kit.fullLevel.store (opts[2].getIntValue() != 0); }
                     kit.chain.store (dx->getIntAttribute ("kitChain") != 0);
@@ -1618,10 +1679,11 @@ void MeltdeckProcessor::breakDown (int deck)
     kit.analysedFrom = s;
     kit.uiState.store (1);
     const auto grid = decks[(size_t) deck]->gridFor (*s);
+    const int source = kit.sliceSrc.load();
     std::weak_ptr<std::atomic<bool>> alive = aliveFlag;
-    juce::Thread::launch ([this, deck, s, grid, alive]
+    juce::Thread::launch ([this, deck, s, grid, alive, source]
     {
-        auto result = bd::analyse (s, grid);
+        auto result = bd::analyse (s, grid, source);
         juce::MessageManager::callAsync ([this, deck, s, result, alive]
         {
             auto a = alive.lock();
@@ -1832,7 +1894,7 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
     auto& kit = kits[(size_t) deck];
     auto s = decks[(size_t) deck]->getSampleForGui();
     const int p = kit.editPat.load();
-    const int bars = kit.patSteps (p) / bd::stepsPerBar;
+    const int bars = kit.patSteps (p) / juce::jmax (4, kit.barSteps.load());
     const double bpm = uiBpm.load();
     const juce::String patName = juce::String::charToString ((juce::juce_wchar) ('A' + p));
     auto dir = getRecordingsFolder().getChildFile ("Breakdown");

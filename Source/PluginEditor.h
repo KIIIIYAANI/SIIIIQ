@@ -323,6 +323,8 @@ public:
     void padKey (int pad, bool down);
     int slotOf (int pd) const { return proc.getKit (deck).padBank.load() * bd::numPads + pd; }   // bank pad -> kit pad slot
     void setPadBank (int b);
+    juce::String bankLabel (int b) const;   // the user's name, or 1 2 3 4
+    void renameBank (int b);
     static bool padKeysOn (MeltdeckProcessor& p) { return (bool) p.apvts.state.getProperty ("padKeys", true); }
     // drag a rank's slice (its name box) onto a pad
     bool isInterestedInDragSource (const SourceDetails& d) override { return d.description.toString().startsWith ("slice:"); }
@@ -333,13 +335,13 @@ public:
     // set by the editor: true while the laptop KEYS play the decks (then plain letter hotkeys need Shift)
     static inline std::function<bool()> laptopKeysOn;
 private:
-    int vis() const { return zoomSteps; }   // steps on screen: 16 (1 bar) .. 256 (16 bars)
+    int vis() const { return zoomBars * juce::jmax (4, proc.getKit (deck).barSteps.load()); }   // steps on screen: 1 .. 16 bars (of the time signature)
     void setZoom (int steps);
     void setFollow (bool on);
     void pageBy (int delta);
     int hoverRow() const;
     void playRow (int r);
-    int zoomSteps = 32;
+    int zoomBars = 2;
     bool follow = true;
     struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, sw, m, s, drag; };
     Cols cols() const;
@@ -372,7 +374,10 @@ private:
         selBtn { "SELECT" };
     juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
         copyBtn { "COPY" }, pasteBtn { "PASTE" }, dupBtn { "DUP" }, prevBtn { "<" }, nextBtn { ">" }, followBtn { "FOLLOW" }, zoomBtn { "2 BARS" };
-    juce::TextButton bankBtns[bd::numPadBanks], padKeysBtn { "KEYS > PADS" };
+    juce::TextButton bankBtns[bd::numPadBanks], padKeysBtn { "KEYS > PADS" }, metroBtn { "CLICK" };
+    juce::ComboBox sigBox;   // time signature (global)
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> metroAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> sigAtt;
     bool dropHover = false;
     juce::TextButton recBtn { "REC > STEPS" }, nrBtn { "SLICE LEN" }, fullBtn { "FULL LEVEL" }, eraseBtn { "ERASE" }, learnBtn { "LEARN MIDI" };
     juce::Label status;

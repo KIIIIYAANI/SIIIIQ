@@ -1798,12 +1798,51 @@ int main (int argc, char** argv)
         }
         else check (false, "split test: deck 1 has a kit with a drum rank");
         // banks: 4 x 9 pads, MIDI ch 10 notes 36-71; slice len and bank are copied with the deck
-        check (kit.padForNote (9, 36) == 0 && kit.padForNote (9, 36 + 9 * 2 + 4) == 22 && kit.padRow[22].load() == bd::notes && kit.padHit[22].load() == 4,
-               "pad banks: MELODY pad 5 = melody slice 5, MIDI note 58");
-        kit.padLen.store (5); kit.padBank.store (3);
+        check (kit.padForNote (9, 36) == 0 && kit.padForNote (9, 36 + 9 * 2 + 4) == 22 && kit.padRow[22].load() == bd::notes && kit.padHit[22].load() == 3,
+               "pad banks: bank 3 pad 5 = melody slice 4 (pad 1 is NEXT), MIDI note 58");
+        kit.padLen.store (5); kit.padBank.store (3); kit.bankName[1] = "Toms";
         proc.getKit (3).copySettingsFrom (kit);
-        check (proc.getKit (3).padLen.load() == 5 && proc.getKit (3).padBank.load() == 3, "slice len and pad bank copy with the kit");
-        kit.padLen.store (0); kit.padBank.store (0);
+        check (proc.getKit (3).padLen.load() == 5 && proc.getKit (3).padBank.load() == 3 && proc.getKit (3).bankName[1] == "Toms" && proc.getKit (3).bankName[0].isEmpty(),
+               "slice len, pad bank and tab names copy with the kit");
+        kit.padLen.store (0); kit.padBank.store (0); kit.bankName[1].clear();
+        // melody phrase: slices in time order that join up; a NEXT pad steps through them
+        if (auto kd2 = kit.getKitForGui(); kd2 != nullptr && kd2->rows[bd::notes].size() >= 3)
+        {
+            const auto& m = kd2->rows[bd::notes];
+            bool joined = true;
+            for (size_t i = 0; i + 1 < m.size(); ++i) joined &= m[i].start < m[i + 1].start && (std::abs (m[i].start + m[i].len - m[i + 1].start) < 0.051 * 44100.0 + 1.0 || m[i].len >= 1.0 * 44100.0);
+            check (joined, "melody slices are one phrase: in time order, each ends where the next starts (" + juce::String ((int) m.size()) + " slices)");
+            const int slot = 2 * bd::numPads;   // bank 3 pad 1 = NEXT
+            check (kit.padHit[slot].load() == bd::KitPlayer::padNextHit, "bank 3 pad 1 is a NEXT pad");
+            setParam (proc, Params::d (0, "kit"), 1.f);
+            kit.padNext[slot].store (0);
+            for (int hitN = 0; hitN < 3; ++hitN) { proc.sendCommand (MeltdeckProcessor::CmdType::KitPad, 0, slot * 256 + 100); rms (proc, 2); proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, 0, slot); rms (proc, 1); }
+            check (kit.padNext[slot].load() == 3 % (int) m.size(), "NEXT pad: three hits = slices 1, 2, 3 (next is " + juce::String (kit.padNext[slot].load() + 1) + ")");
+        }
+        else check (false, "melody phrase test: deck 1's kit has 3+ melody slices");
+    }
+    // ---- CLICK (metronome) and time signature ----
+    {
+        for (int i = 0; i < Params::numDecks; ++i) if (proc.getDeck (i).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, i);
+        rms (proc, 200);
+        const double quiet = rms (proc, 100);
+        setParam (proc, "metro", 1.f);
+        const double click = rms (proc, 100);   // ~1.2 s at 120 BPM: two or three clicks
+        setParam (proc, "metro", 0.f);
+        check (click > quiet + 0.003, "CLICK: the metronome clicks on the master tempo (" + juce::String (click, 4) + " vs " + juce::String (quiet, 4) + ")");
+        setParam (proc, "timeSig", 1.f);   // 3/4
+        rms (proc, 1);
+        auto& k0 = proc.getKit (0);
+        const int li = k0.lenIdx[0].load();
+        k0.lenIdx[0].store (0);
+        check (k0.barSteps.load() == 12 && k0.patSteps (0) == 12, "3/4: a kit bar is 12 steps");
+        setParam (proc, "timeSig", 4.f);   // 6/8
+        rms (proc, 1);
+        check (k0.barSteps.load() == 12, "6/8: a bar is six eighths (12 steps)");
+        setParam (proc, "timeSig", 0.f);
+        rms (proc, 1);
+        k0.lenIdx[0].store (li);
+        check (k0.barSteps.load() == 16, "back to 4/4: 16 steps a bar");
     }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;

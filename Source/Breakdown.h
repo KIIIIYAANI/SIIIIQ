@@ -82,7 +82,10 @@ struct KitData
 };
 
 // Slow: run on a background thread. grid = the deck's beat grid for s.
-std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid);
+// source: -1 = auto (each rank from its own stem), 0-3 = every rank from that stem (vocals, drums, bass, music), 4 = the full mix
+constexpr int numSliceSources = 6;
+inline const char* sliceSourceNames[numSliceSources] { "Auto (each rank its own stem)", "Vocals stem", "Drums stem", "Bass stem", "Music stem", "Full mix" };
+std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source = -1);
 juce::String noteName (float hz);
 
 // Per-row settings, shared by the GUI and the audio thread (saved with the session)
@@ -169,7 +172,8 @@ public:
     void randomizeRow (int row, int steps, juce::Random& rnd);
     bool rowHasHits (int row) const { auto k = guiKit; return k != nullptr && ! k->rows[row].empty(); }
     bool patternHasNotes (int p) const;
-    int patSteps (int p) const { return lenBars[juce::jlimit (0, 5, lenIdx[juce::jlimit (0, numPats - 1, p)].load())] * stepsPerBar; }
+    int patSteps (int p) const { return juce::jmin (maxSteps, lenBars[juce::jlimit (0, 5, lenIdx[juce::jlimit (0, numPats - 1, p)].load())] * barSteps.load()); }
+    std::atomic<int> barSteps { stepsPerBar };   // 1/16 steps per bar: 16 in 4/4, 12 in 3/4 or 6/8 ... (time signature, set by the processor)
     int hitAt (int p, int r, int s) const { return pat[p][r][s].load (std::memory_order_relaxed); }
     // a step's velocity (1-127); bit 7 of the stored byte (revBit) = this step plays reversed
     static constexpr int revBit = 0x80;
@@ -195,7 +199,7 @@ public:
     // audio thread
     void render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan);
     void audition (int row, int hit);
-    void padDown (int pad, int velocity);   // audio thread (commands / MIDI)
+    void padDown (int pad, int velocity, int at = 0);   // audio thread (commands / MIDI); at = sample offset in this block
     void padUp (int pad);
     // MIDI note (channel 0-15, note) -> pad, or -1. Learn: the next note-on goes to padLearn.
     int padForNote (int ch, int note) const;
@@ -215,6 +219,10 @@ public:
     std::atomic<int> padRow[numPadSlots], padHit[numPadSlots];   // padHit -1 = the row's selected hit (slot = bank * 9 + pad)
     std::atomic<int> padMidi[numPadSlots];                       // channel * 128 + note
     std::atomic<int> padBank { 0 }, padLen { 0 };                // the bank on screen; pad SLICE LEN (padLenNames)
+    juce::String bankName[numPadBanks];                          // the user's tab names (empty = 1 2 3 4; message thread)
+    static constexpr int padNextHit = -2;                        // padHit: NEXT = each hit plays the rank's next slice (a phrase in order)
+    std::atomic<int> padNext[numPadSlots] {};                    // NEXT pads: the slice the next hit plays
+    std::atomic<int> sliceSrc { -1 };                            // RESCAN source (see analyse)
     void defaultPads();
     std::atomic<int> padLearn { -1 };
     std::atomic<bool> padRec { false }, noteRepeat { false }, fullLevel { false }, erase { false };
@@ -238,12 +246,12 @@ private:
     bool wasRun = false;
     double lastSpStep = 0.0;
     long long lastStepAbs = LLONG_MIN, last32 = LLONG_MIN, patStartAbs = 0, skipAbs[numRows];
-    int swPend[numRows] { -1, -1, -1, -1, -1, -1, -1, -1, -1 }, swHit[numRows] {};   // a swung step that lands in a later block (samples left)
+    int swPend[numRows] {}, swHit[numRows] {};   // (set to -1 in the constructor)   // a swung step that lands in a later block (samples left)
     int curPat = 0, repCount = 0;
     uint64_t held = 0;
     int heldVel[numPadSlots] {};
     int lastSt = -1;   // the step playing now (its split half comes 1/32 later)
-    struct PadEvt { int pad, vel; };
+    struct PadEvt { int pad, vel, at = 0; };
     std::vector<PadEvt> padEvts;   // audio thread only
     int padTarget (int pad, int& row) const;
     void nextPattern (long long a);

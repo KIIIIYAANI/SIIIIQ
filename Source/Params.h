@@ -42,7 +42,12 @@ inline const char* keyRight = "m,./jkl;uiop7890";
 inline const juce::StringArray tdModes    { "Tape Stop", "Wobble", "Half Time", "Warp", "Rewind" };
 inline const juce::StringArray cueModes   { "Trigger", "Gate" };
 inline const juce::StringArray launchNames { "Off", "1 Bar", "1/2", "1/4", "1/8", "1/16" };
-inline const double            launchBeats[] { 0.0, 4.0, 2.0, 1.0, 0.5, 0.25 };
+inline const double            launchBeats[] { 0.0, 4.0, 2.0, 1.0, 0.5, 0.25 };   // "1 Bar" follows the time signature
+// time signature: clicks per bar and the click's length in beats (x/8 clicks on eighths); bar = units * unitBeats
+inline const juce::StringArray timeSigNames { "4/4", "3/4", "2/4", "5/4", "6/8", "7/8", "12/8" };
+inline const int               timeSigUnits[] { 4, 3, 2, 5, 6, 7, 12 };
+inline const double            timeSigUnitBeats[] { 1.0, 1.0, 1.0, 1.0, 0.5, 0.5, 0.5 };
+inline double barBeatsFor (int sig) { const int s = juce::jlimit (0, 6, sig); return timeSigUnits[s] * timeSigUnitBeats[s]; }
 inline const juce::StringArray quantModes { "Off", "1/16", "1/8", "1/4", "1 Beat", "1 Bar" };
 inline const float             quantBeats[] { 0.f, 0.25f, 0.5f, 1.f, 1.f, 4.f };
 inline const juce::StringArray glitchModes { "Any Glitch", "Stutter", "Reverse", "Oct Up", "Oct Down", "Dropout", "Jump", "Mash" };
@@ -116,6 +121,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // deck's START marker. Pause to start: a paused deck goes back to its START marker
     ch ("launchQ", "Play Launch Grid", launchNames, 3);
     bl ("pauseToStart", "Pause Returns To Start", true);
+    bl ("metro", "Metronome", false);                             // CLICK: a click on the master tempo (not recorded, not sent to virtual out)
+    ch ("timeSig", "Time Signature", timeSigNames, 0);
 
     for (int i = 0; i < numDecks; ++i)
     {
