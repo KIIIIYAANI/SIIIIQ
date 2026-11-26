@@ -36,6 +36,7 @@ public:
     juce::RangedAudioParameter* param = nullptr;
     bool isToggle() const { return button != nullptr; }
     juce::TextButton* getButton() { return button.get(); }
+    juce::ComboBox* getCombo() { return combo.get(); }
     void setLabelVisible (bool v) { label.setVisible (v); resized(); }
 
 private:
@@ -67,7 +68,12 @@ class ArtView : public juce::Component
 public:
     ArtView (MeltdeckProcessor& p, int d, const SkinState& s) : proc (p), deck (d), skin (s) {}
     void paint (juce::Graphics&) override;
+    // drag the art onto another deck: that deck gets the same track (a duplicate). A plain click passes to the deck.
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
 private:
+    bool dragging = false;
     MeltdeckProcessor& proc;
     int deck;
     const SkinState& skin;
@@ -87,6 +93,7 @@ public:
     static constexpr double zoomBeats[] { 0.0, 128.0, 64.0, 32.0, 16.0, 4.0 };
 private:
     bool getView (double& v0, double& v1) const;
+    void paintLive (juce::Graphics&, juce::Rectangle<float>);   // KIT ON: live scrolling scope
     void seekTo (float x);
     MeltdeckProcessor& proc;
     int deck;
@@ -326,7 +333,7 @@ private:
     void playRow (int r);
     int zoomSteps = 32;
     bool follow = true;
-    struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, m, s, drag; };
+    struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, sw, m, s, drag; };
     Cols cols() const;
     juce::Rectangle<float> rowRect (int r) const { return { 0.f, (float) (headH + r * rowH), (float) getWidth(), (float) rowH }; }
     juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }
@@ -363,7 +370,8 @@ private:
     juce::TextButton toneBtn { "TONE" }, fxBtn { "FX" }, bandsBtn { "BANDS" };
     bool fxBank = false;
     void setBank (bool fx);
-    juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB, revB, playB;
+    juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB, revB, swB, playB;
+    juce::ComboBox swingBox;   // kit SWING amount (50% straight .. 75%)
     juce::OwnedArray<DragOut> drags;
     DragOut dragAll;
     juce::Random rnd;
@@ -386,7 +394,7 @@ private:
     int padSel = 0, padDownIdx = -1;
 };
 
-class DeckStrip : public Plate, public juce::FileDragAndDropTarget
+class DeckStrip : public Plate, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
     DeckStrip (MeltdeckProcessor&, int deck, const SkinState&);
@@ -403,6 +411,11 @@ public:
     void filesDropped (const juce::StringArray& files, int, int) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+    // another deck's art dropped here: duplicate that deck's track into this one
+    bool isInterestedInDragSource (const SourceDetails& sd) override { return sd.description.toString().startsWith ("deck:") && (int) sd.description.toString().getTrailingIntValue() != deck; }
+    void itemDragEnter (const SourceDetails&) override { dragOver = true; repaint(); }
+    void itemDragExit (const SourceDetails&) override { dragOver = false; repaint(); }
+    void itemDropped (const SourceDetails& sd) override;
 
 private:
     void chooseFile();
@@ -452,7 +465,7 @@ private:
     VisScreen vis;
 public:
     RouteJack outJack;                    // where this deck's output goes: master or another deck (daisy chain)
-    DragOut takeDrag { juce::Colours::white, "TAKE" };
+    DragOut takeDrag { juce::Colours::white, "EXP" };
 private:
     void layoutCard (juce::Rectangle<int>);
     void layoutOpen (juce::Rectangle<int>);
@@ -523,7 +536,7 @@ private:
 };
 } // namespace ui
 
-class MeltdeckEditor : public juce::AudioProcessorEditor, private juce::Timer
+class MeltdeckEditor : public juce::AudioProcessorEditor, public juce::DragAndDropContainer, private juce::Timer
 {
 public:
     explicit MeltdeckEditor (MeltdeckProcessor&);
@@ -552,6 +565,12 @@ private:
     void layoutBoard();
     void setStackFocus (int deck, bool animate);
     int stackFocus = 0;
+    // squash & stretch: the deck stack springs to its new layout (overshoot + a jelly squash while it moves)
+    struct StackAnim { juce::Rectangle<int> from, to; };
+    std::vector<StackAnim> stackAnim;
+    double stackAnimT0 = 0.0, stackAnimLast = 0.0;
+    std::unique_ptr<juce::VBlankAttachment> stackVb;
+    void stackAnimStep();
     juce::Rectangle<int> deckArea;
     void applyBoardTransform();
     void releaseAllKeys();
@@ -578,7 +597,7 @@ private:
     juce::String cableKey;
     juce::OwnedArray<ui::ParamControl> topControls;
     juce::TextButton learnBtn { "MIDI LEARN" }, clearMapBtn { "CLEAR MAP" }, virtBtn { "VIRTUAL OUT" }, setupBtn { "AUDIO I/O" },
-        folderBtn { "MENU" }, saveBtn { "SAVE" }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
+        folderBtn { "MENU" }, saveBtn { "SAVE" }, undoBtn { "UNDO" }, redoBtn { "REDO" }, allPlayBtn { juce::CharPointer_UTF8 ("\xe2\x96\xb6 ALL") }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
         keysBtn { "KEYS" };
     juce::ComboBox skinBox;
     juce::Label status, recStatus, takeStatus;
@@ -590,7 +609,10 @@ private:
     juce::Point<float> shakeOffset;
     float shakeRot = 0.f;
     double lastTime = 0.0, lastAutosave = 0.0, lastBackupTick = 0.0;
-    void offerCrashRestore();   // the app did not close normally: offer the newest autosave
+    void offerCrashRestore();
+    double lastUndoTick = 0.0;
+    bool kitWasOn[Params::numDecks] {};   // KIT ON turns the deck's Loop Sample on (once, at the switch)
+    void doUndo (bool redo);   // the app did not close normally: offer the newest autosave
     std::unique_ptr<juce::FileChooser> chooser;
     long long lastPulseBeat[Params::numDecks] {}, lastUnitBeat[Params::numFx] {};
 };

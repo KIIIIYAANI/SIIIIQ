@@ -149,6 +149,9 @@ int main (int argc, char** argv)
     MeltdeckProcessor proc;
     proc.setPlayConfigDetails (2, 2, 44100.0, 512);
     proc.prepareToPlay (44100.0, 512);
+    // the older tests expect PLAY to start at once and pause to stay where it is
+    setParam (proc, "launchQ", 0.f);
+    setParam (proc, "pauseToStart", 0.f);
 
     check (proc.loadFile (0, file), "load " + file.getFileName());
     std::cout << "  detected " << proc.apvts.getRawParameterValue (Params::d (0, "sbpm"))->load() << " BPM, first downbeat at "
@@ -1677,6 +1680,88 @@ int main (int argc, char** argv)
         check (out2.existsAsFile(), "UI snapshot (pad view) " + out2.getFileName());
         proc.apvts.state.setProperty ("kitPads0", false, nullptr);
         proc.apvts.state.setProperty ("kitFx0", false, nullptr);
+    }
+    // ---- launch grid, pause to START, master transport ----
+    {
+        for (int i = 0; i < Params::numDecks; ++i) setParam (proc, Params::d (i, "route"), 0.f);
+        proc.loadFile (1, file);   // an older test left deck 2 empty
+        pump (200);
+        setParam (proc, Params::d (1, "wrap"), 1.f);
+        setParam (proc, Params::d (1, "kit"), 0.f);
+        auto& d1 = proc.getDeck (1);
+        if (d1.uiPlaying.load()) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1); rms (proc, 4); }
+        setParam (proc, "launchQ", 3.f);   // 1/4
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
+        rms (proc, 1);
+        bool sawWait = d1.uiPending.load() || d1.uiPlaying.load();
+        int blocks = 1;
+        while (! d1.uiPlaying.load() && blocks < 120) { rms (proc, 1); ++blocks; }
+        check (sawWait && d1.uiPlaying.load() && blocks <= 60, "launch grid 1/4: PLAY waits for the next beat, then starts (" + juce::String (blocks) + " blocks)");
+        setParam (proc, "pauseToStart", 1.f);
+        rms (proc, 20);
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
+        rms (proc, 4);
+        const double sp = d1.startPos();
+        check (! d1.uiPlaying.load() && std::abs (d1.uiPos.load() - sp) < 8192.0, "pause returns to START (" + juce::String (d1.uiPos.load(), 0) + " vs " + juce::String (sp, 0) + ")");
+        // master: one press stops all, the next starts all loaded decks together
+        if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        rms (proc, 60);
+        proc.sendCommand (MeltdeckProcessor::CmdType::MasterToggle, 0);
+        rms (proc, 4);
+        bool anyOn = false;
+        for (int i = 0; i < Params::numDecks; ++i) anyOn |= proc.getDeck (i).uiPlaying.load();
+        proc.sendCommand (MeltdeckProcessor::CmdType::MasterToggle, 0);
+        rms (proc, 60);
+        check (! anyOn && proc.getDeck (0).uiPlaying.load() && d1.uiPlaying.load(), "master play / pause: all stop, then the loaded decks start together");
+        setParam (proc, "launchQ", 0.f);
+        setParam (proc, "pauseToStart", 0.f);
+    }
+    // ---- pickwhip duck: deck 2 cabled into deck 1 is pressed under it, band by band ----
+    {
+        setParam (proc, Params::d (1, "route"), 1.f);   // deck 2 -> deck 1
+        setParam (proc, Params::d (1, "duck"), 1.f);
+        float most = 0.f;
+        for (int b = 0; b < 120; ++b) { rms (proc, 1); most = juce::jmin (most, proc.uiDuckDb[1].load()); }
+        setParam (proc, Params::d (1, "duck"), 0.f);
+        rms (proc, 4);
+        check (most < -1.f && proc.uiDuckDb[1].load() == 0.f, "pickwhip duck: the routed deck is compressed under its target (" + juce::String (most, 1) + " dB), off = 0 dB");
+        setParam (proc, Params::d (1, "route"), 0.f);
+    }
+    // ---- live scope: the deck's sound is written in chunks for the KIT ON waveform ----
+    {
+        const auto& lv = proc.getDeck (0).live;
+        const int w0 = lv.write.load();
+        rms (proc, 20);
+        float peak = 0.f;
+        for (int k = 0; k < LiveScope::size; ++k) peak = juce::jmax (peak, lv.mx[(size_t) k]);
+        check (lv.write.load() != w0 && peak > 0.01f, "live scope: deck output scrolls into the ring (peak " + juce::String (peak, 3) + ")");
+    }
+    // ---- swing + duplicate deck: art dragged from deck 1 to deck 3 copies the track and the kit ----
+    {
+        proc.getKit (0).rs[bd::hat].swing.store (true);
+        proc.getKit (0).swing.store (0.66f);
+        proc.getDeck (0).startPoint.store (44100.0 * 2.0);
+        check (proc.duplicateDeck (0, 2), "duplicate deck 1 -> deck 3");
+        pump (300);
+        auto s2 = proc.getDeck (2).getSampleForGui();
+        check (s2 != nullptr && s2->file == file && proc.getKit (2).rs[bd::hat].swing.load() && std::abs (proc.getKit (2).swing.load() - 0.66f) < 1e-4f
+               && std::abs (proc.getDeck (2).startPoint.load() - 88200.0) < 1.0,
+               "duplicate: same track, kit swing ranks and amount, START copied");
+    }
+    // ---- undo / redo ----
+    {
+        proc.undoTick(); pump (50); proc.undoTick();
+        const float b0 = proc.apvts.getRawParameterValue ("bpm")->load();
+        proc.getKit (0).rs[bd::kick].swing.store (true);
+        setParam (proc, "bpm", b0 + 10.f);
+        const bool u = proc.undo();
+        const float b1 = proc.apvts.getRawParameterValue ("bpm")->load();
+        const bool sw1 = proc.getKit (0).rs[bd::kick].swing.load();
+        const bool r = proc.redo();
+        const float b2 = proc.apvts.getRawParameterValue ("bpm")->load();
+        check (u && r && std::abs (b1 - b0) < 0.01f && ! sw1 && std::abs (b2 - (b0 + 10.f)) < 0.01f && proc.getKit (0).rs[bd::kick].swing.load(),
+               "undo puts BPM and a rank's swing back, redo does them again");
+        proc.undo();
     }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;

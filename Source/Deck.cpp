@@ -442,7 +442,7 @@ Deck::Deck (int i, juce::AudioProcessorValueTreeState& s) : index (i), apvts (s)
     pGlitchMode = p ("glitchMode"); pGlitchGrid = p ("glitchGrid"); pGlitchSize = p ("glitchSize");
     pGlitchLen = p ("glitchLen"); pGlitchPos = p ("glitchPos"); pMash = p ("mash");
     pTd = p ("tdist"); pTdMode = p ("tdMode"); pTdDepth = p ("tdDepth");
-    pRepKit = p ("repKit"); pStutKit = p ("stutKit"); pChopKit = p ("chopKit"); pGlitchKit = p ("glitchKit");
+    pRepKit = p ("repKit"); pStutKit = p ("stutKit"); pChopKit = p ("chopKit"); pGlitchKit = p ("glitchKit"); pKitOn = p ("kit");
     pFilter = p ("filter"); pStutter = p ("stutter"); pStutRate = p ("stutRate"); pStutRoll = p ("stutRoll");
     pStutDecay = p ("stutDecay"); pSeq = p ("seq"); pSeqRate = p ("seqRate");
     pPads = p ("pads"); pSliceMode = p ("sliceMode"); pSliceGrid = p ("sliceGrid"); pHitLen = p ("hitLen");
@@ -566,6 +566,8 @@ void Deck::setSample (std::shared_ptr<SampleData> newSample)
         playing = false;
         loopLen = 0.0; loopWasOn = false; repeatWasOn = false;
         pendingCue = -1; activeGateCue = -1;
+        pendingPlay = false;
+        startPoint.store (-1.0);
         for (auto& v : voices) v.active = false;
         hitDuck = 1.f;
         tdSpeed = 1.0;
@@ -1007,12 +1009,60 @@ void Deck::renderHits (float* L, float* R, int n, double speed, double adv, floa
     uiHitPos = shownPos;
 }
 
+double Deck::startPos() const
+{
+    if (sample == nullptr) return 0.0;
+    const double sp = startPoint.load();
+    return juce::jlimit (0.0, (double) sample->length() - 1.0, sp >= 0.0 ? sp : juce::jmax (0.0, (double) gridAnchor.load()));
+}
+
+void Deck::pauseDeck()
+{
+    pendingPlay = false;
+    playing = false;
+    if (pauseToStart && sample != nullptr) { main.pos = startPos(); over.active = false; markJump(); }
+}
+
+void Deck::launchAt (double masterBeat, const BeatContext& ctxIn)
+{
+    juce::ignoreUnused (ctxIn);
+    const juce::SpinLock::ScopedTryLockType sl (lock);
+    if (! sl.isLocked() || sample == nullptr) return;
+    playing = false;
+    over.active = false;
+    main.pos = startPos();
+    markJump();
+    const double f = Params::stretchFactor[juce::jlimit (0, 6, (int) pStretch->load())];
+    pendingPlay = true;
+    pendingPlayBeat = masterBeat * f;
+}
+
 void Deck::togglePlay (const BeatContext& ctxIn)
 {
     const BeatContext ctx = stretched (ctxIn);
     const juce::SpinLock::ScopedTryLockType sl (lock);
     if (! sl.isLocked() || sample == nullptr) return;
-    playing = ! playing;
+    if (pendingPlay) { pendingPlay = false; return; }   // pressed again while waiting: cancel
+    if (playing) { pauseDeck(); return; }
+    if (launchBeats > 0.0)
+    {
+        // launch magnet: start from START on the next boundary of the launch grid (master clock)
+        const double nowBeat = ctxIn.beatPos + (pKeylock->load() > 0.5f ? klLatency * ctxIn.beatsPerSample : 0.0);
+        const double next = std::ceil (nowBeat / launchBeats - 1.0e-6) * launchBeats;
+        if (pauseToStart || main.pos >= sample->length() - 1 || main.pos < 0) main.pos = startPos();
+        markJump();
+        if (next - nowBeat > 1.0e-3)
+        {
+            const double f = Params::stretchFactor[juce::jlimit (0, 6, (int) pStretch->load())];
+            pendingPlay = true;
+            pendingPlayBeat = next * f;
+            return;
+        }
+        playing = true;
+        seqAnchor = true; lastSeqStepAbs = LLONG_MIN;
+        return;
+    }
+    playing = true;
     if (playing) { seqAnchor = true; lastSeqStepAbs = LLONG_MIN; }
     if (playing && (main.pos >= sample->length() - 1 || main.pos < 0)) main.pos = 0.0;
     // starting a synced deck lines its grid up with the master beat
@@ -1023,7 +1073,8 @@ void Deck::togglePlay (const BeatContext& ctxIn)
 void Deck::stop()
 {
     playing = false;
-    main.pos = juce::jmax (0.0, cues[0].load());
+    pendingPlay = false;
+    main.pos = sample != nullptr ? startPos() : 0.0;   // STOP goes back to the START marker
     over.active = false;
 }
 
@@ -1136,7 +1187,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     const double pitchRatio = std::pow (2.0, pPitch->load() / 12.0);
     const bool keylock = klOn && numSamples <= klIn.getNumSamples();
     const double dir = pRev->load() > 0.5f ? -1.0 : 1.0;
-    const bool wrap = pWrap->load() > 0.5f;
+    const bool wrap = pWrap->load() > 0.5f || pKitOn->load() > 0.5f;   // KIT ON: the track always loops (the kit keeps its clock)
     const double headSpeed = srcRatio * tempoRatio * (keylock ? 1.0 : pitchRatio);
 
     bool allUnity = true;
@@ -1276,6 +1327,13 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     {
         const double beat = ctx.beatPos + i * ctx.beatsPerSample;
 
+        if (pendingPlay && beat >= pendingPlayBeat)
+        {
+            // the launch boundary: start right here, from where the deck was placed (its START marker)
+            pendingPlay = false;
+            playing = true;
+            seqAnchor = true; lastSeqStepAbs = LLONG_MIN;
+        }
         if (pendingCue >= 0 && beat >= pendingBeat)
         {
             const int c = pendingCue;
@@ -1624,6 +1682,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
         uiRepeatPhase = (over.active && over.loopLen > 0.0) ? (float) juce::jlimit (0.0, 1.0, (over.pos - over.loopStart) / over.loopLen) : 0.f;
     }
     uiPlaying = playing;
+    uiPending = pendingPlay;
     uiStutter = stutActive;
     {
         // step you hear now (the engine runs ahead by the keylock latency)

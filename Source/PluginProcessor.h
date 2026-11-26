@@ -38,8 +38,26 @@ public:
     Deck& getDeck (int i) { return *decks[(size_t) i]; }
     bool loadFile (int deck, const juce::File& f);
     void unloadDeck (int deck);
+    // drag a deck's art onto another deck: the same track, with its settings, cues, START, grid and kit patterns
+    bool duplicateDeck (int from, int to);
 
-    enum class CmdType { CueDown, CueUp, CueClear, PlayToggle, Stop, Slice, Seek, SetGrid, Key, MoveLoop, KitHit, KitPad, KitPadUp };
+    // ---- Undo (message thread): snapshots of every knob / switch and every kit (patterns, rows, lengths, chain).
+    // The editor calls undoTick() a few times a second: a change that has settled for a moment becomes one step.
+    // Track loads are not in it (use backups for those).
+    void undoTick();
+    bool undo();
+    bool redo();
+    bool canUndo() const { return ! undoStack.empty() || undoPendingChange; }
+    bool canRedo() const { return ! redoStack.empty(); }
+    struct UndoSnap { std::vector<float> params; std::vector<int8_t> pat; std::vector<uint8_t> vel; std::vector<float> kitVals; };
+    UndoSnap captureUndo() const;
+    void applyUndo (const UndoSnap&);
+    std::vector<UndoSnap> undoStack, redoStack;
+    UndoSnap undoCurrent, undoLast;
+    bool undoReady = false, undoPendingChange = false;
+    double undoChangedAt = 0.0;
+
+    enum class CmdType { CueDown, CueUp, CueClear, PlayToggle, Stop, Slice, Seek, SetGrid, Key, MoveLoop, KitHit, KitPad, KitPadUp, MasterToggle };
     // Laptop keyboard pads: key index 0-31 (Params::keyLeft then keyRight) arrives as a note on channel 16
     void sendKey (int keyIndex, bool down) { sendCommand (CmdType::Key, 0, keyIndex, down ? 1.0 : 0.0); }
     void sendCommand (CmdType t, int deck, int idx = 0, double value = 0.0);
@@ -174,6 +192,15 @@ private:
 
     // Buffers
     std::array<juce::AudioBuffer<float>, Params::numDecks> deckBufs;
+    // pickwhip duck: a deck routed into another is compressed under it, band by band (low < 200 Hz, mid, high > 2.5 kHz),
+    // keyed by the target deck's own sound (before anything is routed into it)
+    std::array<juce::AudioBuffer<float>, Params::numDecks> keyBufs;
+    struct DuckState { bd::Biquad lpS, hpS, lpK, hpK; float envK[3] {}, gr[3] { 1.f, 1.f, 1.f }; };
+    std::array<DuckState, Params::numDecks> duckSt;
+    void duckUnder (int src, juce::AudioBuffer<float>& b, const juce::AudioBuffer<float>& key, int n);
+public:
+    std::atomic<float> uiDuckDb[Params::numDecks] {};   // gain reduction now, per band max (dB, <= 0), for the cable
+private:
     // the kit's own output (one block) and its recent history, so Repeat / Stutter / Chop / Glitch can cut it too
     struct KitTapState { juce::AudioBuffer<float> tmp, ring, heard; int w = 0; float tap = 0.f, oldTap = 0.f; int src = 0, oldSrc = 0, xf = 0; };
     std::array<KitTapState, Params::numDecks> kitTaps;

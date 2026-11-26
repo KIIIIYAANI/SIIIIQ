@@ -20,6 +20,42 @@ struct ScopeBuffer
     }
 };
 
+// Live scope for KIT ON: the deck's output in 64-sample chunks (min, max and low / mid / high energy), about 11 s.
+// The audio thread writes; the GUI reads (tear-tolerant, like ScopeBuffer).
+struct LiveScope
+{
+    static constexpr int size = 8192, chunk = 64;
+    std::array<float, size> mn {}, mx {}, lo {}, md {}, hi {};
+    std::atomic<int> write { 0 };
+    std::atomic<float> rate { 44100.f };
+    // audio thread only
+    float lo1 = 0.f, lo2 = 0.f, hi1 = 0.f, cMn = 0.f, cMx = 0.f, sl = 0.f, sm = 0.f, sh = 0.f;
+    int fill = 0;
+    void push (const float* l, const float* r, int n, double sr)
+    {
+        rate.store ((float) sr);
+        const float aLo = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 200.0 / sr));
+        const float aHi = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 2500.0 / sr));
+        int w = write.load();
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = 0.5f * (l[i] + r[i]);
+            cMn = juce::jmin (cMn, x); cMx = juce::jmax (cMx, x);
+            lo1 += (x - lo1) * aLo; lo2 += (lo1 - lo2) * aLo; hi1 += (x - hi1) * aHi;
+            const float low = lo2, high = x - hi1, mid = x - low - high;
+            sl += low * low; sm += mid * mid; sh += high * high;
+            if (++fill >= chunk)
+            {
+                mn[(size_t) w] = cMn; mx[(size_t) w] = cMx;
+                lo[(size_t) w] = std::sqrt (sl / chunk); md[(size_t) w] = std::sqrt (sm / chunk) * 1.5f; hi[(size_t) w] = std::sqrt (sh / chunk) * 3.f;
+                w = (w + 1) & (size - 1);
+                fill = 0; cMn = cMx = 0.f; sl = sm = sh = 0.f;
+            }
+        }
+        write.store (w);
+    }
+};
+
 // Immutable audio data for one loaded sample (always stereo).
 struct SampleData
 {
@@ -139,6 +175,16 @@ public:
     // Lock-free state for the GUI
     std::atomic<double> uiPos { 0.0 }, uiLoopStart { -1.0 }, uiLoopLen { 0.0 };
     std::atomic<bool> uiPlaying { false };
+    // START marker (where PLAY starts from; -1 = the grid's first downbeat), saved with the session
+    std::atomic<double> startPoint { -1.0 };
+    double startPos() const;                    // the START marker as a sample position
+    // set by the processor each block: the launch grid in master beats (0 = at once) and pause-to-start
+    double launchBeats = 0.0;
+    bool pauseToStart = false;
+    std::atomic<bool> uiPending { false };      // PLAY pressed, waiting for the launch boundary
+    // master transport: start at the given master beat from START (playNow = at once), or pause (to START)
+    void launchAt (double masterBeat, const BeatContext& ctx);
+    void pauseDeck();
     std::atomic<float> uiPeak { 0.f };   // post-insert-FX level, for the Meltdown skin
 
     // What the playhead is actually doing right now (drives the Meltdown skin)
@@ -153,6 +199,7 @@ public:
     std::atomic<double> uiGlitchStart { -1.0 }, uiGlitchEnd { -1.0 };   // glitch window (source samples), like the chop window
     std::atomic<double> cues[Params::numCues];
     ScopeBuffer scope;
+    LiveScope live;   // KIT ON: the waveform shows this (the deck's sound, scrolling)
 
     // Step sequencer (up to 32 bars). Slice lane: which slice each step plays (0 = rest, 1..32 = slice).
     // FX lanes: Stutter / Repeat / Glitch / Chop / Rev / Mash on lit steps. Runs on the master clock while the
@@ -201,7 +248,7 @@ private:
     std::atomic<float> *pGain, *pPan, *pPitch, *pRate, *pSync, *pSbpm, *pKeylock, *pRev, *pWrap,
         *pCueMode, *pSlices, *pLoop, *pLoopLen, *pRepeat, *pRepLen, *pChop, *pChopRate, *pChopLen, *pChopPos, *pHp, *pLp, *pQuant, *pJumpQ,
         *pGlitch, *pGlitchAmt, *pGlitchMode, *pGlitchGrid, *pGlitchSize, *pGlitchLen, *pGlitchPos, *pMash, *pTd, *pTdMode, *pTdDepth,
-        *pRepKit = nullptr, *pStutKit = nullptr, *pChopKit = nullptr, *pGlitchKit = nullptr,
+        *pRepKit = nullptr, *pStutKit = nullptr, *pChopKit = nullptr, *pGlitchKit = nullptr, *pKitOn = nullptr,
         *pFilter, *pStutter, *pStutRate, *pStutRoll, *pStutDecay, *pSeq, *pSeqRate,
         *pPads, *pSliceMode, *pSliceGrid, *pHitLen, *pHitMode, *pHitQ, *pHitVoices, *pHitVel,
         *pSeqLen, *pSeqRec, *pSeqTrack, *pSliceSnap, *pSliceRange, *pStretch;
@@ -252,6 +299,8 @@ private:
 
     double outRate = 44100.0;
     bool playing = false;
+    bool pendingPlay = false;
+    double pendingPlayBeat = 0.0;   // in the deck's (stretched) beats
     Head main;          // the "shadow" head that always runs (slip mode)
     Head over;          // override head used by repeat / chop / glitch
     bool loopWasOn = false, repeatWasOn = false;

@@ -41,6 +41,8 @@ inline const char* keyLeft  = "zxcvasdfqwer1234";
 inline const char* keyRight = "m,./jkl;uiop7890";
 inline const juce::StringArray tdModes    { "Tape Stop", "Wobble", "Half Time", "Warp", "Rewind" };
 inline const juce::StringArray cueModes   { "Trigger", "Gate" };
+inline const juce::StringArray launchNames { "Off", "1 Bar", "1/2", "1/4", "1/8", "1/16" };
+inline const double            launchBeats[] { 0.0, 4.0, 2.0, 1.0, 0.5, 0.25 };
 inline const juce::StringArray quantModes { "Off", "1/16", "1/8", "1/4", "1 Beat", "1 Bar" };
 inline const float             quantBeats[] { 0.f, 0.25f, 0.5f, 1.f, 1.f, 4.f };
 inline const juce::StringArray glitchModes { "Any Glitch", "Stutter", "Reverse", "Oct Up", "Oct Down", "Dropout", "Jump", "Mash" };
@@ -110,6 +112,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // Takes: record the master mix and every armed deck at once, sample-aligned, one file each
     bl ("take", "Record Take", false);
     bl ("takeMaster", "Take Includes Master", true);
+    // Launch: PLAY waits for the next boundary of this size on the master clock (Off = at once), and starts from the
+    // deck's START marker. Pause to start: a paused deck goes back to its START marker
+    ch ("launchQ", "Play Launch Grid", launchNames, 3);
+    bl ("pauseToStart", "Pause Returns To Start", true);
 
     for (int i = 0; i < numDecks; ++i)
     {
@@ -175,7 +181,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         bl (d (i, "kit"), p + "Breakdown Kit", false);                   // the breakdown rows play (replacing the track)
         ch (d (i, "kitLen"), p + "Breakdown Length", seqLens, 2);
         bl (d (i, "kitTrack"), p + "Track Under Kit", false);
-        ch (d (i, "route"), p + "Output To", routeNames, 0);            // Master, or into another deck's inserts
+        ch (d (i, "route"), p + "Output To", routeNames, 0);
+        fl (d (i, "duck"), p + "Duck Under Target", 0.f, 1.f, 0.6f);   // pickwhip: this deck is pressed under the deck it feeds (3 bands)            // Master, or into another deck's inserts
         bl (d (i, "tdist"),   p + "Time Distort", false);
         ch (d (i, "tdMode"),  p + "Time Distort Mode", tdModes, 0);
         fl (d (i, "tdDepth"), p + "Time Distort Depth", 0.f, 1.f, 0.5f);

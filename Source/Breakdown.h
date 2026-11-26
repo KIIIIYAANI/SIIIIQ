@@ -88,6 +88,7 @@ struct RowSettings
     // row CHOP (a tempo gate: 1/8 .. 1/32) and GLITCH (on random 1/16 steps, a tiny piece repeats, sometimes backwards)
     std::atomic<float> chop { 0.f }, glitch { 0.f };
     std::atomic<bool> mute { false }, solo { false }, backward { false };   // backward: the row's slices play reversed
+    std::atomic<bool> swing { false };   // SW: this rank's off-beat 1/16 steps are pushed late by the kit's SWING amount
     std::atomic<int> sel { 0 };   // hit the GUI paints with
 };
 
@@ -179,6 +180,8 @@ public:
     void selectPattern (int p, bool playingNow);
     // a fresh kit: no hits, empty patterns, default lengths / pads / row settings (message thread)
     void resetAll();
+    // the patterns, lengths, chain, row settings and pads of another kit (message thread: duplicating a deck)
+    void copySettingsFrom (const KitPlayer& o);
     // audio thread
     void render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan);
     void audition (int row, int hit);
@@ -202,6 +205,7 @@ public:
     std::atomic<int> padMidi[numPads];                   // channel * 128 + note
     std::atomic<int> padLearn { -1 };
     std::atomic<bool> padRec { false }, noteRepeat { false }, fullLevel { false }, erase { false };
+    std::atomic<float> swing { 0.62f };   // kit SWING: 0.50 = straight .. 0.75 = hard shuffle (share of each 1/8 the first 1/16 takes)
     std::atomic<bool> bands { true };   // BANDS: each row plays through its own frequency band (rowBand)
     std::atomic<int> nrRate { 2 };
     std::atomic<float> uiPadFlash[numPads] {};
@@ -221,6 +225,7 @@ private:
     bool wasRun = false;
     double lastSpStep = 0.0;
     long long lastStepAbs = LLONG_MIN, last32 = LLONG_MIN, patStartAbs = 0, skipAbs[numRows];
+    int swPend[numRows] { -1, -1, -1, -1, -1, -1, -1, -1, -1 }, swHit[numRows] {};   // a swung step that lands in a later block (samples left)
     int curPat = 0, repCount = 0;
     uint32_t held = 0;
     int heldVel[numPads] {};

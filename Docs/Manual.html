@@ -113,12 +113,15 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>LOAD</td><td>Open a file (wav, aiff, flac, mp3, m4a, ogg). Dragging a file onto the deck does the same. Up to 10 minutes are loaded.</td></tr>
-<tr><td>PLAY / PAUSE</td><td>Start or pause. A synced deck starts in phase with the master beat.</td></tr>
-<tr><td>STOP</td><td>Stops and returns to hot cue 1 (or the start of the track if pad 1 is empty).</td></tr>
+<tr><td>PLAY / PAUSE</td><td>The big button under the ZOOM knob. Start or pause. With a <b>Launch</b> grid set (top bar), PLAY blinks <b>WAIT</b> and the deck starts on the next 1 bar / 1/2 / 1/4 / 1/8 / 1/16 of the master clock. Press it again while it waits to cancel. With <b>To Start</b> on, a pause jumps back to the START marker, so the next PLAY starts the track from the same point.</td></tr>
+<tr><td>STOP</td><td>Stops and returns to the START marker.</td></tr>
+<tr><td>START marker</td><td><b>Alt-click</b> the waveform to set where the track starts (snapped to the nearest beat; add Shift for the exact spot). A green flag shows it. Saved with the session.</td></tr>
+<tr><td>Drag the art</td><td>Drag the cover art onto another deck: that deck gets the same track, with the same settings, cues, START, grid and kit patterns (a duplicate).</td></tr>
 <tr><td>STEMS</td><td>Splits the track into Vocals / Drums / Bass / Music. See <a href="#stems">Stems</a>.</td></tr>
 <tr><td>GRID</td><td>Press it on a downbeat to line the deck's beat grid up with that spot.</td></tr>
 <tr><td>Waveform</td><td>Click to jump there (snapped to the Jump Grid when Quant is on). Top half: the full mix coloured by frequency (red = lows, green = mids/vocals, blue = highs). Bottom half: stems (vocals always green). White lines are beats, numbered lines are bars. The hatched area is the Chop window and the tinted area is the loop.</td></tr>
 <tr><td>ZOOM</td><td>Six steps: whole track, 32, 16, 8, 4, 1 bar. When zoomed in, the view follows the playhead.</td></tr>
+<tr><td>Live view (KIT ON)</td><td>While the kit is on, the waveform becomes a live scope: everything that comes out of the deck (track, kit, decks cabled into it) scrolls right to left, coloured by frequency (red = lows, green = mids, blue = highs). ZOOM sets how much time you see: 4 bars down to half a beat. KIT ON also turns Loop Sample on, so the track keeps looping under the kit.</td></tr>
 <tr><td>Track line</td><td><b>Artist – Title</b> from the tags (or from a file named <code>Artist - Title</code>), with the album beside it.</td></tr>
 <tr><td>Art + scope</td><td>Cover art from the file's tags, with a live oscilloscope of the deck's output over it.</td></tr>
 </table>
@@ -377,7 +380,10 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>SELECT, or shift-drag</td><td>Draws a box over steps. COPY (Cmd+C) · PASTE at the last step you clicked (Cmd+V; one copied row pastes into the clicked row) · DUP (Cmd+D) pastes the box right after itself and selects the copy · Delete clears the box · Esc drops it.</td></tr>
 </table>
 <p>The bar under a lit step shows its velocity. The number shows which hit plays.</p>
-<h3>Rows</h3>
+<h3>Ranks (rows)</h3>
+<p>As on a chess board: a <b>rank</b> is a horizontal line (one sound, e.g. KICK), a <b>file</b> is a vertical line (one 1/16 step).</p>
+<p><b>Swing:</b> turn on <b>SW</b> on a rank and its off-beat 1/16 steps (files 2, 4, 6 ...) play late. The <b>SW</b> box above the knobs sets how much: 50% = straight, 58–62% = light shuffle, 66% = triplet feel, 75% = hard. Swing only the hats and perc for a loose groove over a straight kick.</p>
+<p><b>WAV</b> (the tray icon at the end of each rank) is not play: drag it into your DAW or Finder to get that rank as a WAV file.</p>
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>&lt; hit &gt;</td><td>The slice that new steps use. Arrows or the scroll wheel step through; steps already placed keep their own slice. Click the name or the row name to hear it.</td></tr>
@@ -416,6 +422,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 
 <h2 id="routing">Routing (pickwhip / daisy chain)</h2>
 <p>Every deck has an <b>OUT</b> socket (in its header, and on its card). Drag a cable out of it and drop it on another deck: this deck now plays <i>into</i> that deck, through its inserts, mute / solo and on to master. Chain as many as you like (1 → 2 → 3). Drop it on the top bar, or on its own deck, or just click the socket, to send it back to master. A loop (1 → 2 → 1) is refused. Cables glow in the source deck's colour.</p>
+<p><b>Duck:</b> the deck you whip <i>from</i> is compressed under the deck it goes <i>into</i>, with a 3-band compressor (lows under 200 Hz, mids, highs over 2.5 kHz). Each band of the source goes down when the same band of the target is loud, so a kick in the target pushes down the source's lows but leaves its hats. The cable flares in the target's colour and shows <b>DUCK -x dB</b>. Set how hard in the deck's ▾ menu: Off, Light, Medium (default), Hard, Full.</p>
 <p>FX units have a socket too: drag it onto a deck to switch that unit on / off as an insert there, or onto the top bar for master (the same as the M 1 2 3 4 buttons).</p>
 
 <h2 id="squash">Squash (master compressor)</h2>
@@ -479,6 +486,11 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>MAGNET</td><td>Knob magnets on/off (see <a href="#knobs">Using knobs</a>).</td></tr>
 <tr><td>Skin menu / TREMOR</td><td>See <a href="#skins">Look</a>. TREMOR rattles the UI and flashes "ドン!" on sub-bass hits.</td></tr>
 <tr><td>FX Step</td><td>Step length for the FX rack's sequencer lanes.</td></tr>
+<tr><td>UNDO / REDO</td><td>Cmd+Z undoes, Shift+Cmd+Z (or Cmd+Y) redoes: knobs, switches, kit patterns, rank settings, swing. A change that settles for a moment is one step (up to 80). Track loads are not undone (use MENU &gt; Restore a backup).</td></tr>
+<tr><td>▶ ALL / ⏸ ALL</td><td>Master play / pause (hotkey: Space). If anything plays, all decks stop and go back to START. If nothing plays, every loaded deck starts together on the next Launch boundary.</td></tr>
+<tr><td>Launch</td><td>The launch magnet: Off, 1 Bar, 1/2, 1/4, 1/8, 1/16. PLAY waits for this boundary of the master clock.</td></tr>
+<tr><td>To Start</td><td>On: a pause returns the deck to its START marker.</td></tr>
+<tr><td>Hotkeys</td><td>Cmd+S save, Shift+Cmd+S save as, Cmd+O open, Cmd+Z / Shift+Cmd+Z undo / redo, Space master play. In the kit grid: Cmd+C / Cmd+X / Cmd+V / Cmd+D.</td></tr>
 <tr><td>Master scope</td><td>Oscilloscope of the master output.</td></tr>
 </table>
 

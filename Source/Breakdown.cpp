@@ -964,9 +964,10 @@ void KitPlayer::resetAll()
     {
         q.vol = 1.f; q.pitch = 0.f; q.attack = 0.f; q.sustain = susNatural; q.low = q.mid = q.high = 0.f;
         q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f; q.chop = 0.f; q.glitch = 0.f;
-        q.mute = false; q.solo = false; q.backward = false; q.sel = 0;
+        q.mute = false; q.solo = false; q.backward = false; q.swing = false; q.sel = 0;
     }
     bands.store (true);
+    swing.store (0.62f);
 }
 
 void KitPlayer::prepare (double sampleRate, int maxBlock)
@@ -975,6 +976,28 @@ void KitPlayer::prepare (double sampleRate, int maxBlock)
     scratchL.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     scratchR.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     for (int r = 0; r < numRows; ++r) { trigAt[r].reserve (64); trigHit[r].reserve (64); rows[r].prepareFx (sampleRate, maxBlock); }
+}
+
+void KitPlayer::copySettingsFrom (const KitPlayer& o)
+{
+    for (int p = 0; p < numPats; ++p)
+    {
+        for (int r = 0; r < numRows; ++r)
+            for (int st = 0; st < maxSteps; ++st) { pat[p][r][st].store (o.pat[p][r][st].load()); vel[p][r][st].store (o.vel[p][r][st].load()); }
+        lenIdx[p].store (o.lenIdx[p].load()); reps[p].store (o.reps[p].load());
+    }
+    chain.store (o.chain.load()); editPat.store (o.editPat.load()); playPat.store (o.playPat.load()); bands.store (o.bands.load()); swing.store (o.swing.load());
+    for (int r = 0; r < numRows; ++r)
+    {
+        auto& a = rs[r]; const auto& b = o.rs[r];
+        for (auto [x, y] : { std::pair { &a.vol, &b.vol }, { &a.pitch, &b.pitch }, { &a.attack, &b.attack }, { &a.sustain, &b.sustain },
+                             { &a.low, &b.low }, { &a.mid, &b.mid }, { &a.high, &b.high }, { &a.rev, &b.rev }, { &a.revSize, &b.revSize },
+                             { &a.dly, &b.dly }, { &a.dlyTime, &b.dlyTime }, { &a.drive, &b.drive }, { &a.crush, &b.crush },
+                             { &a.filt, &b.filt }, { &a.chop, &b.chop }, { &a.glitch, &b.glitch } })
+            x->store (y->load());
+        a.mute.store (b.mute.load()); a.solo.store (b.solo.load()); a.backward.store (b.backward.load()); a.swing.store (b.swing.load()); a.sel.store (b.sel.load());
+    }
+    for (int pd = 0; pd < numPads; ++pd) { padRow[pd].store (o.padRow[pd].load()); padHit[pd].store (o.padHit[pd].load()); }
 }
 
 void KitPlayer::setKit (std::shared_ptr<KitData> k, bool keepPattern)
@@ -1178,6 +1201,15 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         }
     }
     padEvts.clear();
+    // swung steps held over from the last block
+    for (int r = 0; r < numRows; ++r)
+        if (swPend[r] >= 0)
+        {
+            if (! run) swPend[r] = -1;
+            else if (swPend[r] < n) { trigAt[r].push_back (swPend[r]); trigHit[r].push_back (swHit[r]); swPend[r] = -1; }
+            else swPend[r] -= n;
+        }
+    const int swDelay = (int) std::llround ((2.0 * juce::jlimit (0.5f, 0.75f, swing.load()) - 1.0) * spStep);
     if (run)
     {
         const int nrStep = nrRate32[juce::jlimit (0, 3, nrRate.load())];
@@ -1227,7 +1259,11 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                 if (skipAbs[r] == a) { skipAbs[r] = LLONG_MIN; continue; }
                 if (const int v = pat[curPat][r][st].load (std::memory_order_relaxed); v > 0)
                 {
-                    trigAt[r].push_back (i); trigHit[r].push_back ((v - 1) | (vel[curPat][r][st].load (std::memory_order_relaxed) << 8));
+                    const int code = (v - 1) | (vel[curPat][r][st].load (std::memory_order_relaxed) << 8);
+                    // SWING: on a swung rank the second 1/16 of each 1/8 comes late
+                    const int at = (rs[r].swing.load() && (a & 1) != 0) ? i + swDelay : i;
+                    if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
+                    else { swPend[r] = at - n; swHit[r] = code; }
                 }
             }
             // note repeat + REC: held pads are written on each 1/16 they land on

@@ -262,6 +262,13 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     for (auto& k : kits) k.prepare (sampleRate, block);
     squash.prepare (sampleRate, block);
     for (auto& b : deckBufs) b.setSize (2, block);
+    for (auto& b : keyBufs) b.setSize (2, block);
+    for (auto& ds : duckSt)
+    {
+        ds = {};
+        ds.lpS.set (3, sampleRate, 200.0, 0.707, 0.0); ds.hpS.set (4, sampleRate, 2500.0, 0.707, 0.0);
+        ds.lpK = ds.lpS; ds.hpK = ds.hpS;
+    }
     for (auto& kt : kitTaps)
     {
         kt.tmp.setSize (2, block);
@@ -319,6 +326,22 @@ void MeltdeckProcessor::handleCommands (const BeatContext& ctx)
             case CmdType::CueUp:      d.cueUp (c.idx); break;
             case CmdType::CueClear:   d.clearCue (c.idx); break;
             case CmdType::PlayToggle: d.togglePlay (ctx); break;
+            case CmdType::MasterToggle:
+            {
+                // master transport: anything running -> every deck pauses back to its START; else every loaded deck
+                // starts from its START together, on the next launch boundary (at once when the launch grid is Off)
+                bool any = false;
+                for (auto& dd : decks) any |= dd->uiPlaying.load() || dd->uiPending.load();
+                if (any)
+                    for (auto& dd : decks) { const bool keep = dd->pauseToStart; dd->pauseToStart = true; dd->pauseDeck(); dd->pauseToStart = keep; }
+                else
+                {
+                    const double q = Params::launchBeats[juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load())];
+                    const double at = q > 0.0 ? std::ceil (ctx.beatPos / q - 1.0e-6) * q : ctx.beatPos;
+                    for (auto& dd : decks) if (dd->getSampleForGui() != nullptr) dd->launchAt (at, ctx);
+                }
+                break;
+            }
             case CmdType::Stop:       d.stop(); break;
             case CmdType::Slice:      d.triggerSlice (c.idx, ctx); break;
             case CmdType::Seek:       d.seek (c.value, ctx); break;
@@ -491,6 +514,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     if (n > fxBus.getNumSamples())
     {
         for (auto& b : deckBufs) b.setSize (2, n, false, false, true);
+        for (auto& b : keyBufs) b.setSize (2, n, false, false, true);
         for (auto& kt : kitTaps) kt.tmp.setSize (2, n, false, false, true);
         fxDry.setSize (2, n, false, false, true);
         for (auto* b : { &fxBus, &dryBus, &inBuf, &extInBuf }) b->setSize (2, n, false, false, true);
@@ -533,6 +557,11 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     uiBeat = ctx.beatPos;
 
     // ---- Events ----
+    {
+        const double lb = Params::launchBeats[juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load())];
+        const bool pts = apvts.getRawParameterValue ("pauseToStart")->load() > 0.5f;
+        for (auto& d : decks) { d->launchBeats = lb; d->pauseToStart = pts; }
+    }
     handleCommands (ctx);
     for (const auto meta : midi) handleMidi (meta.getMessage(), ctx);
     midi.clear();
@@ -670,6 +699,9 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             }
         }
     }
+    // each deck's own sound, before others are routed into it: the key that a routed deck ducks under
+    for (int i = 0; i < Params::numDecks; ++i)
+        for (int c = 0; c < 2; ++c) keyBufs[(size_t) i].copyFrom (c, 0, deckBufs[(size_t) i], c, 0, n);
     int depth[Params::numDecks] {};
     for (int i = 0; i < Params::numDecks; ++i)
         for (int j = routeOf (i); j >= 0 && depth[i] < Params::numDecks; j = routeOf (j)) ++depth[i];
@@ -695,6 +727,9 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
         decks[(size_t) i]->uiPeak.store (juce::jmax (db.getMagnitude (0, 0, n), db.getMagnitude (1, 0, n)));
         decks[(size_t) i]->scope.push (db.getReadPointer (0), db.getReadPointer (1), n);   // all of the deck: track, kit, routed-in decks, inserts
+        decks[(size_t) i]->live.push (db.getReadPointer (0), db.getReadPointer (1), n, sr);
+        if (routeOf (i) >= 0) duckUnder (i, db, keyBufs[(size_t) routeOf (i)], n);
+        else uiDuckDb[i].store (0.f);
         auto& dest = routeOf (i) >= 0 ? deckBufs[(size_t) routeOf (i)] : fxBus;
         dest.addFrom (0, 0, db, 0, 0, n);
         dest.addFrom (1, 0, db, 1, 0, n);
@@ -1056,6 +1091,151 @@ void MeltdeckProcessor::requestStems (int deck)
 
 void MeltdeckProcessor::unloadDeck (int deck) { decks[(size_t) deck]->setSample (nullptr); }
 
+namespace
+{
+// performance switches and the transport are not undo steps (they are played, not edited)
+bool undoSkips (const juce::String& id)
+{
+    for (auto* k : { "loop", "repeat", "stutter", "chop", "glitch", "tdist", "seqRec", "take", "rec" })
+        if (id == k || id.endsWith ("_" + juce::String (k))) return true;
+    return false;
+}
+bool sameSnap (const MeltdeckProcessor::UndoSnap& a, const MeltdeckProcessor::UndoSnap& b)
+{
+    return a.params == b.params && a.pat == b.pat && a.vel == b.vel && a.kitVals == b.kitVals;
+}
+}
+
+MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
+{
+    UndoSnap u;
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            u.params.push_back (undoSkips (rp->getParameterID()) ? -1.f : rp->getValue());
+    const size_t per = (size_t) bd::numPats * bd::numRows * bd::maxSteps;
+    u.pat.resize (per * Params::numDecks); u.vel.resize (per * Params::numDecks);
+    size_t i = 0;
+    for (auto& k : kits)
+    {
+        for (int p = 0; p < bd::numPats; ++p)
+            for (int r = 0; r < bd::numRows; ++r)
+                for (int st = 0; st < bd::maxSteps; ++st, ++i) { u.pat[i] = k.pat[p][r][st].load (std::memory_order_relaxed); u.vel[i] = k.vel[p][r][st].load (std::memory_order_relaxed); }
+        for (int p = 0; p < bd::numPats; ++p) { u.kitVals.push_back ((float) k.lenIdx[p].load()); u.kitVals.push_back ((float) k.reps[p].load()); }
+        u.kitVals.push_back (k.chain.load() ? 1.f : 0.f);
+        u.kitVals.push_back (k.swing.load());
+        for (auto& q : k.rs)
+            for (float v : { q.vol.load(), q.pitch.load(), q.attack.load(), q.sustain.load(), q.low.load(), q.mid.load(), q.high.load(),
+                             q.rev.load(), q.revSize.load(), q.dly.load(), q.dlyTime.load(), q.drive.load(), q.crush.load(), q.filt.load(),
+                             q.chop.load(), q.glitch.load(), q.mute.load() ? 1.f : 0.f, q.solo.load() ? 1.f : 0.f, q.backward.load() ? 1.f : 0.f,
+                             (float) q.sel.load(), q.swing.load() ? 1.f : 0.f })
+                u.kitVals.push_back (v);
+    }
+    return u;
+}
+
+void MeltdeckProcessor::applyUndo (const UndoSnap& u)
+{
+    size_t pi = 0;
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+        {
+            if (pi < u.params.size() && u.params[pi] >= 0.f && std::abs (rp->getValue() - u.params[pi]) > 1.0e-6f) rp->setValueNotifyingHost (u.params[pi]);
+            ++pi;
+        }
+    size_t i = 0, kv = 0;
+    for (auto& k : kits)
+    {
+        for (int p = 0; p < bd::numPats; ++p)
+            for (int r = 0; r < bd::numRows; ++r)
+                for (int st = 0; st < bd::maxSteps; ++st, ++i)
+                    if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); }
+        if (kv + 2 * bd::numPats + 2 + bd::numRows * 21 > u.kitVals.size()) break;
+        for (int p = 0; p < bd::numPats; ++p) { k.lenIdx[p].store ((int) u.kitVals[kv++]); k.reps[p].store ((int) u.kitVals[kv++]); }
+        k.chain.store (u.kitVals[kv++] > 0.5f);
+        k.swing.store (u.kitVals[kv++]);
+        for (auto& q : k.rs)
+        {
+            for (auto* a : { &q.vol, &q.pitch, &q.attack, &q.sustain, &q.low, &q.mid, &q.high, &q.rev, &q.revSize, &q.dly, &q.dlyTime,
+                             &q.drive, &q.crush, &q.filt, &q.chop, &q.glitch })
+                a->store (u.kitVals[kv++]);
+            q.mute.store (u.kitVals[kv++] > 0.5f); q.solo.store (u.kitVals[kv++] > 0.5f); q.backward.store (u.kitVals[kv++] > 0.5f);
+            q.sel.store ((int) u.kitVals[kv++]);
+            q.swing.store (u.kitVals[kv++] > 0.5f);
+        }
+    }
+}
+
+void MeltdeckProcessor::undoTick()
+{
+    auto now = captureUndo();
+    const double t = juce::Time::getMillisecondCounterHiRes() * 0.001;
+    if (! undoReady) { undoCurrent = now; undoLast = now; undoReady = true; return; }
+    if (! sameSnap (now, undoLast)) { undoLast = std::move (now); undoPendingChange = ! sameSnap (undoLast, undoCurrent); undoChangedAt = t; return; }
+    // settled for 0.6 s: the change is one undo step
+    if (undoPendingChange && t - undoChangedAt > 0.6)
+    {
+        undoStack.push_back (std::move (undoCurrent));
+        if (undoStack.size() > 80) undoStack.erase (undoStack.begin());
+        undoCurrent = undoLast;
+        redoStack.clear();
+        undoPendingChange = false;
+    }
+}
+
+bool MeltdeckProcessor::undo()
+{
+    if (! undoReady) return false;
+    // a change still settling counts as the newest step
+    auto now = captureUndo();
+    if (! sameSnap (now, undoCurrent)) { undoStack.push_back (std::move (undoCurrent)); undoCurrent = std::move (now); redoStack.clear(); }
+    undoPendingChange = false;
+    if (undoStack.empty()) return false;
+    redoStack.push_back (std::move (undoCurrent));
+    undoCurrent = std::move (undoStack.back());
+    undoStack.pop_back();
+    applyUndo (undoCurrent);
+    undoLast = undoCurrent;
+    return true;
+}
+
+bool MeltdeckProcessor::redo()
+{
+    if (! undoReady || redoStack.empty()) return false;
+    undoStack.push_back (std::move (undoCurrent));
+    undoCurrent = std::move (redoStack.back());
+    redoStack.pop_back();
+    applyUndo (undoCurrent);
+    undoLast = undoCurrent;
+    undoPendingChange = false;
+    return true;
+}
+
+bool MeltdeckProcessor::duplicateDeck (int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= Params::numDecks || to >= Params::numDecks) return false;
+    auto s = decks[(size_t) from]->getSampleForGui();
+    if (s == nullptr) return false;
+    backup ("before duplicate deck " + juce::String (from + 1) + " to " + juce::String (to + 1));
+    if (! loadFile (to, s->file)) return false;
+    // the deck's own settings, except where it is routed (that stays the target deck's)
+    const auto pa = Params::d (from, ""), pb = Params::d (to, "");
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm); rp != nullptr && rp->getParameterID().startsWith (pa))
+        {
+            const auto suffix = rp->getParameterID().substring (pa.length());
+            if (suffix == "route" || suffix == "arm") continue;
+            if (auto* dst = apvts.getParameter (pb + suffix)) dst->setValueNotifyingHost (rp->getValue());
+        }
+    auto& a = *decks[(size_t) from]; auto& b = *decks[(size_t) to];
+    for (int c = 0; c < Params::numCues; ++c) b.cues[c].store (a.cues[c].load());
+    b.gridAnchor.store (a.gridAnchor.load());
+    b.startPoint.store (a.startPoint.load());
+    // the kit: same patterns and rows; the new deck's kit is cut again from the same file and keeps them
+    kits[(size_t) to].copySettingsFrom (kits[(size_t) from]);
+    restoredKitFile[to] = s->file.getFullPathName();
+    return true;
+}
+
 void MeltdeckProcessor::setExternalIOEnabled (bool shouldEnable)
 {
     extWanted = shouldEnable;
@@ -1078,6 +1258,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
         for (auto& c : decks[(size_t) i]->cues) cs.add (juce::String (c.load()));
         dx->setAttribute ("cues", cs.joinIntoString (","));
         dx->setAttribute ("grid", decks[(size_t) i]->gridAnchor.load());
+        dx->setAttribute ("start", decks[(size_t) i]->startPoint.load());
         // sequencer: slice lane as "step:slice" pairs, FX lanes as lit step lists ("1.4.9|...|...")
         auto& dk = *decks[(size_t) i];
         juce::StringArray sl, lanes;
@@ -1125,11 +1306,12 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                             juce::String (q.sel.load()), juce::String (q.rev.load()), juce::String (q.revSize.load()),
                                             juce::String (q.dly.load()), juce::String (q.dlyTime.load()), juce::String (q.drive.load()),
                                             juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()),
-                                            juce::String (q.chop.load()), juce::String (q.glitch.load()) }.joinIntoString (","));
+                                            juce::String (q.chop.load()), juce::String (q.glitch.load()), juce::String ((int) q.swing.load()) }.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
             dx->setAttribute ("kitChain", (int) kit.chain.load());
+            dx->setAttribute ("kitSwing", (double) kit.swing.load());
             dx->setAttribute ("kitEdit", kit.editPat.load());
             dx->setAttribute ("kitPads", pads.joinIntoString (","));
             dx->setAttribute ("kitPadOpts", juce::String ((int) kit.noteRepeat.load()) + "," + juce::String (kit.nrRate.load()) + ","
@@ -1281,6 +1463,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     }
                     if (opts.size() >= 3) { kit.noteRepeat.store (opts[0].getIntValue() != 0); kit.nrRate.store (juce::jlimit (0, 3, opts[1].getIntValue())); kit.fullLevel.store (opts[2].getIntValue() != 0); }
                     kit.chain.store (dx->getIntAttribute ("kitChain") != 0);
+                    kit.swing.store (juce::jlimit (0.5f, 0.75f, (float) dx->getDoubleAttribute ("kitSwing", 0.62)));
                     const int ep = juce::jlimit (0, bd::numPats - 1, dx->getIntAttribute ("kitEdit"));
                     kit.editPat.store (ep); kit.playPat.store (ep);
                 }
@@ -1310,6 +1493,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     q.backward = v.size() >= 18 && v[17].getIntValue() != 0;
                     q.chop = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[18].getFloatValue()) : 0.f;
                     q.glitch = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[19].getFloatValue()) : 0.f;
+                    q.swing = v.size() >= 21 && v[20].getIntValue() != 0;
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));
@@ -1321,6 +1505,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                 for (int c = 0; c < juce::jmin (cs.size(), Params::numCues); ++c)
                     decks[(size_t) i]->setCuePosition (c, cs[c].getDoubleValue());
                 decks[(size_t) i]->gridAnchor.store (dx->getDoubleAttribute ("grid", 0.0));
+                decks[(size_t) i]->startPoint.store (dx->getDoubleAttribute ("start", -1.0));
             }
             ++i;
         }
@@ -1346,6 +1531,42 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
 }
 
 //==============================================================================
+void MeltdeckProcessor::duckUnder (int src, juce::AudioBuffer<float>& b, const juce::AudioBuffer<float>& key, int n)
+{
+    auto& ds = duckSt[(size_t) src];
+    const float amt = apvts.getRawParameterValue (Params::d (src, "duck"))->load();
+    if (amt < 0.001f) { for (auto& g : ds.gr) g = 1.f; uiDuckDb[src].store (0.f); return; }
+    // a sidechain compressor per band: threshold -36 dB, ratio up to 8:1, up to 24 dB of reduction (more in the lows)
+    const float atk = (float) (1.0 - std::exp (-1.0 / (0.004 * sr))), rel = (float) (1.0 - std::exp (-1.0 / (0.18 * sr)));
+    const float gs = (float) (1.0 - std::exp (-1.0 / (0.003 * sr)));
+    const float ratio = 1.f + 7.f * amt, maxDb = 24.f * amt, weight[3] { 1.f, 0.85f, 0.6f };
+    float* L = b.getWritePointer (0); float* R = b.getWritePointer (1);
+    const float* kL = key.getReadPointer (0); const float* kR = key.getReadPointer (1);
+    float minG = 1.f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float k = 0.5f * (kL[i] + kR[i]);
+        const float kb[3] { ds.lpK.process (k, 0), 0.f, ds.hpK.process (k, 1) };
+        const float kmid = k - kb[0] - kb[2];
+        const float kv[3] { std::abs (kb[0]), std::abs (kmid), std::abs (kb[2]) };
+        const float lo[2] { ds.lpS.process (L[i], 0), ds.lpS.process (R[i], 1) };
+        const float hi[2] { ds.hpS.process (L[i], 0), ds.hpS.process (R[i], 1) };
+        const float mid[2] { L[i] - lo[0] - hi[0], R[i] - lo[1] - hi[1] };
+        for (int bnd = 0; bnd < 3; ++bnd)
+        {
+            ds.envK[bnd] += (kv[bnd] - ds.envK[bnd]) * (kv[bnd] > ds.envK[bnd] ? atk : rel);
+            const float db = juce::Decibels::gainToDecibels (ds.envK[bnd], -100.f);
+            const float red = juce::jmin (maxDb, juce::jmax (0.f, db + 36.f) * (1.f - 1.f / ratio)) * weight[bnd];
+            const float target = juce::Decibels::decibelsToGain (-red);
+            ds.gr[bnd] += (target - ds.gr[bnd]) * gs;
+            minG = juce::jmin (minG, ds.gr[bnd]);
+        }
+        L[i] = lo[0] * ds.gr[0] + mid[0] * ds.gr[1] + hi[0] * ds.gr[2];
+        R[i] = lo[1] * ds.gr[0] + mid[1] * ds.gr[1] + hi[1] * ds.gr[2];
+    }
+    uiDuckDb[src].store (juce::Decibels::gainToDecibels (minG, -60.f));
+}
+
 int MeltdeckProcessor::routeOf (int deck) const
 {
     const int r = (int) pRoute[deck]->load() - 1;
