@@ -204,11 +204,11 @@ private:
     std::array<juce::AudioBuffer<float>, Params::numDecks> deckBufs;
     std::array<juce::AudioBuffer<float>, Params::numDecks> kitOnly;   // this block's kit sound per deck (FX > KIT routing)
     juce::AudioBuffer<float> fxByp, sysInBuf;
-    // LOOP EQ per deck: low shelf, mid bell, high shelf (+ output and LOOP VOL)
-    bd::Biquad loopEq[Params::numDecks][3];
-    float loopEqKey[Params::numDecks][7] {};
+    // TRACK EQ per deck: 8 bands (+ output) on all of the deck's sound
+    bd::Biquad loopEq[Params::numDecks][Params::numEqBands];
+    float loopEqKey[Params::numDecks][Params::numEqBands * 4] {};
     float loopGainSm[Params::numDecks] { 1.f, 1.f, 1.f, 1.f };
-    std::atomic<float> *pLoopVol[Params::numDecks] {}, *pKitVol[Params::numDecks] {}, *pEq[Params::numDecks][9] {}, *pLoopFx[Params::numDecks] {}, *pKitFx[Params::numDecks] {};
+    std::atomic<float> *pLoopVol[Params::numDecks] {}, *pKitVol[Params::numDecks] {}, *pEq[Params::numDecks][2 + Params::numEqBands * 4] {}, *pLoopFx[Params::numDecks] {}, *pKitFx[Params::numDecks] {};
     // pickwhip duck: a deck routed into another is compressed under it, band by band (low < 200 Hz, mid, high > 2.5 kHz),
     // keyed by the target deck's own sound (before anything is routed into it)
     std::array<juce::AudioBuffer<float>, Params::numDecks> keyBufs;

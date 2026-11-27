@@ -497,6 +497,7 @@ public:
 private:
     int focus = pgChop;
     juce::Rectangle<int> pageArea;
+    juce::Rectangle<int> fxTabArea;      // the EFFECTS group of tabs (Repeat, Stutter, Chop, Glitch, Time), apart from LOOP / KIT
     juce::OwnedArray<ParamControl> sideToggles, mixKnobs;
     juce::OwnedArray<juce::TextButton> tabs;     // view only: lit while that effect is on, underlined while shown
     std::atomic<float>* tabParam[numPages] {};

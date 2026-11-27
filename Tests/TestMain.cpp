@@ -248,15 +248,20 @@ int main (int argc, char** argv)
     {
         proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);
         const double dry = rms (proc, 100);
-        setParam (proc, Params::d (0, "eqLow"), -15.f); setParam (proc, Params::d (0, "eqMid"), -15.f); setParam (proc, Params::d (0, "eqHigh"), -15.f);
+        for (int b = 1; b < 7; ++b) setParam (proc, Params::d (0, ("eq" + juce::String (b + 1) + "Db").toRawUTF8()), -15.f);
         rms (proc, 20);
         const double cut = rms (proc, 100);
+        for (int b = 1; b < 7; ++b) setParam (proc, Params::d (0, ("eq" + juce::String (b + 1) + "On").toRawUTF8()), 0.f);
+        rms (proc, 20);
+        const double bandsOff = rms (proc, 100);
+        for (int b = 1; b < 7; ++b) setParam (proc, Params::d (0, ("eq" + juce::String (b + 1) + "On").toRawUTF8()), 1.f);
+        check (std::abs (bandsOff - dry) < dry * 0.15, "TRACK EQ: bands switched off leave the sound (" + juce::String (bandsOff, 4) + ")");
         setParam (proc, Params::d (0, "eqOn"), 0.f);
         rms (proc, 20);
         const double byp = rms (proc, 100);
         setParam (proc, Params::d (0, "eqOn"), 1.f);
-        for (auto* id : { "eqLow", "eqMid", "eqHigh" }) setParam (proc, Params::d (0, id), 0.f);
-        check (cut < dry * 0.4 && std::abs (byp - dry) < dry * 0.15, "LOOP EQ cuts the loop, BYP leaves it (" + juce::String (cut, 4) + " / " + juce::String (byp, 4) + " vs " + juce::String (dry, 4) + ")");
+        for (int b = 1; b < 7; ++b) setParam (proc, Params::d (0, ("eq" + juce::String (b + 1) + "Db").toRawUTF8()), 0.f);
+        check (cut < dry * 0.4 && std::abs (byp - dry) < dry * 0.15, "TRACK EQ (8 bands) cuts the track, BYP leaves it (" + juce::String (cut, 4) + " / " + juce::String (byp, 4) + " vs " + juce::String (dry, 4) + ")");
         setParam (proc, Params::d (0, "loopVol"), 0.f);
         rms (proc, 20);
         const double quiet = rms (proc, 100);

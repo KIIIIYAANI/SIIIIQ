@@ -2710,8 +2710,9 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
 namespace
 {
     const juce::Colour ruby (0xffa3243f), rubyHi (0xffd8475f), holo (0xff8fd8ff);
-    const char* eqBandIds[3][2] { { "eqLow", "eqLowHz" }, { "eqMid", "eqMidHz" }, { "eqHigh", "eqHighHz" } };
-    enum { tgOn = 0, tgFlat, tgFxLoop, tgFxKit, tgOut, tgLoopVol, tgKitVol, tgSmpRec, tgSmpTo, tgSmpBar, tgSmpMon, tgSmpSrc = 100 };
+    juce::String eqId (int b, const char* what) { return "eq" + juce::String (b + 1) + what; }
+    bool eqIsCut (int b) { return Params::eqBandType[b] == 3 || Params::eqBandType[b] == 4; }
+    enum { tgBand = 200, tgOn = 0, tgFlat, tgFxLoop, tgFxKit, tgOut, tgLoopVol, tgKitVol, tgSmpRec, tgSmpTo, tgSmpBar, tgSmpMon, tgSmpSrc = 100 };
 }
 
 EqScreen::EqScreen (MeltdeckProcessor& p, int d) : proc (p), deck (d)
@@ -2813,21 +2814,23 @@ float EqScreen::xOf (float hz) const { auto p = plot(); return p.getX() + p.getW
 float EqScreen::hzOf (float x) const { auto p = plot(); return 20.f * std::pow (1000.f, juce::jlimit (0.f, 1.f, (x - p.getX()) / p.getWidth())); }
 float EqScreen::yOf (float db) const { auto p = plot(); return p.getCentreY() - p.getHeight() * 0.5f * juce::jlimit (-1.1f, 1.1f, db / 15.f); }
 float EqScreen::dbOf (float y) const { auto p = plot(); return juce::jlimit (-15.f, 15.f, (p.getCentreY() - y) / (p.getHeight() * 0.5f) * 15.f); }
-juce::Point<float> EqScreen::handle (int b) const { return { xOf (val (eqBandIds[b][1])), yOf (val (eqBandIds[b][0])) }; }
+juce::Point<float> EqScreen::handle (int b) const
+{
+    return { xOf (val (eqId (b, "Hz").toRawUTF8())), eqIsCut (b) ? yOf (0.f) : yOf (val (eqId (b, "Db").toRawUTF8())) };
+}
 juce::Rectangle<float> EqScreen::modeTag (int m) const { auto r = getLocalBounds().toFloat().reduced (6.f); return { r.getRight() - 90.f + m * 30.f, r.getY() + 2.f, 28.f, 12.f }; }
 void EqScreen::resized() { takeOut.setBounds (getWidth() - 62, getHeight() - 30, 52, 20); }
 
 double EqScreen::response (double hz) const
 {
     const double fs = 48000.0;
-    bd::Biquad b[3];
-    b[0].set (0, fs, val ("eqLowHz"), 0.707, val ("eqLow"));
-    b[1].set (1, fs, val ("eqMidHz"), val ("eqMidQ"), val ("eqMid"));
-    b[2].set (2, fs, val ("eqHighHz"), 0.707, val ("eqHigh"));
     const std::complex<double> z = std::polar (1.0, -juce::MathConstants<double>::twoPi * juce::jmin (hz, fs * 0.49) / fs), z2 = z * z;
     double db = val ("eqOut");
-    for (auto& q : b)
+    for (int b = 0; b < Params::numEqBands; ++b)
     {
+        if (val (eqId (b, "On").toRawUTF8()) < 0.5f) continue;
+        bd::Biquad q;
+        q.set (Params::eqBandType[b], fs, juce::jmin (val (eqId (b, "Hz").toRawUTF8()), (float) (fs * 0.45)), val (eqId (b, "Q").toRawUTF8()), val (eqId (b, "Db").toRawUTF8()));
         const auto num = (double) q.b0 + (double) q.b1 * z + (double) q.b2 * z2;
         const auto den = 1.0 + (double) q.a1 * z + (double) q.a2 * z2;
         db += 20.0 * std::log10 (juce::jmax (1.0e-9, std::abs (num / den)));
@@ -2971,21 +2974,25 @@ void EqScreen::paint (juce::Graphics& g)
         g.setColour (cc.withAlpha (0.35f)); g.strokePath (curve, juce::PathStrokeType (3.f));
         g.setColour (cc); g.strokePath (curve, juce::PathStrokeType (1.6f));
     }
-    // band handles
-    const char* bn[3] { "L", "M", "H" };
-    for (int b = 0; b < 3; ++b)
+    // band handles 1-8 (hollow and dim = band off)
+    for (int b = 0; b < Params::numEqBands; ++b)
     {
         auto h = handle (b);
+        const bool bon = val (eqId (b, "On").toRawUTF8()) > 0.5f;
         const bool hot = dragBand == b || hover == b;
-        g.setColour (juce::Colours::black.withAlpha (0.8f)); g.fillEllipse (juce::Rectangle<float> (14.f, 14.f).withCentre (h));
-        g.setColour (on ? (hot ? paper : phos) : stencil); g.drawEllipse (juce::Rectangle<float> (12.f, 12.f).withCentre (h), hot ? 2.f : 1.4f);
-        g.setFont (mono (8.f)); g.drawText (bn[b], juce::Rectangle<float> (12.f, 12.f).withCentre (h), juce::Justification::centred);
+        auto hr = juce::Rectangle<float> (13.f, 13.f).withCentre (h);
+        g.setColour (juce::Colours::black.withAlpha (bon ? 0.85f : 0.5f)); g.fillEllipse (hr.expanded (1.f));
+        g.setColour ((on && bon) ? (hot ? paper : phos) : stencil.withAlpha (bon ? 0.8f : 0.45f));
+        g.drawEllipse (hr.reduced (0.5f), hot ? 2.f : 1.3f);
+        g.setFont (mono (8.f)); g.drawText (juce::String (b + 1), hr, juce::Justification::centred);
         if (hot)
         {
-            const float hz = val (eqBandIds[b][1]), db = val (eqBandIds[b][0]);
-            juce::String t = (hz >= 1000.f ? juce::String (hz / 1000.f, 2) + "k" : juce::String ((int) hz)) + "Hz " + (db >= 0 ? "+" : "") + juce::String (db, 1) + "dB";
-            if (b == 1) t << " Q" << juce::String (val ("eqMidQ"), 1);
-            auto tip = juce::Rectangle<float> (juce::jlimit (pl.getX(), pl.getRight() - 110.f, h.x - 55.f), h.y < pl.getCentreY() ? h.y + 10.f : h.y - 22.f, 110.f, 12.f);
+            const float hz = val (eqId (b, "Hz").toRawUTF8()), db = val (eqId (b, "Db").toRawUTF8());
+            const char* tn[5] { "LOW SHELF", "BELL", "HIGH SHELF", "HIGH CUT", "LOW CUT" };
+            juce::String t = juce::String (tn[Params::eqBandType[b]]) + " " + (hz >= 1000.f ? juce::String (hz / 1000.f, 2) + "k" : juce::String ((int) hz)) + "Hz";
+            if (! eqIsCut (b)) t << " " << (db >= 0 ? "+" : "") << juce::String (db, 1) << "dB";
+            t << " Q" << juce::String (val (eqId (b, "Q").toRawUTF8()), 1) << (bon ? "" : " OFF");
+            auto tip = juce::Rectangle<float> (juce::jlimit (pl.getX(), pl.getRight() - 160.f, h.x - 80.f), h.y < pl.getCentreY() ? h.y + 10.f : h.y - 22.f, 160.f, 12.f);
             g.setColour (juce::Colours::black.withAlpha (0.85f)); g.fillRect (tip);
             g.setColour (paper); g.drawText (t, tip, juce::Justification::centred);
         }
@@ -3016,8 +3023,8 @@ void EqScreen::paint (juce::Graphics& g)
         x += w + 3.f;
     };
     g.setColour (cyan.withAlpha (0.85f));
-    g.drawText ("LOOP EQ", juce::Rectangle<float> (x, f.getY() + 2.f, 46.f, 12.f), juce::Justification::centredLeft);
-    x += 48.f;
+    g.drawText ("TRACK EQ", juce::Rectangle<float> (x, f.getY() + 2.f, 52.f, 12.f), juce::Justification::centredLeft);
+    x += 54.f;
     tag (tgOn, on ? "ON" : "BYP", on, phos);
     tag (tgFlat, "FLAT", false, phos);
     tag (tgFxLoop, "FX>LOOP", val ("loopFx") > 0.5f, orange);
@@ -3036,6 +3043,18 @@ void EqScreen::paint (juce::Graphics& g)
             bx -= w + 3.f;
         };
         btag (tgKitVol, "KIT " + juce::String (juce::roundToInt (val ("kitVol") * 100.f)) + "%");
+        // band chips 1-8: click to switch a band on / off
+        float cx = pl.getX() + 2.f;
+        for (int b = 0; b < Params::numEqBands; ++b)
+        {
+            const bool bon = val (eqId (b, "On").toRawUTF8()) > 0.5f;
+            juce::Rectangle<float> cr (cx, pl.getY() + 2.f, 13.f, 12.f);
+            g.setColour (bon ? phos.withAlpha (0.25f) : juce::Colours::black.withAlpha (0.7f)); g.fillRoundedRectangle (cr, 2.f);
+            g.setColour (bon ? phos : stencil.withAlpha (0.6f)); g.drawRoundedRectangle (cr, 2.f, 0.8f);
+            g.drawText (juce::String (b + 1), cr, juce::Justification::centred);
+            tags.push_back ({ cr, tgBand + b });
+            cx += 15.f;
+        }
         btag (tgLoopVol, "LOOP " + juce::String (juce::roundToInt (val ("loopVol") * 100.f)) + "%");
         const float o = val ("eqOut");
         btag (tgOut, "OUT " + juce::String (o >= 0 ? "+" : "") + juce::String (o, 1));
@@ -3052,7 +3071,8 @@ void EqScreen::paint (juce::Graphics& g)
 void EqScreen::mouseMove (const juce::MouseEvent& e)
 {
     int h = -1;
-    for (int b = 0; b < 3 && mode == 0; ++b) if (handle (b).getDistanceFrom (e.position) < 10.f) h = b;
+    float best = 10.f;
+    for (int b = 0; b < Params::numEqBands && mode == 0; ++b) if (const float d = handle (b).getDistanceFrom (e.position); d < best) { best = d; h = b; }
     if (h != hover) { hover = h; repaint(); }
 }
 
@@ -3070,12 +3090,20 @@ void EqScreen::mouseDown (const juce::MouseEvent& e)
                 case tgOn:     set ("eqOn", val ("eqOn") > 0.5f ? 0.f : 1.f); break;
                 case tgFxLoop: set ("loopFx", val ("loopFx") > 0.5f ? 0.f : 1.f); break;
                 case tgFxKit:  set ("kitFx", val ("kitFx") > 0.5f ? 0.f : 1.f); break;
-                case tgFlat:   for (auto& b : eqBandIds) set (b[0], 0.f); set ("eqOut", 0.f); set ("eqMidQ", 0.9f); break;
+                case tgFlat:
+                    for (int b = 0; b < Params::numEqBands; ++b)
+                    {
+                        set (eqId (b, "Db").toRawUTF8(), 0.f); set (eqId (b, "Hz").toRawUTF8(), Params::eqBandHz[b]);
+                        set (eqId (b, "Q").toRawUTF8(), Params::eqBandQ[b]); set (eqId (b, "On").toRawUTF8(), Params::eqBandOn[b] ? 1.f : 0.f);
+                    }
+                    set ("eqOut", 0.f);
+                    break;
                 case tgSmpRec:  setG ("rec", val0 ("rec") > 0.5f ? 0.f : 1.f); break;
                 case tgSmpTo:   setG ("recTarget", (float) (((int) val0 ("recTarget") + 1) % Params::numDecks)); break;
                 case tgSmpBar:  setG ("recQuant", val0 ("recQuant") > 0.5f ? 0.f : 1.f); break;
                 case tgSmpMon:  setG ("inMon", val0 ("inMon") > 0.01f ? 0.f : 0.8f); break;
                 default:
+                    if (t.id >= tgBand) { const auto id = eqId (t.id - tgBand, "On"); set (id.toRawUTF8(), val (id.toRawUTF8()) > 0.5f ? 0.f : 1.f); break; }
                     if (t.id >= tgSmpSrc) { setG ("recSource", (float) (t.id - tgSmpSrc)); proc.updateComputerCapture(); break; }
                     dragTag = t.id; dragStartY = e.position.y;
                     dragStartV = val (t.id == tgOut ? "eqOut" : (t.id == tgLoopVol ? "loopVol" : "kitVol"));
@@ -3085,9 +3113,14 @@ void EqScreen::mouseDown (const juce::MouseEvent& e)
             return;
         }
     float best = 12.f;
-    for (int b = 0; b < 3; ++b) if (const float d = handle (b).getDistanceFrom (e.position); d < best) { best = d; dragBand = b; }
+    for (int b = 0; b < Params::numEqBands; ++b) if (const float d = handle (b).getDistanceFrom (e.position); d < best) { best = d; dragBand = b; }
     if (dragBand >= 0)
-        for (const char* id : { eqBandIds[dragBand][0], eqBandIds[dragBand][1] }) if (auto* p = prm (id)) p->beginChangeGesture();
+    {
+        const auto onId = eqId (dragBand, "On");
+        if (e.mods.isPopupMenu()) { set (onId.toRawUTF8(), val (onId.toRawUTF8()) > 0.5f ? 0.f : 1.f); dragBand = -1; repaint(); return; }   // right-click: band on / off
+        if (val (onId.toRawUTF8()) < 0.5f) set (onId.toRawUTF8(), 1.f);   // grabbing an off band switches it on
+        for (const char* w : { "Hz", "Db" }) if (auto* p = prm (eqId (dragBand, w).toRawUTF8())) p->beginChangeGesture();
+    }
 }
 
 void EqScreen::mouseDrag (const juce::MouseEvent& e)
@@ -3101,15 +3134,15 @@ void EqScreen::mouseDrag (const juce::MouseEvent& e)
         return;
     }
     if (dragBand < 0) return;
-    set (eqBandIds[dragBand][0], dbOf (e.position.y));
-    set (eqBandIds[dragBand][1], hzOf (e.position.x));
+    if (! eqIsCut (dragBand)) set (eqId (dragBand, "Db").toRawUTF8(), dbOf (e.position.y));
+    set (eqId (dragBand, "Hz").toRawUTF8(), hzOf (e.position.x));
     repaint();
 }
 
 void EqScreen::mouseUp (const juce::MouseEvent&)
 {
     if (dragBand >= 0)
-        for (const char* id : { eqBandIds[dragBand][0], eqBandIds[dragBand][1] }) if (auto* p = prm (id)) p->endChangeGesture();
+        for (const char* w : { "Hz", "Db" }) if (auto* p = prm (eqId (dragBand, w).toRawUTF8())) p->endChangeGesture();
     dragBand = -1; dragTag = -1;
     repaint();
 }
@@ -3117,14 +3150,18 @@ void EqScreen::mouseUp (const juce::MouseEvent&)
 void EqScreen::mouseDoubleClick (const juce::MouseEvent& e)
 {
     // double-click a handle: that band back to 0 dB
-    for (int b = 0; b < 3 && mode == 0; ++b) if (handle (b).getDistanceFrom (e.position) < 10.f) { set (eqBandIds[b][0], 0.f); repaint(); }
+    for (int b = 0; b < Params::numEqBands && mode == 0; ++b)
+        if (handle (b).getDistanceFrom (e.position) < 10.f) { set (eqId (b, "Db").toRawUTF8(), 0.f); repaint(); break; }
 }
 
 void EqScreen::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     if (mode != 0) return;
-    // the wheel over the mid handle (or anywhere near the mid band) sets its Q
-    if (handle (1).getDistanceFrom (e.position) < 30.f || hover == 1) { set ("eqMidQ", val ("eqMidQ") * (w.deltaY > 0 ? 1.12f : 1.f / 1.12f)); repaint(); }
+    // the wheel over a handle sets that band's Q (width; resonance on the cuts)
+    int b = hover;
+    float best = 30.f;
+    if (b < 0) for (int k = 0; k < Params::numEqBands; ++k) if (const float d = handle (k).getDistanceFrom (e.position); d < best) { best = d; b = k; }
+    if (b >= 0) { const auto id = eqId (b, "Q"); set (id.toRawUTF8(), val (id.toRawUTF8()) * (w.deltaY > 0 ? 1.12f : 1.f / 1.12f)); repaint(); }
 }
 
 DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
@@ -3222,6 +3259,11 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
         // the effect's own ON switch, first on its page (the KIT page has its own header)
         if (t != pgKit && t != pgPads) add (pageCtrls[t], tabIds[t], (juce::String (tabNames[t]) + " On").toRawUTF8(), col);
         if (t == pgSeq || t == pgPads) b->setVisible (false);   // no SEQ / PADS tabs: the sequencer is under the waveform, slice pads are in MORE
+        if (t >= pgRepeat && t <= pgTime)   // EFFECTS: their own group and colour (LOOP and KIT are the main tabs)
+        {
+            b->setColour (juce::TextButton::buttonOnColourId, ck::orange);
+            b->setColour (juce::TextButton::buttonColourId, juce::Colour (0xff1c2027));
+        }
     }
     addAndMakeVisible (moreTab);
     moreTab.onClick = [this] { setFocus (pgMore); };
@@ -3384,6 +3426,15 @@ void DeckStrip::mouseDown (const juce::MouseEvent& e)
 void DeckStrip::paint (juce::Graphics& g)
 {
     Plate::paint (g);
+    if (! collapsed && ! fxTabArea.isEmpty())
+    {
+        // the EFFECTS group: a recessed tray with its own label, apart from the main LOOP / KIT tabs
+        auto a = fxTabArea.toFloat();
+        g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (a, 4.f);
+        g.setColour (ck::orange.withAlpha (0.45f)); g.drawRoundedRectangle (a.reduced (0.5f), 4.f, 1.f);
+        g.setFont (ck::mono (9.5f)); g.setColour (ck::orange.withAlpha (0.85f));
+        g.drawText ("EFFECTS", a.withWidth (58.f), juce::Justification::centred);
+    }
     if (skin.skin != cockpit) return;
     drawScreenBezel (g, wave.getBounds().toFloat(), collapsed ? 3.f : 5.f);
     drawScreenBezel (g, art.getBounds().toFloat(), collapsed ? 3.f : 4.f);
@@ -3574,11 +3625,17 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
         seqStrip->setBounds (r.removeFromTop (52));
         r.removeFromTop (10);
     }
+    // tab row: the main tabs LOOP and KIT, then the EFFECTS group, then MORE
     auto tRow = r.removeFromTop (26);
-    const int tw = tRow.getWidth() / (tabs.size() - 1);
-    for (int t = 0; t < tabs.size(); ++t)
-        if (t != pgSeq && t != pgPads) tabs[t]->setBounds (tRow.removeFromLeft (tw).reduced (2, 0));
-    moreTab.setBounds (tRow.reduced (2, 0));
+    const int mainW = juce::jmin (110, tRow.getWidth() / 7);
+    tabs[pgLoop]->setBounds (tRow.removeFromLeft (mainW).reduced (2, 0));
+    tabs[pgKit]->setBounds (tRow.removeFromLeft (mainW).reduced (2, 0));
+    moreTab.setBounds (tRow.removeFromRight (juce::jmin (80, mainW)).reduced (2, 0));
+    tRow.removeFromLeft (12); tRow.removeFromRight (12);
+    fxTabArea = tRow.expanded (0, 3);
+    tRow.removeFromLeft (58);   // the EFFECTS label
+    const int fw = tRow.getWidth() / 5;
+    for (int t = pgRepeat; t <= pgTime; ++t) tabs[t]->setBounds (tRow.removeFromLeft (fw).reduced (2, 1));
     r.removeFromTop (8);
 
     pageArea = r;

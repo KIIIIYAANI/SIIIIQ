@@ -211,8 +211,13 @@ MeltdeckProcessor::MeltdeckProcessor()
         pKit[i] = dp ("kit"); pKitLen[i] = dp ("kitLen"); pKitTrack[i] = dp ("kitTrack"); pRoute[i] = dp ("route");
         pGainD[i] = dp ("gain"); pPanD[i] = dp ("pan");
         pLoopVol[i] = dp ("loopVol"); pKitVol[i] = dp ("kitVol"); pLoopFx[i] = dp ("loopFx"); pKitFx[i] = dp ("kitFx");
-        const char* eqIds[9] { "eqOn", "eqLow", "eqMid", "eqHigh", "eqLowHz", "eqMidHz", "eqHighHz", "eqMidQ", "eqOut" };
-        for (int k = 0; k < 9; ++k) pEq[i][k] = dp (eqIds[k]);
+        pEq[i][0] = dp ("eqOn"); pEq[i][1] = dp ("eqOut");
+        for (int b = 0; b < Params::numEqBands; ++b)
+        {
+            const juce::String bp = "eq" + juce::String (b + 1);
+            pEq[i][2 + b * 4] = dp ((bp + "On").toRawUTF8()); pEq[i][3 + b * 4] = dp ((bp + "Hz").toRawUTF8());
+            pEq[i][4 + b * 4] = dp ((bp + "Db").toRawUTF8()); pEq[i][5 + b * 4] = dp ((bp + "Q").toRawUTF8());
+        }
     }
     mbOn = p ("mb_on"); mbAmt = p ("mb_amt"); mbLow = p ("mb_low"); mbMid = p ("mb_mid"); mbHigh = p ("mb_high");
     mbClip = p ("mb_clip"); mbX1 = p ("mb_x1"); mbX2 = p ("mb_x2");
@@ -679,32 +684,13 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         auto& dk = *decks[(size_t) i];
         dk.render (db, n, ctx);
         {
-            // LOOP tab audio: 3-band EQ, then LOOP VOL (smoothed). The kit is added after this, untouched
-            const bool eqOn = pEq[i][0]->load() > 0.5f;
-            float key[7];
-            for (int k = 0; k < 7; ++k) key[k] = pEq[i][k + 1]->load();
-            if (eqOn)
-            {
-                if (std::memcmp (key, loopEqKey[i], sizeof (key)) != 0)
-                {
-                    loopEq[i][0].set (0, sr, key[3], 0.707, key[0]);
-                    loopEq[i][1].set (1, sr, key[4], key[6], key[1]);
-                    loopEq[i][2].set (2, sr, key[5], 0.707, key[2]);
-                    std::memcpy (loopEqKey[i], key, sizeof (key));
-                }
-                for (int c = 0; c < 2; ++c)
-                {
-                    float* x = db.getWritePointer (c);
-                    for (int k = 0; k < n; ++k) x[k] = loopEq[i][2].process (loopEq[i][1].process (loopEq[i][0].process (x[k], c), c), c);
-                }
-            }
-            const float target = pLoopVol[i]->load() * (eqOn ? juce::Decibels::decibelsToGain (pEq[i][8]->load()) : 1.f);
+            // LOOP VOL (smoothed): the loop's own level. The kit is added after this, with KIT VOL
+            const float target = pLoopVol[i]->load();
             float gsm = loopGainSm[i];
             const float a = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
             float* L0 = db.getWritePointer (0); float* R0 = db.getWritePointer (1);
             for (int k = 0; k < n; ++k) { gsm += (target - gsm) * a; L0[k] *= gsm; R0[k] *= gsm; }
             loopGainSm[i] = gsm;
-            dk.loopScope.push (L0, R0, n);
         }
         // the kit plays into its own buffer, goes into its history, and is read back live or from the past
         // (wherever the deck's Repeat / Stutter / Chop / Glitch head is), then added to the deck
@@ -797,6 +783,32 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
             runFx (db, i + 1);
             db.addFrom (0, 0, fxByp, 0, 0, n);
             db.addFrom (1, 0, fxByp, 1, 0, n);
+        }
+        {
+            // TRACK EQ: 8 bands on all of this deck's sound (loop, kit, decks routed in, after its FX), then the output gain
+            if (pEq[i][0]->load() > 0.5f)
+            {
+                for (int b = 0; b < Params::numEqBands; ++b)
+                {
+                    float key[4];
+                    for (int k = 0; k < 4; ++k) key[k] = pEq[i][2 + b * 4 + k]->load();
+                    if (std::memcmp (key, &loopEqKey[i][b * 4], sizeof (key)) != 0)
+                    {
+                        loopEq[i][b].set (Params::eqBandType[b], sr, juce::jmin ((double) key[1], sr * 0.45), key[3], key[2]);
+                        std::memcpy (&loopEqKey[i][b * 4], key, sizeof (key));
+                    }
+                    if (key[0] < 0.5f) continue;
+                    if (Params::eqBandType[b] != 3 && Params::eqBandType[b] != 4 && std::abs (key[2]) < 0.01f) continue;   // flat
+                    for (int c = 0; c < 2; ++c)
+                    {
+                        float* x = db.getWritePointer (c);
+                        for (int k = 0; k < n; ++k) x[k] = loopEq[i][b].process (x[k], c);
+                    }
+                }
+                const float og = juce::Decibels::decibelsToGain (pEq[i][1]->load());
+                if (std::abs (og - 1.f) > 1.0e-4f) db.applyGain (0, n, og);
+            }
+            decks[(size_t) i]->loopScope.push (db.getReadPointer (0), db.getReadPointer (1), n);   // the EQ screen's spectrum
         }
         // mute / solo (after the deck's inserts, so tails go quiet too), with a short fade
         {

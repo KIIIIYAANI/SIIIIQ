@@ -41,6 +41,12 @@ inline const char* keyLeft  = "zxcvasdfqwer1234";
 inline const char* keyRight = "m,./jkl;uiop7890";
 inline const juce::StringArray tdModes    { "Tape Stop", "Wobble", "Half Time", "Warp", "Rewind" };
 inline const juce::StringArray cueModes   { "Trigger", "Gate" };
+// TRACK EQ: 8 bands. Type per band: 4 low cut, 0 low shelf, 1 bell, 2 high shelf, 3 high cut (bd::Biquad types)
+constexpr int numEqBands = 8;
+inline const int   eqBandType[numEqBands] { 4, 0, 1, 1, 1, 1, 2, 3 };
+inline const float eqBandHz[numEqBands]   { 30.f, 90.f, 250.f, 700.f, 2000.f, 5000.f, 10000.f, 18000.f };
+inline const float eqBandQ[numEqBands]    { 0.707f, 0.707f, 1.f, 1.f, 1.f, 1.f, 0.707f, 0.707f };
+inline const bool  eqBandOn[numEqBands]   { false, true, true, true, true, true, true, false };
 inline const juce::StringArray launchNames { "Off", "1 Bar", "1/2", "1/4", "1/8", "1/16", "2 Bars", "4 Bars" };   // (new sizes go at the end: saved sessions keep their index)
 inline const double            launchBeats[] { 0.0, 4.0, 2.0, 1.0, 0.5, 0.25, 8.0, 16.0 };   // "1 Bar" follows the time signature
 // time signature: clicks per bar and the click's length in beats (x/8 clicks on eighths); bar = units * unitBeats
@@ -198,19 +204,20 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         ch (d (i, "kitLen"), p + "Breakdown Length", seqLens, 2);
         bl (d (i, "kitTrack"), p + "Track Under Kit", false);
         ch (d (i, "route"), p + "Output To", routeNames, 0);
-        // LOOP tab audio: its own volume and 3-band EQ (the kit is not touched). KIT VOL: the kit's own level.
+        // LOOP VOL: the loop's own level. KIT VOL: the kit's own level. TRACK EQ: 8 bands on all of the deck's output.
         // FX > LOOP / FX > KIT: the deck's FX rack inserts run on the loop, the kit, or both
         fl (d (i, "loopVol"), p + "Loop Volume", 0.f, 1.5f, 1.f);
         fl (d (i, "kitVol"), p + "Kit Volume", 0.f, 1.5f, 1.f);
-        bl (d (i, "eqOn"), p + "Loop EQ On", true);
-        fl (d (i, "eqLow"), p + "Loop EQ Low", -15.f, 15.f, 0.f);
-        fl (d (i, "eqMid"), p + "Loop EQ Mid", -15.f, 15.f, 0.f);
-        fl (d (i, "eqHigh"), p + "Loop EQ High", -15.f, 15.f, 0.f);
-        fl (d (i, "eqLowHz"), p + "Loop EQ Low Freq", 30.f, 600.f, 120.f, 120.f);
-        fl (d (i, "eqMidHz"), p + "Loop EQ Mid Freq", 150.f, 8000.f, 1000.f, 1000.f);
-        fl (d (i, "eqHighHz"), p + "Loop EQ High Freq", 1500.f, 18000.f, 6000.f, 6000.f);
-        fl (d (i, "eqMidQ"), p + "Loop EQ Mid Q", 0.3f, 6.f, 0.9f, 1.2f);
-        fl (d (i, "eqOut"), p + "Loop EQ Output", -12.f, 12.f, 0.f);
+        bl (d (i, "eqOn"), p + "Track EQ On", true);
+        fl (d (i, "eqOut"), p + "Track EQ Output", -12.f, 12.f, 0.f);
+        for (int b = 0; b < numEqBands; ++b)
+        {
+            const juce::String bp = "eq" + juce::String (b + 1), bn = p + "EQ " + juce::String (b + 1) + " ";
+            bl (d (i, (bp + "On").toRawUTF8()), bn + "On", eqBandOn[b]);
+            fl (d (i, (bp + "Hz").toRawUTF8()), bn + "Freq", 20.f, 20000.f, eqBandHz[b], 1000.f);
+            fl (d (i, (bp + "Db").toRawUTF8()), bn + "Gain", -15.f, 15.f, 0.f);
+            fl (d (i, (bp + "Q").toRawUTF8()), bn + "Q", 0.3f, 8.f, eqBandQ[b], 1.2f);
+        }
         bl (d (i, "loopFx"), p + "FX Rack On Loop", true);
         bl (d (i, "kitFx"), p + "FX Rack On Kit", true);
         fl (d (i, "duck"), p + "Duck Under Target", 0.f, 1.f, 0.6f);   // pickwhip: this deck is pressed under the deck it feeds (3 bands)            // Master, or into another deck's inserts
