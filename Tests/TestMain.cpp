@@ -244,6 +244,44 @@ int main (int argc, char** argv)
         for (auto& f : { f1, f2, f3 }) f.deleteFile();
     }
 
+    // ---- LOOP EQ / LOOP VOL / FX > LOOP, launch sizes, Cmd+Space, sampler sources ----
+    {
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);
+        const double dry = rms (proc, 100);
+        setParam (proc, Params::d (0, "eqLow"), -15.f); setParam (proc, Params::d (0, "eqMid"), -15.f); setParam (proc, Params::d (0, "eqHigh"), -15.f);
+        rms (proc, 20);
+        const double cut = rms (proc, 100);
+        setParam (proc, Params::d (0, "eqOn"), 0.f);
+        rms (proc, 20);
+        const double byp = rms (proc, 100);
+        setParam (proc, Params::d (0, "eqOn"), 1.f);
+        for (auto* id : { "eqLow", "eqMid", "eqHigh" }) setParam (proc, Params::d (0, id), 0.f);
+        check (cut < dry * 0.4 && std::abs (byp - dry) < dry * 0.15, "LOOP EQ cuts the loop, BYP leaves it (" + juce::String (cut, 4) + " / " + juce::String (byp, 4) + " vs " + juce::String (dry, 4) + ")");
+        setParam (proc, Params::d (0, "loopVol"), 0.f);
+        rms (proc, 20);
+        const double quiet = rms (proc, 100);
+        setParam (proc, Params::d (0, "loopVol"), 1.f);
+        check (quiet < dry * 0.05, "LOOP VOL 0 silences the loop (" + juce::String (quiet, 5) + ")");
+        check (Params::launchBeatsFor (6, 0) == 8.0 && Params::launchBeatsFor (7, 1) == 12.0 && Params::launchBeatsFor (1, 0) == 4.0 && Params::launchBeatsFor (5, 0) == 0.25,
+               "launch grid: 1/16 .. 4 bars (bars follow the time signature)");
+        check ((int) proc.apvts.getParameter ("launchQ")->convertFrom0to1 (proc.apvts.getParameter ("launchQ")->getDefaultValue()) == 1, "launch grid defaults to 1 bar");
+        // Cmd+Space: only the open deck plays
+        proc.sendCommand (MeltdeckProcessor::CmdType::DeckOnly, 0);
+        rms (proc, 5);
+        const bool paused = ! proc.getDeck (0).uiPlaying.load() && ! proc.getDeck (0).uiPending.load();
+        proc.sendCommand (MeltdeckProcessor::CmdType::DeckOnly, 0);
+        rms (proc, 200);
+        check (paused && (proc.getDeck (0).uiPlaying.load() || proc.getDeck (0).uiPending.load()), "Cmd+Space: pauses, then starts only the open deck");
+        // sampler source = deck 1: the record scope sees the deck
+        setParam (proc, "recSource", 4.f);
+        rms (proc, 30);
+        float pk = 0.f;
+        for (auto v : proc.recScope.data) pk = juce::jmax (pk, std::abs (v));
+        setParam (proc, "recSource", 0.f);
+        check (pk > 0.001f, "sampler: a deck as the record source feeds the live scope (" + juce::String (pk, 3) + ")");
+        check (proc.apvts.getParameter (Params::d (0, "kitFx")) != nullptr && proc.apvts.getParameter (Params::d (0, "loopFx")) != nullptr, "FX > LOOP / FX > KIT toggles exist per deck");
+    }
+
     // ---- Filters ----
     {
         proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);

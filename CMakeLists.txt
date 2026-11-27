@@ -21,7 +21,8 @@ juce_add_plugin(Meltdeck
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "STEM SIIQ records audio from your microphone or audio interface."
+    MICROPHONE_PERMISSION_TEXT "STEM SIIQ records audio from your microphone or audio interface, only when you press REC or turn on the input monitor."
+    PLIST_TO_MERGE "<plist><dict><key>NSAudioCaptureUsageDescription</key><string>STEM SIIQ records what your computer plays, only when you pick the Computer Audio source in the sampler.</string></dict></plist>"
     COPY_PLUGIN_AFTER_BUILD TRUE
     VST3_CATEGORIES Instrument Sampler Fx)
 
@@ -33,7 +34,8 @@ target_sources(Meltdeck PRIVATE
     Source/Metadata.mm
     Source/StemSeparator.cpp
     Source/Breakdown.cpp
-    Source/StemEngine.mm)
+    Source/StemEngine.mm
+    Source/SystemAudio.mm)
 
 target_include_directories(Meltdeck PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
 
@@ -63,10 +65,23 @@ if(MELTDECK_TESTS)
     juce_add_console_app(MeltdeckTest PRODUCT_NAME "MeltdeckTest")
     target_sources(MeltdeckTest PRIVATE
         Tests/TestMain.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Deck.cpp
-        Source/ExternalIO.cpp Source/Metadata.mm Source/StemSeparator.cpp Source/Breakdown.cpp Source/StemEngine.mm)
+        Source/ExternalIO.cpp Source/Metadata.mm Source/StemSeparator.cpp Source/Breakdown.cpp Source/StemEngine.mm Source/SystemAudio.mm)
     target_include_directories(MeltdeckTest PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
     target_compile_definitions(MeltdeckTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
         JucePlugin_Name="STEM SIIQ" JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(MeltdeckTest PRIVATE MeltdeckDocs juce::juce_audio_utils juce::juce_dsp "-framework AVFoundation" "-framework CoreMedia"
         "-framework CoreML" "-framework Accelerate" juce::juce_recommended_config_flags)
+endif()
+
+# Open source from the app: the app's own source ships inside it (Contents/Resources/Source), so anyone can read
+# or change it. MATRIX ADMIN > SOURCE CODE opens it.
+if(TARGET Meltdeck_Standalone)
+    add_custom_command(TARGET Meltdeck_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:Meltdeck_Standalone>/Resources/Source"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Source" "$<TARGET_BUNDLE_CONTENT_DIR:Meltdeck_Standalone>/Resources/Source/Source"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Tests" "$<TARGET_BUNDLE_CONTENT_DIR:Meltdeck_Standalone>/Resources/Source/Tests"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Docs" "$<TARGET_BUNDLE_CONTENT_DIR:Meltdeck_Standalone>/Resources/Source/Docs"
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_SOURCE_DIR}/README.md" "$<TARGET_BUNDLE_CONTENT_DIR:Meltdeck_Standalone>/Resources/Source/"
+        COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:Meltdeck_Standalone>"
+        VERBATIM)
 endif()

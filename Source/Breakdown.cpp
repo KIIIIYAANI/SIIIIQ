@@ -1340,14 +1340,12 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             if (a == lastStepAbs) continue;
             if (lastStepAbs == LLONG_MIN)
             {
-                // starting: chain from its first pattern, else the chosen one; lined up with the master bars
+                // starting: chain from its first pattern, else the chosen one; always from the top (bar 1, step 1)
                 curPat = juce::jlimit (0, numPats - 1, playPat.load());
                 if (chain.load())
                     for (int q = 0; q < numPats; ++q) if (reps[q].load() > 0 && patternHasNotes (q)) { curPat = q; break; }
                 if (const int c = cuedPat.exchange (-1); c >= 0) curPat = c;
-                const int len = patSteps (curPat);
-                const int bs = juce::jmax (1, barSteps.load());
-                patStartAbs = chain.load() ? a - (((a % bs) + bs) % bs) : a - (((a % len) + len) % len);
+                patStartAbs = a;
                 repCount = 0;
             }
             lastStepAbs = a;

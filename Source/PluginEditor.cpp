@@ -2705,14 +2705,438 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
     setSel (r, kit.rs[r].sel.load() - delta, false);
 }
 
+//==============================================================================
+// LOOP EQ screen
+namespace
+{
+    const juce::Colour ruby (0xffa3243f), rubyHi (0xffd8475f), holo (0xff8fd8ff);
+    const char* eqBandIds[3][2] { { "eqLow", "eqLowHz" }, { "eqMid", "eqMidHz" }, { "eqHigh", "eqHighHz" } };
+    enum { tgOn = 0, tgFlat, tgFxLoop, tgFxKit, tgOut, tgLoopVol, tgKitVol, tgSmpRec, tgSmpTo, tgSmpBar, tgSmpMon, tgSmpSrc = 100 };
+}
+
+EqScreen::EqScreen (MeltdeckProcessor& p, int d) : proc (p), deck (d)
+{
+    setOpaque (false);
+    addChildComponent (takeOut);
+    takeOut.setTooltip ("The last recording: drag it onto any deck, or out to your DAW / Finder");
+    takeOut.ready = [this] { return juce::File (proc.lastRecordedFile).existsAsFile(); };
+    takeOut.makeFile = [this] { return juce::File (proc.lastRecordedFile); };
+    startTimerHz (30);
+}
+
+juce::RangedAudioParameter* EqScreen::prm (const char* id) const { return proc.apvts.getParameter (Params::d (deck, id)); }
+float EqScreen::val (const char* id) const { return proc.apvts.getRawParameterValue (Params::d (deck, id))->load(); }
+float EqScreen::val0 (const char* id) const { return proc.apvts.getRawParameterValue (id)->load(); }
+void EqScreen::setG (const char* id, float v)
+{
+    if (auto* p = proc.apvts.getParameter (id)) p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().snapToLegalValue (v)));
+}
+
+void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
+{
+    using namespace ck;
+    tags.clear();
+    g.setFont (mono (8.5f));
+    float x = f.getX() + 4.f, y = f.getY() + 2.f;
+    auto tag = [&] (int id, const juce::String& t, bool lit, juce::Colour c)
+    {
+        const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t) + 8.f;
+        if (x + w > f.getRight() - 4.f) { x = f.getX() + 4.f; y += 15.f; }
+        juce::Rectangle<float> tr (x, y, w, 12.f);
+        g.setColour (lit ? c.withAlpha (0.25f) : juce::Colours::transparentBlack); g.fillRoundedRectangle (tr, 2.f);
+        g.setColour (lit ? c : stencil.withAlpha (0.7f)); g.drawRoundedRectangle (tr, 2.f, 0.8f);
+        g.drawText (t, tr, juce::Justification::centred);
+        tags.push_back ({ tr, id });
+        x += w + 3.f;
+    };
+    g.setColour (cyan.withAlpha (0.85f));
+    g.drawText ("SAMPLER", juce::Rectangle<float> (x, y, 50.f, 12.f), juce::Justification::centredLeft);
+    x += 52.f;
+    const int src = (int) val0 ("recSource");
+    const char* sn[8] { "APP IN", "EXT IN", "MASTER", "COMPUTER", "D1", "D2", "D3", "D4" };
+    y += 15.f; x = f.getX() + 4.f;
+    for (int k = 0; k < 8; ++k) tag (tgSmpSrc + k, sn[k], src == k, rubyHi);
+    y += 15.f; x = f.getX() + 4.f;
+    const int st = proc.uiRecState.load();
+    const bool recOn = val0 ("rec") > 0.5f;
+    tag (tgSmpRec, st == 1 ? "REC (WAIT BAR)" : (recOn ? "REC  " + juce::String (proc.uiRecSeconds.load(), 1) + "s" : juce::String ("REC")), recOn, rec);
+    tag (tgSmpTo, "TO DECK " + juce::String ((int) val0 ("recTarget") + 1), true, deckCol[juce::jlimit (0, 3, (int) val0 ("recTarget"))]);
+    tag (tgSmpBar, "BAR SYNC", val0 ("recQuant") > 0.5f, phos);
+    tag (tgSmpMon, "MONITOR", val0 ("inMon") > 0.01f, orange);
+
+    // live oscilloscope of the record source
+    auto sc = juce::Rectangle<float> (f.getX() + 6.f, y + 18.f, f.getWidth() - 12.f, f.getBottom() - y - 40.f);
+    g.setColour (cyan.withAlpha (0.12f));
+    g.drawHorizontalLine ((int) sc.getCentreY(), sc.getX(), sc.getRight());
+    for (int k = 1; k < 8; ++k) g.drawVerticalLine ((int) (sc.getX() + sc.getWidth() * k / 8.f), sc.getY(), sc.getBottom());
+    auto& sb = proc.recScope;
+    const int w = sb.write.load();
+    const int N = 1024;
+    // start on a rising zero crossing so the trace stands still
+    int start = (w - N - 512) & (ScopeBuffer::size - 1);
+    for (int k = 0; k < 512; ++k)
+    {
+        const int a = (start + k) & (ScopeBuffer::size - 1), b = (a + 1) & (ScopeBuffer::size - 1);
+        if (sb.data[(size_t) a] <= 0.f && sb.data[(size_t) b] > 0.f) { start = a; break; }
+    }
+    juce::Path p;
+    float pk = 0.f;
+    for (int k = 0; k < N; ++k)
+    {
+        const float v = sb.data[(size_t) ((start + k) & (ScopeBuffer::size - 1))];
+        pk = juce::jmax (pk, std::abs (v));
+        const float px = sc.getX() + sc.getWidth() * k / (float) (N - 1), py = sc.getCentreY() - juce::jlimit (-1.f, 1.f, v * 1.4f) * sc.getHeight() * 0.5f;
+        if (k == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);
+    }
+    g.setColour (ruby.withAlpha (0.25f)); g.strokePath (p, juce::PathStrokeType (4.f));
+    g.setColour (rubyHi.withAlpha (0.9f)); g.strokePath (p, juce::PathStrokeType (1.4f));
+    // level + status
+    const float lv = juce::jlimit (0.f, 1.f, (juce::Decibels::gainToDecibels (pk, -60.f) + 60.f) / 60.f);
+    auto meter = juce::Rectangle<float> (sc.getX(), f.getBottom() - 16.f, sc.getWidth() - 64.f, 4.f);
+    g.setColour (juce::Colours::white.withAlpha (0.06f)); g.fillRect (meter);
+    g.setColour (lv > 0.97f ? rec : phos.withAlpha (0.8f)); g.fillRect (meter.withWidth (meter.getWidth() * lv));
+    g.setFont (mono (8.f)); g.setColour (stencil);
+    juce::String info = src == 3 ? proc.systemAudio.getStatus() : (src == 1 ? juce::String ("External input: pick the device in AUDIO I/O") : juce::String ("Live: what REC will take"));
+    g.drawText (info, juce::Rectangle<float> (sc.getX(), f.getBottom() - 12.f, sc.getWidth() - 64.f, 10.f), juce::Justification::centredLeft);
+}
+
+void EqScreen::set (const char* id, float v)
+{
+    if (auto* p = prm (id)) p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().snapToLegalValue (v)));
+}
+
+juce::Rectangle<float> EqScreen::plot() const
+{
+    return getLocalBounds().toFloat().reduced (6.f).withTrimmedTop (16.f).withTrimmedBottom (14.f).withTrimmedLeft (18.f).withTrimmedRight (10.f);
+}
+float EqScreen::xOf (float hz) const { auto p = plot(); return p.getX() + p.getWidth() * (float) (std::log (juce::jlimit (20.f, 20000.f, hz) / 20.f) / std::log (1000.f)); }
+float EqScreen::hzOf (float x) const { auto p = plot(); return 20.f * std::pow (1000.f, juce::jlimit (0.f, 1.f, (x - p.getX()) / p.getWidth())); }
+float EqScreen::yOf (float db) const { auto p = plot(); return p.getCentreY() - p.getHeight() * 0.5f * juce::jlimit (-1.1f, 1.1f, db / 15.f); }
+float EqScreen::dbOf (float y) const { auto p = plot(); return juce::jlimit (-15.f, 15.f, (p.getCentreY() - y) / (p.getHeight() * 0.5f) * 15.f); }
+juce::Point<float> EqScreen::handle (int b) const { return { xOf (val (eqBandIds[b][1])), yOf (val (eqBandIds[b][0])) }; }
+juce::Rectangle<float> EqScreen::modeTag (int m) const { auto r = getLocalBounds().toFloat().reduced (6.f); return { r.getRight() - 90.f + m * 30.f, r.getY() + 2.f, 28.f, 12.f }; }
+void EqScreen::resized() { takeOut.setBounds (getWidth() - 62, getHeight() - 30, 52, 20); }
+
+double EqScreen::response (double hz) const
+{
+    const double fs = 48000.0;
+    bd::Biquad b[3];
+    b[0].set (0, fs, val ("eqLowHz"), 0.707, val ("eqLow"));
+    b[1].set (1, fs, val ("eqMidHz"), val ("eqMidQ"), val ("eqMid"));
+    b[2].set (2, fs, val ("eqHighHz"), 0.707, val ("eqHigh"));
+    const std::complex<double> z = std::polar (1.0, -juce::MathConstants<double>::twoPi * juce::jmin (hz, fs * 0.49) / fs), z2 = z * z;
+    double db = val ("eqOut");
+    for (auto& q : b)
+    {
+        const auto num = (double) q.b0 + (double) q.b1 * z + (double) q.b2 * z2;
+        const auto den = 1.0 + (double) q.a1 * z + (double) q.a2 * z2;
+        db += 20.0 * std::log10 (juce::jmax (1.0e-9, std::abs (num / den)));
+    }
+    return db;
+}
+
+void EqScreen::timerCallback()
+{
+    if (! isShowing() || mode == 2) return;
+    takeOut.setVisible (mode == 1);
+    if (mode == 1) { repaint(); return; }
+    // spectrum of the loop audio: 2048-point FFT (Hann), 64 log bands from 20 Hz to 20 kHz, fast up / slow down
+    auto& sb = proc.getDeck (deck).loopScope;
+    const int w = sb.write.load();
+    const int N = 2048;
+    for (int i = 0; i < N; ++i)
+    {
+        const float hann = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * i / (N - 1));
+        fftBuf[(size_t) i] = sb.data[(size_t) ((w + i) & (ScopeBuffer::size - 1))] * hann;
+    }
+    std::fill (fftBuf.begin() + N, fftBuf.end(), 0.f);
+    fft.performFrequencyOnlyForwardTransform (fftBuf.data());
+    const double fs = juce::jmax (8000.0, proc.getSampleRate() > 0 ? proc.getSampleRate() : 44100.0);
+    for (int b = 0; b < (int) bars.size(); ++b)
+    {
+        const double f0 = 20.0 * std::pow (1000.0, b / (double) bars.size()), f1 = 20.0 * std::pow (1000.0, (b + 1) / (double) bars.size());
+        int k0 = (int) (f0 / fs * N), k1 = juce::jmax (k0 + 1, (int) (f1 / fs * N));
+        k0 = juce::jlimit (1, N / 2 - 1, k0); k1 = juce::jlimit (k0 + 1, N / 2, k1);
+        float m = 0.f;
+        for (int k = k0; k < k1; ++k) m = juce::jmax (m, fftBuf[(size_t) k]);
+        const float db = juce::Decibels::gainToDecibels (m * 4.f / N, -90.f);
+        const float lv = juce::jlimit (0.f, 1.f, (db + 72.f) / 66.f);
+        bars[(size_t) b] = lv > bars[(size_t) b] ? lv : bars[(size_t) b] * 0.86f + lv * 0.14f;
+        peaks[(size_t) b] = juce::jmax (bars[(size_t) b], peaks[(size_t) b] - 0.012f);
+    }
+    repaint();
+}
+
+bool EqScreen::hitTest (int x, int y)
+{
+    if (mode != 2) return true;
+    for (int m = 0; m < 3; ++m) if (modeTag (m).contains ((float) x, (float) y)) return true;
+    return false;
+}
+
+void EqScreen::paint (juce::Graphics& g)
+{
+    using namespace ck;
+    auto modeTabs = [&]
+    {
+        const char* mn[3] { "EQ", "SMP", "VIS" };
+        g.setFont (mono (8.f));
+        for (int m = 0; m < 3; ++m)
+        {
+            auto tr = modeTag (m);
+            g.setColour (juce::Colours::black.withAlpha (0.65f)); g.fillRoundedRectangle (tr, 2.f);
+            g.setColour (mode == m ? rubyHi : cyan.withAlpha (0.7f)); g.drawRoundedRectangle (tr, 2.f, mode == m ? 1.2f : 0.8f);
+            g.drawText (mn[m], tr, juce::Justification::centred);
+        }
+    };
+    if (mode == 2) { modeTabs(); return; }
+    auto r = getLocalBounds().toFloat();
+    drawScreenBezel (g, r.reduced (5.5f), 4.f);
+    auto f = r.reduced (5.5f);
+    juce::Graphics::ScopedSaveState ss (g);
+    g.reduceClipRegion (f.toNearestInt());
+    g.setColour (juce::Colour (0xff07090c)); g.fillRect (f);
+    if (mode == 1) { paintSampler (g, f); modeTabs(); return; }
+    auto pl = plot();
+    const bool on = val ("eqOn") > 0.5f;
+    const double beat = proc.uiBeat.load();
+
+    // grid: frequency lines + labels (log), dB lines + labels (+-6, +-12)
+    g.setFont (mono (7.5f));
+    for (float hz : { 30.f, 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f, 20000.f })
+    {
+        const float x = xOf (hz);
+        const bool major = hz == 100.f || hz == 1000.f || hz == 10000.f;
+        g.setColour (cyan.withAlpha (major ? 0.22f : 0.1f)); g.drawVerticalLine ((int) x, pl.getY(), pl.getBottom());
+        if (hz != 30.f && hz != 20000.f)
+        {
+            g.setColour (cyan.withAlpha (0.6f));
+            g.drawText (hz >= 1000.f ? juce::String ((int) (hz / 1000.f)) + "k" : juce::String ((int) hz), juce::Rectangle<float> (x - 14.f, pl.getBottom() + 2.f, 28.f, 9.f), juce::Justification::centred);
+        }
+    }
+    for (float db : { -12.f, -6.f, 0.f, 6.f, 12.f })
+    {
+        const float y = yOf (db);
+        g.setColour (cyan.withAlpha (db == 0.f ? 0.35f : 0.12f)); g.drawHorizontalLine ((int) y, pl.getX(), pl.getRight());
+        g.setColour (cyan.withAlpha (0.6f));
+        g.drawText ((db > 0 ? "+" : "") + juce::String ((int) db), juce::Rectangle<float> (f.getX() + 1.f, y - 5.f, 20.f, 10.f), juce::Justification::centredLeft);
+    }
+
+    // spectrum: ruby neon bars with a soft glow (kept low so the curve stays on top) ...
+    const int nb = (int) bars.size();
+    const float bw = pl.getWidth() / nb;
+    for (int b = 0; b < nb; ++b)
+    {
+        const float lv = bars[(size_t) b];
+        if (lv < 0.01f) continue;
+        auto bar = juce::Rectangle<float> (pl.getX() + b * bw + 1.f, pl.getBottom() - pl.getHeight() * lv, bw - 2.f, pl.getHeight() * lv);
+        g.setColour (ruby.withAlpha (0.10f)); g.fillRect (bar.expanded (2.5f, 2.f));   // the fog halo
+        g.setColour (ruby.withAlpha (0.18f)); g.fillRect (bar.expanded (1.2f, 1.f));
+        juce::ColourGradient cg (rubyHi.withAlpha (0.85f), 0.f, bar.getY(), ruby.withAlpha (0.55f), 0.f, bar.getBottom(), false);
+        g.setGradientFill (cg); g.fillRect (bar);
+        g.setColour (rubyHi.withAlpha (0.9f)); g.fillRect (bar.getX(), pl.getBottom() - pl.getHeight() * peaks[(size_t) b] - 1.f, bar.getWidth(), 1.5f);
+    }
+    // ... and a muted hologram layer over them: no glow, faded, flickering on the beat at about 33%
+    {
+        const float pulse = 0.5f + 0.5f * (float) std::cos (juce::MathConstants<double>::twoPi * beat * 2.0);
+        const int tick = (int) (beat * 8.0);
+        const float drop = hash (tick, deck * 7 + 3) > 0.86f ? 0.35f : 1.f;   // now and then it stutters
+        const float a = 0.33f * (0.7f + 0.3f * pulse) * drop;
+        for (int b = 0; b < nb; ++b)
+        {
+            const float lv = bars[(size_t) b] * 0.96f;
+            if (lv < 0.01f) continue;
+            auto bar = juce::Rectangle<float> (pl.getX() + b * bw + 1.f, pl.getBottom() - pl.getHeight() * lv, bw - 2.f, pl.getHeight() * lv);
+            const float jx = (hash (tick, b) - 0.5f) * 1.2f;   // a little horizontal jitter, like a bad projection
+            g.setColour (holo.withAlpha (a * 0.55f));
+            for (float y = bar.getBottom() - 1.f; y > bar.getY(); y -= 2.f) g.fillRect (bar.getX() + jx, y, bar.getWidth(), 1.f);
+            g.setColour (holo.withAlpha (a)); g.drawRect (bar.translated (jx, 0.f), 0.6f);
+        }
+    }
+
+    // the EQ curve: continuous, bright, on top
+    {
+        juce::Path curve, fill;
+        for (float x = pl.getX(); x <= pl.getRight(); x += 1.5f)
+        {
+            const float y = yOf ((float) response (hzOf (x)));
+            if (x == pl.getX()) { curve.startNewSubPath (x, y); fill.startNewSubPath (x, yOf (0.f)); }
+            else curve.lineTo (x, y);
+            fill.lineTo (x, y);
+        }
+        fill.lineTo (pl.getRight(), yOf (0.f)); fill.closeSubPath();
+        const juce::Colour cc = on ? phos : stencil.withAlpha (0.6f);
+        g.setColour (cc.withAlpha (0.08f)); g.fillPath (fill);
+        g.setColour (juce::Colours::black.withAlpha (0.7f)); g.strokePath (curve, juce::PathStrokeType (3.5f));
+        g.setColour (cc.withAlpha (0.35f)); g.strokePath (curve, juce::PathStrokeType (3.f));
+        g.setColour (cc); g.strokePath (curve, juce::PathStrokeType (1.6f));
+    }
+    // band handles
+    const char* bn[3] { "L", "M", "H" };
+    for (int b = 0; b < 3; ++b)
+    {
+        auto h = handle (b);
+        const bool hot = dragBand == b || hover == b;
+        g.setColour (juce::Colours::black.withAlpha (0.8f)); g.fillEllipse (juce::Rectangle<float> (14.f, 14.f).withCentre (h));
+        g.setColour (on ? (hot ? paper : phos) : stencil); g.drawEllipse (juce::Rectangle<float> (12.f, 12.f).withCentre (h), hot ? 2.f : 1.4f);
+        g.setFont (mono (8.f)); g.drawText (bn[b], juce::Rectangle<float> (12.f, 12.f).withCentre (h), juce::Justification::centred);
+        if (hot)
+        {
+            const float hz = val (eqBandIds[b][1]), db = val (eqBandIds[b][0]);
+            juce::String t = (hz >= 1000.f ? juce::String (hz / 1000.f, 2) + "k" : juce::String ((int) hz)) + "Hz " + (db >= 0 ? "+" : "") + juce::String (db, 1) + "dB";
+            if (b == 1) t << " Q" << juce::String (val ("eqMidQ"), 1);
+            auto tip = juce::Rectangle<float> (juce::jlimit (pl.getX(), pl.getRight() - 110.f, h.x - 55.f), h.y < pl.getCentreY() ? h.y + 10.f : h.y - 22.f, 110.f, 12.f);
+            g.setColour (juce::Colours::black.withAlpha (0.85f)); g.fillRect (tip);
+            g.setColour (paper); g.drawText (t, tip, juce::Justification::centred);
+        }
+    }
+    // out meter (right edge): the loop's level after the EQ
+    {
+        auto& sb = proc.getDeck (deck).loopScope;
+        float pk = 0.f;
+        for (int i = 0; i < 512; ++i) pk = juce::jmax (pk, std::abs (sb.data[(size_t) ((sb.write.load() - 1 - i) & (ScopeBuffer::size - 1))]));
+        const float lv = juce::jlimit (0.f, 1.f, (juce::Decibels::gainToDecibels (pk, -60.f) + 60.f) / 60.f);
+        auto m = juce::Rectangle<float> (pl.getRight() + 3.f, pl.getY(), 4.f, pl.getHeight());
+        g.setColour (juce::Colours::white.withAlpha (0.06f)); g.fillRect (m);
+        g.setColour (lv > 0.97f ? rec : phos.withAlpha (0.8f)); g.fillRect (m.withTop (m.getBottom() - m.getHeight() * lv));
+    }
+
+    // top line: clickable tags
+    tags.clear();
+    g.setFont (mono (8.5f));
+    float x = f.getX() + 4.f;
+    auto tag = [&] (int id, const juce::String& t, bool lit, juce::Colour c)
+    {
+        const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t) + 8.f;
+        juce::Rectangle<float> tr (x, f.getY() + 2.f, w, 12.f);
+        g.setColour (lit ? c.withAlpha (0.22f) : juce::Colours::transparentBlack); g.fillRoundedRectangle (tr, 2.f);
+        g.setColour (lit ? c : stencil.withAlpha (0.7f)); g.drawRoundedRectangle (tr, 2.f, 0.8f);
+        g.drawText (t, tr, juce::Justification::centred);
+        tags.push_back ({ tr, id });
+        x += w + 3.f;
+    };
+    g.setColour (cyan.withAlpha (0.85f));
+    g.drawText ("LOOP EQ", juce::Rectangle<float> (x, f.getY() + 2.f, 46.f, 12.f), juce::Justification::centredLeft);
+    x += 48.f;
+    tag (tgOn, on ? "ON" : "BYP", on, phos);
+    tag (tgFlat, "FLAT", false, phos);
+    tag (tgFxLoop, "FX>LOOP", val ("loopFx") > 0.5f, orange);
+    tag (tgFxKit, "FX>KIT", val ("kitFx") > 0.5f, orange);
+    // bottom-right: output and the two volumes (drag up / down)
+    {
+        float bx = pl.getRight() - 4.f;
+        auto btag = [&] (int id, const juce::String& t)
+        {
+            const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t) + 8.f;
+            juce::Rectangle<float> tr (bx - w, pl.getY() + 2.f, w, 12.f);
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.fillRoundedRectangle (tr, 2.f);
+            g.setColour (dragTag == id ? paper : cyan); g.drawRoundedRectangle (tr, 2.f, 0.8f);
+            g.drawText (t, tr, juce::Justification::centred);
+            tags.push_back ({ tr, id });
+            bx -= w + 3.f;
+        };
+        btag (tgKitVol, "KIT " + juce::String (juce::roundToInt (val ("kitVol") * 100.f)) + "%");
+        btag (tgLoopVol, "LOOP " + juce::String (juce::roundToInt (val ("loopVol") * 100.f)) + "%");
+        const float o = val ("eqOut");
+        btag (tgOut, "OUT " + juce::String (o >= 0 ? "+" : "") + juce::String (o, 1));
+    }
+    modeTabs();
+
+    // CRT: scanlines and vignette, as on the other screens
+    g.setColour (juce::Colours::black.withAlpha (0.14f));
+    for (float y = f.getY(); y < f.getBottom(); y += 3.f) g.fillRect (f.getX(), y, f.getWidth(), 1.f);
+    juce::ColourGradient vg (juce::Colours::transparentBlack, f.getCentreX(), f.getCentreY(), juce::Colours::black.withAlpha (0.4f), f.getX(), f.getY(), true);
+    g.setGradientFill (vg); g.fillRect (f);
+}
+
+void EqScreen::mouseMove (const juce::MouseEvent& e)
+{
+    int h = -1;
+    for (int b = 0; b < 3 && mode == 0; ++b) if (handle (b).getDistanceFrom (e.position) < 10.f) h = b;
+    if (h != hover) { hover = h; repaint(); }
+}
+
+void EqScreen::mouseDown (const juce::MouseEvent& e)
+{
+    dragBand = -1; dragTag = -1;
+    for (int m = 0; m < 3; ++m)
+        if (modeTag (m).contains (e.position)) { mode = m; takeOut.setVisible (m == 1); if (onModeChange) onModeChange(); repaint(); return; }
+    if (mode == 2) return;
+    for (auto& t : tags)
+        if (t.r.contains (e.position))
+        {
+            switch (t.id)
+            {
+                case tgOn:     set ("eqOn", val ("eqOn") > 0.5f ? 0.f : 1.f); break;
+                case tgFxLoop: set ("loopFx", val ("loopFx") > 0.5f ? 0.f : 1.f); break;
+                case tgFxKit:  set ("kitFx", val ("kitFx") > 0.5f ? 0.f : 1.f); break;
+                case tgFlat:   for (auto& b : eqBandIds) set (b[0], 0.f); set ("eqOut", 0.f); set ("eqMidQ", 0.9f); break;
+                case tgSmpRec:  setG ("rec", val0 ("rec") > 0.5f ? 0.f : 1.f); break;
+                case tgSmpTo:   setG ("recTarget", (float) (((int) val0 ("recTarget") + 1) % Params::numDecks)); break;
+                case tgSmpBar:  setG ("recQuant", val0 ("recQuant") > 0.5f ? 0.f : 1.f); break;
+                case tgSmpMon:  setG ("inMon", val0 ("inMon") > 0.01f ? 0.f : 0.8f); break;
+                default:
+                    if (t.id >= tgSmpSrc) { setG ("recSource", (float) (t.id - tgSmpSrc)); proc.updateComputerCapture(); break; }
+                    dragTag = t.id; dragStartY = e.position.y;
+                    dragStartV = val (t.id == tgOut ? "eqOut" : (t.id == tgLoopVol ? "loopVol" : "kitVol"));
+                    break;
+            }
+            repaint();
+            return;
+        }
+    float best = 12.f;
+    for (int b = 0; b < 3; ++b) if (const float d = handle (b).getDistanceFrom (e.position); d < best) { best = d; dragBand = b; }
+    if (dragBand >= 0)
+        for (const char* id : { eqBandIds[dragBand][0], eqBandIds[dragBand][1] }) if (auto* p = prm (id)) p->beginChangeGesture();
+}
+
+void EqScreen::mouseDrag (const juce::MouseEvent& e)
+{
+    if (dragTag >= 0)
+    {
+        const float dy = dragStartY - e.position.y;
+        if (dragTag == tgOut) set ("eqOut", dragStartV + dy * 0.15f);
+        else set (dragTag == tgLoopVol ? "loopVol" : "kitVol", dragStartV + dy * 0.01f);
+        repaint();
+        return;
+    }
+    if (dragBand < 0) return;
+    set (eqBandIds[dragBand][0], dbOf (e.position.y));
+    set (eqBandIds[dragBand][1], hzOf (e.position.x));
+    repaint();
+}
+
+void EqScreen::mouseUp (const juce::MouseEvent&)
+{
+    if (dragBand >= 0)
+        for (const char* id : { eqBandIds[dragBand][0], eqBandIds[dragBand][1] }) if (auto* p = prm (id)) p->endChangeGesture();
+    dragBand = -1; dragTag = -1;
+    repaint();
+}
+
+void EqScreen::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    // double-click a handle: that band back to 0 dB
+    for (int b = 0; b < 3 && mode == 0; ++b) if (handle (b).getDistanceFrom (e.position) < 10.f) { set (eqBandIds[b][0], 0.f); repaint(); }
+}
+
+void EqScreen::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (mode != 0) return;
+    // the wheel over the mid handle (or anywhere near the mid band) sets its Q
+    if (handle (1).getDistanceFrom (e.position) < 30.f || hover == 1) { set ("eqMidQ", val ("eqMidQ") * (w.deltaY > 0 ? 1.12f : 1.f / 1.12f)); repaint(); }
+}
+
 DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     : Plate (s, deckCol[d], 11 + d * 17), proc (p), deck (d), col (deckCol[d]),
       art (p, d, s), scope (p.getDeck (d).scope, deckCol[d]),
       bpm (p, d, deckCol[d]),
-      playBtn (p, "PLAY", p.targetForPlay (d)), stopBtn (p, "STOP", -1), wave (p, d, s), vis (s, deckCol[d], 11 + d * 17)
+      playBtn (p, "PLAY", p.targetForPlay (d)), stopBtn (p, "STOP", -1), wave (p, d, s), vis (s, deckCol[d], 11 + d * 17), eq (p, d)
 {
     addAndMakeVisible (vis);
     vis.setLabel ("VIS-" + juce::String (d + 1) + "  SIGNAL MONITOR");
+    addAndMakeVisible (eq);
+    eq.onModeChange = [this] { vis.setVisible (true); };
     title.setText ("DECK " + juce::String (d + 1), juce::dontSendNotification);
     title.setFont (ck::serif (17.f));
     title.setJustificationType (juce::Justification::centred);
@@ -3047,6 +3471,7 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     trackTitle.setBounds (infoCol);
     r.removeFromLeft (10);
     vis.setBounds (r.removeFromRight (150).expanded (0, 4));
+    eq.setVisible (false);
     r.removeFromRight (6);
     outJack.setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, 24));
     r.removeFromRight (6);
@@ -3117,6 +3542,8 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     const int waveH = 204;
     const bool kitView = focus == pgKit;
     vis.setBounds (right.removeFromTop (waveH + 6).translated (0, -3));
+    eq.setBounds (vis.getBounds());
+    eq.setVisible (true);
     right.removeFromTop (8);
     auto mix = right.removeFromTop (132);
     const int mw = mix.getWidth() / 3, mh = mix.getHeight() / 2;
@@ -4682,6 +5109,205 @@ void MeltdeckEditor::offerCrashRestore()
         }));
 }
 
+//==============================================================================
+// MATRIX ADMIN: every setting of the app in one list (search, edit, reset), plus the settings as a readable
+// XML file you can save, edit and load, and the source code that ships inside the app.
+namespace
+{
+const juce::Colour mxGreen (0xff3cff7a), mxDim (0xff1d7a3e), mxBg (0xff020604);
+
+class MatrixRow : public juce::Component
+{
+public:
+    explicit MatrixRow (MeltdeckProcessor& p) : proc (p)
+    {
+        for (auto* c : std::initializer_list<juce::Component*> { &name, &slider, &combo, &toggle, &reset }) addChildComponent (c);
+        name.setColour (juce::Label::textColourId, mxGreen);
+        name.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 11.f, juce::Font::plain));
+        slider.setSliderStyle (juce::Slider::LinearBar);
+        slider.setColour (juce::Slider::trackColourId, mxDim);
+        slider.setColour (juce::Slider::textBoxTextColourId, mxGreen);
+        slider.setColour (juce::Slider::backgroundColourId, juce::Colours::black);
+        combo.setColour (juce::ComboBox::backgroundColourId, juce::Colours::black);
+        combo.setColour (juce::ComboBox::textColourId, mxGreen);
+        combo.setColour (juce::ComboBox::outlineColourId, mxDim);
+        toggle.setColour (juce::ToggleButton::textColourId, mxGreen);
+        toggle.setColour (juce::ToggleButton::tickColourId, mxGreen);
+        reset.setButtonText ("DEF");
+        reset.setColour (juce::TextButton::buttonColourId, juce::Colours::black);
+        reset.setColour (juce::TextButton::textColourOffId, mxGreen);
+        reset.onClick = [this] { if (param != nullptr) param->setValueNotifyingHost (param->getDefaultValue()); };
+        name.setVisible (true); reset.setVisible (true);
+    }
+    void setParam (juce::RangedAudioParameter* p)
+    {
+        if (p == param) return;
+        param = p;
+        sa.reset(); ca.reset(); ba.reset();
+        slider.setVisible (false); combo.setVisible (false); toggle.setVisible (false);
+        if (p == nullptr) return;
+        name.setText (p->getName (64) + "   [" + p->getParameterID() + "]", juce::dontSendNotification);
+        if (auto* b = dynamic_cast<juce::AudioParameterBool*> (p)) { toggle.setVisible (true); ba = std::make_unique<juce::ButtonParameterAttachment> (*b, toggle); }
+        else if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (p))
+        {
+            combo.clear (juce::dontSendNotification);
+            combo.addItemList (c->choices, 1);
+            combo.setVisible (true);
+            ca = std::make_unique<juce::ComboBoxParameterAttachment> (*c, combo);
+        }
+        else { slider.setVisible (true); sa = std::make_unique<juce::SliderParameterAttachment> (*p, slider); }
+        resized();
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (4, 2);
+        reset.setBounds (r.removeFromRight (40));
+        r.removeFromRight (6);
+        auto ctl = r.removeFromRight (juce::jmin (260, r.getWidth() / 2));
+        slider.setBounds (ctl); combo.setBounds (ctl); toggle.setBounds (ctl);
+        name.setBounds (r);
+    }
+    void paint (juce::Graphics& g) override { g.setColour (mxDim.withAlpha (0.35f)); g.drawHorizontalLine (getHeight() - 1, 0.f, (float) getWidth()); }
+private:
+    MeltdeckProcessor& proc;
+    juce::RangedAudioParameter* param = nullptr;
+    juce::Label name;
+    juce::Slider slider;
+    juce::ComboBox combo;
+    juce::ToggleButton toggle;
+    juce::TextButton reset;
+    std::unique_ptr<juce::SliderParameterAttachment> sa;
+    std::unique_ptr<juce::ComboBoxParameterAttachment> ca;
+    std::unique_ptr<juce::ButtonParameterAttachment> ba;
+};
+
+class MatrixAdmin : public juce::Component, private juce::ListBoxModel
+{
+public:
+    explicit MatrixAdmin (MeltdeckProcessor& p) : proc (p)
+    {
+        for (auto* prm : proc.getParameters()) if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm)) all.push_back (rp);
+        addAndMakeVisible (search);
+        search.setTextToShowWhenEmpty ("search: name or id (d1_ = deck 1, fx, kit, eq, rec ...)", mxDim);
+        search.setColour (juce::TextEditor::backgroundColourId, juce::Colours::black);
+        search.setColour (juce::TextEditor::textColourId, mxGreen);
+        search.setColour (juce::TextEditor::outlineColourId, mxDim);
+        search.onTextChange = [this] { filter(); };
+        addAndMakeVisible (list);
+        list.setModel (this);
+        list.setRowHeight (24);
+        list.setColour (juce::ListBox::backgroundColourId, mxBg);
+        auto btn = [this] (juce::TextButton& b, const char* t)
+        {
+            addAndMakeVisible (b); b.setButtonText (t);
+            b.setColour (juce::TextButton::buttonColourId, juce::Colours::black);
+            b.setColour (juce::TextButton::textColourOffId, mxGreen);
+        };
+        btn (exportBtn, "SAVE XML"); btn (importBtn, "LOAD XML"); btn (allDefBtn, "ALL DEFAULT"); btn (srcBtn, "SOURCE CODE");
+        exportBtn.onClick = [this] { saveXml(); };
+        importBtn.onClick = [this] { loadXml(); };
+        allDefBtn.onClick = [this]
+        {
+            juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Every setting to its default?",
+                "Sets every parameter in the list back to its default (patterns, kits and loaded tracks stay).", "Reset", "Cancel", this,
+                juce::ModalCallbackFunction::create ([this] (int r) { if (r == 1) for (auto* q : all) q->setValueNotifyingHost (q->getDefaultValue()); }));
+        };
+        srcBtn.onClick = []
+        {
+            // the source ships inside the app (Contents/Resources/Source); in a plugin or a dev build, the repo page
+            auto res = juce::File::getSpecialLocation (juce::File::currentApplicationFile).getChildFile ("Contents/Resources/Source");
+            if (res.isDirectory()) res.revealToUser();
+            else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Source code",
+                     "The source code ships inside the STEM SIIQ app: right-click the app > Show Package Contents > Contents/Resources/Source.");
+        };
+        filter();
+        setSize (760, 560);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (mxBg);
+        g.setColour (mxGreen);
+        g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.f, juce::Font::bold));
+        g.drawText ("MATRIX ADMIN  //  " + juce::String (shown.size()) + " / " + juce::String (all.size()) + " SETTINGS", 10, 6, getWidth() - 20, 18, juce::Justification::centredLeft);
+        // a faint rain of code down the right edge
+        g.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 9.f, juce::Font::plain));
+        const auto t = juce::Time::getMillisecondCounter() / 120;
+        for (int c = 0; c < 6; ++c)
+            for (int k = 0; k < 4; ++k)
+            {
+                g.setColour (mxGreen.withAlpha (0.08f + 0.04f * k));
+                g.drawText (juce::String::charToString ((juce::juce_wchar) ('0' + (int) ((t + c * 7 + k * 3) % 2))), getWidth() - 14 - c * 9, (int) ((t * 3 + c * 37 + k * 11) % (unsigned) getHeight()), 9, 10, juce::Justification::centred);
+            }
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (10);
+        r.removeFromTop (22);
+        auto top = r.removeFromTop (26);
+        for (auto* b : { &srcBtn, &allDefBtn, &importBtn, &exportBtn }) { b->setBounds (top.removeFromRight (100).reduced (2, 0)); }
+        search.setBounds (top.reduced (0, 1));
+        r.removeFromTop (6);
+        list.setBounds (r);
+    }
+private:
+    int getNumRows() override { return (int) shown.size(); }
+    void paintListBoxItem (int, juce::Graphics&, int, int, bool) override {}
+    juce::Component* refreshComponentForRow (int row, bool, juce::Component* existing) override
+    {
+        auto* rc = dynamic_cast<MatrixRow*> (existing);
+        if (rc == nullptr) { delete existing; rc = new MatrixRow (proc); }
+        rc->setParam (row >= 0 && row < (int) shown.size() ? shown[(size_t) row] : nullptr);
+        return rc;
+    }
+    void filter()
+    {
+        const auto q = search.getText().trim().toLowerCase();
+        shown.clear();
+        for (auto* p : all)
+            if (q.isEmpty() || p->getName (128).toLowerCase().contains (q) || p->getParameterID().toLowerCase().contains (q)) shown.push_back (p);
+        list.updateContent();
+        repaint();
+    }
+    void saveXml()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Save every setting as XML", MeltdeckProcessor::sessionsFolder().getChildFile ("settings.xml"), "*.xml");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f == juce::File()) return;
+            juce::XmlElement x ("STEM_SIIQ_SETTINGS");
+            for (auto* p : all)
+            {
+                auto* e = x.createNewChildElement ("param");
+                e->setAttribute ("id", p->getParameterID());
+                e->setAttribute ("name", p->getName (128));
+                e->setAttribute ("value", p->getCurrentValueAsText());
+                e->setAttribute ("raw", (double) p->convertFrom0to1 (p->getValue()));
+            }
+            x.writeTo (f);
+        });
+    }
+    void loadXml()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Load settings XML", MeltdeckProcessor::sessionsFolder(), "*.xml");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            auto x = juce::XmlDocument::parse (fc.getResult());
+            if (x == nullptr || ! x->hasTagName ("STEM_SIIQ_SETTINGS")) return;
+            for (auto* e : x->getChildWithTagNameIterator ("param"))
+                if (auto* p = proc.apvts.getParameter (e->getStringAttribute ("id")))
+                    p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().snapToLegalValue ((float) e->getDoubleAttribute ("raw", p->convertFrom0to1 (p->getValue())))));
+        });
+    }
+    MeltdeckProcessor& proc;
+    std::vector<juce::RangedAudioParameter*> all, shown;
+    juce::TextEditor search;
+    juce::ListBox list;
+    juce::TextButton exportBtn, importBtn, allDefBtn, srcBtn;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+} // namespace
+
 void MeltdeckEditor::showFilesMenu()
 {
     juce::PopupMenu m, keep;
@@ -4695,6 +5321,18 @@ void MeltdeckEditor::showFilesMenu()
                           status.setText (h > 0 ? "Stems auto-delete " + juce::String (h) + " h after they're made" : juce::String ("Stems are kept"), juce::dontSendNotification);
                       });
     m.addItem ("User Manual", [] { openManual(); });
+    m.addItem ("Matrix admin (every setting)", [this]
+    {
+        juce::DialogWindow::LaunchOptions lo;
+        lo.content.setOwned (new MatrixAdmin (proc));
+        lo.dialogTitle = "STEM SIIQ  //  MATRIX ADMIN";
+        lo.dialogBackgroundColour = juce::Colour (0xff020604);
+        lo.escapeKeyTriggersCloseButton = true;
+        lo.resizable = true;
+        lo.useNativeTitleBar = true;
+        lo.componentToCentreAround = this;
+        lo.launchAsync();
+    });
     m.addSeparator();
     // sessions: every run autosaves (each minute and on close) to its own file in ~/Music/STEM SIIQ/Sessions
     m.addSectionHeader ("SESSION");
@@ -4972,6 +5610,7 @@ void MeltdeckEditor::applySkin()
 
 void MeltdeckEditor::timerCallback()
 {
+    proc.updateComputerCapture();   // the COMPUTER AUDIO tap runs only while that record source is picked
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const float dt = lastTime > 0 ? (float) juce::jlimit (0.0, 0.1, now - lastTime) : 0.033f;
     lastTime = now;
@@ -5143,6 +5782,9 @@ bool MeltdeckEditor::keyPressed (const juce::KeyPress& key)
             return true;
         }
         if (kc == juce::KeyPress::spaceKey && ! m.isAnyModifierKeyDown()) { proc.sendCommand (MeltdeckProcessor::CmdType::MasterToggle, 0); return true; }
+        // Cmd+Space (or Shift+Space, when macOS keeps Cmd+Space for Spotlight): play / pause only the open deck
+        if (kc == juce::KeyPress::spaceKey && (m == juce::ModifierKeys::commandModifier || m == juce::ModifierKeys::shiftModifier))
+        { proc.sendCommand (MeltdeckProcessor::CmdType::DeckOnly, stackFocus); return true; }
     }
     // the open kit grid gets its hotkeys (Cmd+C / X / V / D, Delete, [ ] - = F M S P, arrows) also when it has no
     // keyboard focus: always for Cmd keys, else while the mouse is over it

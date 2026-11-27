@@ -210,6 +210,9 @@ MeltdeckProcessor::MeltdeckProcessor()
         auto dp = [&] (const char* n) { return apvts.getRawParameterValue (Params::d (i, n)); };
         pKit[i] = dp ("kit"); pKitLen[i] = dp ("kitLen"); pKitTrack[i] = dp ("kitTrack"); pRoute[i] = dp ("route");
         pGainD[i] = dp ("gain"); pPanD[i] = dp ("pan");
+        pLoopVol[i] = dp ("loopVol"); pKitVol[i] = dp ("kitVol"); pLoopFx[i] = dp ("loopFx"); pKitFx[i] = dp ("kitFx");
+        const char* eqIds[9] { "eqOn", "eqLow", "eqMid", "eqHigh", "eqLowHz", "eqMidHz", "eqHighHz", "eqMidQ", "eqOut" };
+        for (int k = 0; k < 9; ++k) pEq[i][k] = dp (eqIds[k]);
     }
     mbOn = p ("mb_on"); mbAmt = p ("mb_amt"); mbLow = p ("mb_low"); mbMid = p ("mb_mid"); mbHigh = p ("mb_high");
     mbClip = p ("mb_clip"); mbX1 = p ("mb_x1"); mbX2 = p ("mb_x2");
@@ -262,6 +265,10 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     for (auto& k : kits) k.prepare (sampleRate, block);
     squash.prepare (sampleRate, block);
     for (auto& b : deckBufs) b.setSize (2, block);
+    for (auto& b : kitOnly) b.setSize (2, block);
+    fxByp.setSize (2, block);
+    for (auto& dq : loopEq) for (auto& b : dq) b.reset();
+    for (auto& kq : loopEqKey) for (auto& v : kq) v = -999.f;
     for (auto& b : keyBufs) b.setSize (2, block);
     for (auto& ds : duckSt)
     {
@@ -277,7 +284,7 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     }
     fxDry.setSize (2, block);
     fxBus.setSize (2, block); dryBus.setSize (2, block);
-    inBuf.setSize (2, block); extInBuf.setSize (2, block);
+    inBuf.setSize (2, block); extInBuf.setSize (2, block); sysInBuf.setSize (2, block);
     for (auto& fs : fxSets)
     {
         fs.pitchDist.prepare (sampleRate); fs.distort.prepare (sampleRate); fs.gate.prepare (sampleRate);
@@ -337,11 +344,22 @@ void MeltdeckProcessor::handleCommands (const BeatContext& ctx)
                     for (auto& dd : decks) { const bool keep = dd->pauseToStart; dd->pauseToStart = true; dd->pauseDeck(); dd->pauseToStart = keep; }
                 else
                 {
-                    const int li = juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load());
-                    const double q = li == 1 ? Params::barBeatsFor ((int) apvts.getRawParameterValue ("timeSig")->load()) : Params::launchBeats[li];
+                    const double q = Params::launchBeatsFor ((int) apvts.getRawParameterValue ("launchQ")->load(), (int) apvts.getRawParameterValue ("timeSig")->load());
                     const double at = q > 0.0 ? std::ceil (ctx.beatPos / q - 1.0e-6) * q : ctx.beatPos;
                     for (auto& dd : decks) if (dd->getSampleForGui() != nullptr) dd->launchAt (at, ctx);
                 }
+                break;
+            }
+            case CmdType::DeckOnly:
+            {
+                // Cmd+Space: only this deck. Playing -> it pauses back to START. Else every other deck pauses and this one
+                // starts from START on the next launch boundary
+                if (d.uiPlaying.load() || d.uiPending.load()) { const bool keep = d.pauseToStart; d.pauseToStart = true; d.pauseDeck(); d.pauseToStart = keep; break; }
+                for (auto& dd : decks)
+                    if (dd.get() != &d) { const bool keep = dd->pauseToStart; dd->pauseToStart = true; dd->pauseDeck(); dd->pauseToStart = keep; }
+                if (d.getSampleForGui() == nullptr) break;
+                const double q = Params::launchBeatsFor ((int) apvts.getRawParameterValue ("launchQ")->load(), (int) apvts.getRawParameterValue ("timeSig")->load());
+                d.launchAt (q > 0.0 ? std::ceil (ctx.beatPos / q - 1.0e-6) * q : ctx.beatPos, ctx);
                 break;
             }
             case CmdType::Stop:       d.stop(); break;
@@ -528,10 +546,12 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     if (n > fxBus.getNumSamples())
     {
         for (auto& b : deckBufs) b.setSize (2, n, false, false, true);
+        for (auto& b : kitOnly) b.setSize (2, n, false, false, true);
+        fxByp.setSize (2, n, false, false, true);
         for (auto& b : keyBufs) b.setSize (2, n, false, false, true);
         for (auto& kt : kitTaps) kt.tmp.setSize (2, n, false, false, true);
         fxDry.setSize (2, n, false, false, true);
-        for (auto* b : { &fxBus, &dryBus, &inBuf, &extInBuf }) b->setSize (2, n, false, false, true);
+        for (auto* b : { &fxBus, &dryBus, &inBuf, &extInBuf, &sysInBuf }) b->setSize (2, n, false, false, true);
     }
 
     // ---- Inputs ----
@@ -545,6 +565,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         if (inBuf.getMagnitude (1, 0, n) == 0.f && inBuf.getMagnitude (0, 0, n) > 0.f) inBuf.copyFrom (1, 0, inBuf, 0, 0, n);
     }
     externalIO.pullInput (extInBuf.getWritePointer (0), extInBuf.getWritePointer (1), n);
+    systemAudio.pull (sysInBuf.getWritePointer (0), sysInBuf.getWritePointer (1), n);
 
     // ---- Clock ----
     BeatContext ctx;
@@ -572,12 +593,13 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     // ---- Events ----
     {
-        const int li = juce::jlimit (0, 5, (int) apvts.getRawParameterValue ("launchQ")->load());
         const int sig = (int) apvts.getRawParameterValue ("timeSig")->load();
-        const double lb = li == 1 ? Params::barBeatsFor (sig) : Params::launchBeats[li];
+        const double lb = Params::launchBeatsFor ((int) apvts.getRawParameterValue ("launchQ")->load(), sig);
         for (auto& k : kits) k.barSteps.store (juce::jmax (4, (int) std::lround (Params::barBeatsFor (sig) * 4.0)));
         const bool pts = apvts.getRawParameterValue ("pauseToStart")->load() > 0.5f;
-        for (auto& d : decks) { d->launchBeats = lb; d->pauseToStart = pts; }
+        // KIT mode always plays from the top: a paused deck with its kit on goes back to START (and the kit to bar 1)
+        for (int i = 0; i < Params::numDecks; ++i)
+            { decks[(size_t) i]->launchBeats = lb; decks[(size_t) i]->pauseToStart = pts || pKit[i]->load() > 0.5f; }
     }
     handleCommands (ctx);
     for (const auto meta : midi) handleMidi (meta.getMessage(), ctx);
@@ -656,11 +678,40 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         decks[(size_t) i]->kitReplaces.store (kitOn && pKitTrack[i]->load() < 0.5f);
         auto& dk = *decks[(size_t) i];
         dk.render (db, n, ctx);
+        {
+            // LOOP tab audio: 3-band EQ, then LOOP VOL (smoothed). The kit is added after this, untouched
+            const bool eqOn = pEq[i][0]->load() > 0.5f;
+            float key[7];
+            for (int k = 0; k < 7; ++k) key[k] = pEq[i][k + 1]->load();
+            if (eqOn)
+            {
+                if (std::memcmp (key, loopEqKey[i], sizeof (key)) != 0)
+                {
+                    loopEq[i][0].set (0, sr, key[3], 0.707, key[0]);
+                    loopEq[i][1].set (1, sr, key[4], key[6], key[1]);
+                    loopEq[i][2].set (2, sr, key[5], 0.707, key[2]);
+                    std::memcpy (loopEqKey[i], key, sizeof (key));
+                }
+                for (int c = 0; c < 2; ++c)
+                {
+                    float* x = db.getWritePointer (c);
+                    for (int k = 0; k < n; ++k) x[k] = loopEq[i][2].process (loopEq[i][1].process (loopEq[i][0].process (x[k], c), c), c);
+                }
+            }
+            const float target = pLoopVol[i]->load() * (eqOn ? juce::Decibels::decibelsToGain (pEq[i][8]->load()) : 1.f);
+            float gsm = loopGainSm[i];
+            const float a = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
+            float* L0 = db.getWritePointer (0); float* R0 = db.getWritePointer (1);
+            for (int k = 0; k < n; ++k) { gsm += (target - gsm) * a; L0[k] *= gsm; R0[k] *= gsm; }
+            loopGainSm[i] = gsm;
+            dk.loopScope.push (L0, R0, n);
+        }
         // the kit plays into its own buffer, goes into its history, and is read back live or from the past
         // (wherever the deck's Repeat / Stutter / Chop / Glitch head is), then added to the deck
         auto& kt = kitTaps[(size_t) i];
         kt.tmp.clear (0, n);
-        kit.render (kt.tmp, n, ctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load(), pPanD[i]->load());
+        kit.render (kt.tmp, n, ctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * pKitVol[i]->load(), pPanD[i]->load());
+        kitOnly[(size_t) i].clear (0, n);
         {
             // two histories: what the kit played (dry) and what you heard (heard). A first pass reads the dry
             // history; once a loop (Repeat / Stutter) has gone round, it reads the heard one a loop back, so a
@@ -712,6 +763,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 }
                 hL[kt.w] = l; hR[kt.w] = r;   // heard history: before the gain (so a stutter's decay doesn't stack)
                 oL[k] += l * g; oR[k] += r * g;
+                kitOnly[(size_t) i].setSample (0, k, l * g); kitOnly[(size_t) i].setSample (1, k, r * g);
                 if (++kt.w >= rl) kt.w = 0;
             }
         }
@@ -727,7 +779,25 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     for (int i : order)
     {
         auto& db = deckBufs[(size_t) i];
-        runFx (db, i + 1);
+        {
+            // FX > LOOP / FX > KIT: the part with its toggle off skips the deck's inserts (it is set aside, then added back)
+            const bool fxLoop = pLoopFx[i]->load() > 0.5f, fxKit = pKitFx[i]->load() > 0.5f;
+            fxByp.clear (0, n);
+            auto& ko = kitOnly[(size_t) i];
+            for (int c = 0; c < 2; ++c)
+            {
+                float* x = db.getWritePointer (c); float* b = fxByp.getWritePointer (c); const float* kk = ko.getReadPointer (c);
+                for (int k = 0; k < n; ++k)
+                {
+                    const float loopPart = x[k] - kk[k];
+                    b[k] = (fxLoop ? 0.f : loopPart) + (fxKit ? 0.f : kk[k]);
+                    x[k] = (fxLoop ? loopPart : 0.f) + (fxKit ? kk[k] : 0.f);
+                }
+            }
+            runFx (db, i + 1);
+            db.addFrom (0, 0, fxByp, 0, 0, n);
+            db.addFrom (1, 0, fxByp, 1, 0, n);
+        }
         // mute / solo (after the deck's inserts, so tails go quiet too), with a short fade
         {
             const float target = (pMute[i]->load() > 0.5f || (anySolo && pSolo[i]->load() < 0.5f)) ? 0.f : 1.f;
@@ -756,7 +826,8 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     const float mon = pInMon->load();
     if (mon > 0.0001f)
     {
-        auto& src = (int) pRecSource->load() == 1 ? extInBuf : inBuf;
+        const int rs = (int) pRecSource->load();
+        auto& src = rs == 1 ? extInBuf : (rs == 3 ? sysInBuf : inBuf);   // (master and decks are already in the mix)
         fxBus.addFrom (0, 0, src, 0, 0, n, mon);
         fxBus.addFrom (1, 0, src, 1, 0, n, mon);
     }
@@ -815,8 +886,11 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     // ---- Recorder ----
     {
         const int src = (int) pRecSource->load();
-        const auto& srcBuf = src == 0 ? inBuf : (src == 1 ? extInBuf : buffer);
+        // 0 app input, 1 external input, 2 master, 3 computer audio, 4-7 a deck (after its inserts)
+        const auto& srcBuf = src == 0 ? inBuf : src == 1 ? extInBuf : src == 2 ? buffer : src == 3 ? sysInBuf
+                           : deckBufs[(size_t) juce::jlimit (0, Params::numDecks - 1, src - 4)];
         const int srcR = (src == 2 && buffer.getNumChannels() < 2) ? 0 : 1;
+        recScope.push (srcBuf.getReadPointer (0), srcBuf.getReadPointer (srcR), n);
         const float pk = juce::jmax (srcBuf.getMagnitude (0, 0, n), srcBuf.getMagnitude (srcR, 0, n));
         inLevelHold = juce::jmax (pk, inLevelHold * 0.93f);
         uiInLevel = inLevelHold;
@@ -1181,6 +1255,13 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
                 u.kitVals.push_back (v);
     }
     return u;
+}
+
+void MeltdeckProcessor::updateComputerCapture()
+{
+    const bool want = (int) pRecSource->load() == 3;
+    if (want && ! systemAudio.isRunning()) systemAudio.start (getSampleRate() > 0 ? getSampleRate() : 48000.0);
+    else if (! want && systemAudio.isRunning()) systemAudio.stop();
 }
 
 void MeltdeckProcessor::applyUndo (const UndoSnap& u)

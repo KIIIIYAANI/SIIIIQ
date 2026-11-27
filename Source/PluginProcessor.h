@@ -7,6 +7,7 @@
 #include "ExternalIO.h"
 #include "StemSeparator.h"
 #include "Breakdown.h"
+#include "SystemAudio.h"
 
 class MeltdeckProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -57,7 +58,7 @@ public:
     bool undoReady = false, undoPendingChange = false;
     double undoChangedAt = 0.0;
 
-    enum class CmdType { CueDown, CueUp, CueClear, PlayToggle, Stop, Slice, Seek, SetGrid, Key, MoveLoop, KitHit, KitPad, KitPadUp, MasterToggle };
+    enum class CmdType { CueDown, CueUp, CueClear, PlayToggle, Stop, Slice, Seek, SetGrid, Key, MoveLoop, KitHit, KitPad, KitPadUp, MasterToggle, DeckOnly };
     // Laptop keyboard pads: key index 0-31 (Params::keyLeft then keyRight) arrives as a note on channel 16
     void sendKey (int keyIndex, bool down) { sendCommand (CmdType::Key, 0, keyIndex, down ? 1.0 : 0.0); }
     void sendCommand (CmdType t, int deck, int idx = 0, double value = 0.0);
@@ -100,6 +101,10 @@ public:
     bool isStandaloneInputMuted() const;
     void unmuteStandaloneInput();
     juce::String lastRecordedFile;
+    // SAMPLER: COMPUTER AUDIO (a macOS tap, only on while that source is picked) and the live scope of the record source
+    SystemAudio systemAudio;
+    ScopeBuffer recScope;
+    void updateComputerCapture();   // message thread: start / stop the tap to match the record source
     std::atomic<int> encodeState { 0 }; // 0 none, 1 encoding, 2 done, 3 failed
     ScopeBuffer masterScope;
     juce::File getRecordingsFolder() const;
@@ -197,6 +202,13 @@ private:
 
     // Buffers
     std::array<juce::AudioBuffer<float>, Params::numDecks> deckBufs;
+    std::array<juce::AudioBuffer<float>, Params::numDecks> kitOnly;   // this block's kit sound per deck (FX > KIT routing)
+    juce::AudioBuffer<float> fxByp, sysInBuf;
+    // LOOP EQ per deck: low shelf, mid bell, high shelf (+ output and LOOP VOL)
+    bd::Biquad loopEq[Params::numDecks][3];
+    float loopEqKey[Params::numDecks][7] {};
+    float loopGainSm[Params::numDecks] { 1.f, 1.f, 1.f, 1.f };
+    std::atomic<float> *pLoopVol[Params::numDecks] {}, *pKitVol[Params::numDecks] {}, *pEq[Params::numDecks][9] {}, *pLoopFx[Params::numDecks] {}, *pKitFx[Params::numDecks] {};
     // pickwhip duck: a deck routed into another is compressed under it, band by band (low < 200 Hz, mid, high > 2.5 kHz),
     // keyed by the target deck's own sound (before anything is routed into it)
     std::array<juce::AudioBuffer<float>, Params::numDecks> keyBufs;

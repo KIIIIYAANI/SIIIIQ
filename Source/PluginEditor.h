@@ -413,6 +413,52 @@ private:
     int padSel = 0, padDownIdx = -1;
 };
 
+// LOOP EQ screen (in the VIS screen's place): live spectrum of the loop audio (ruby neon bars + a flickering hologram
+// layer), the EQ curve on a log frequency axis and a dB scale, 3 handles to drag (low shelf, mid bell, high shelf),
+// EQ on / bypass, FLAT, output gain, LOOP and KIT volume, and FX > LOOP / FX > KIT. The VIS tag flips back to the FX visuals.
+class EqScreen : public juce::Component, private juce::Timer
+{
+public:
+    EqScreen (MeltdeckProcessor& p, int deck);
+    void paint (juce::Graphics&) override;
+    bool hitTest (int x, int y) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    int mode = 0;                          // 0 EQ, 1 SAMPLER, 2 VIS (the FX visuals show; only the tabs are drawn)
+    std::function<void()> onModeChange;
+    void resized() override;
+private:
+    void timerCallback() override;
+    juce::RangedAudioParameter* prm (const char* id) const;
+    float val (const char* id) const;
+    void set (const char* id, float v);
+    float val0 (const char* id) const;            // a global parameter
+    void setG (const char* id, float v);
+    juce::Rectangle<float> plot() const;
+    float xOf (float hz) const;
+    float hzOf (float x) const;
+    float yOf (float db) const;
+    float dbOf (float y) const;
+    juce::Point<float> handle (int b) const;
+    double response (double hz) const;     // the EQ curve in dB
+    struct Tag { juce::Rectangle<float> r; int id; };
+    std::vector<Tag> tags;                 // clickable words along the top (set in paint)
+    juce::Rectangle<float> modeTag (int m) const;
+    void paintSampler (juce::Graphics&, juce::Rectangle<float> f);
+    DragOut takeOut { juce::Colour (0xffd8475f), "WAV" };
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::dsp::FFT fft { 11 };
+    std::array<float, 4096> fftBuf {};
+    std::array<float, 64> bars {}, peaks {};
+    int dragBand = -1, dragTag = -1, hover = -1;
+    float dragStartV = 0.f, dragStartY = 0.f;
+};
+
 class DeckStrip : public Plate, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
@@ -482,6 +528,7 @@ private:
     bool dragOver = false;
     bool collapsed = false;
     VisScreen vis;
+    EqScreen eq;
 public:
     RouteJack outJack;                    // where this deck's output goes: master or another deck (daisy chain)
     DragOut takeDrag { juce::Colours::white, "EXP" };

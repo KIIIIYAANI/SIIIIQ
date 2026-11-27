@@ -309,10 +309,10 @@ bool StemSeparator::runDemucs (int deck, const SampleData& src, const juce::File
         w->writeFromAudioSampleBuffer (src.buffer, 0, src.length());
     }
 
-    // Launcher script (written here so the app can repair it): sets the MPS fallback env before torch loads
+    // Launcher script: written fresh before every run (never trust a file left in the folder), sets the MPS
+    // fallback env before torch loads
     auto launcher = engineFolder().getChildFile ("run_demucs.py");
-    if (! launcher.existsAsFile())
-        launcher.replaceWithText ("import os, sys\nos.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')\n"
+    launcher.replaceWithText ("import os, sys\nos.environ.setdefault('PYTORCH_ENABLE_MPS_FALLBACK', '1')\n"
                                   "from demucs.separate import main\nif __name__ == '__main__':\n    main(sys.argv[1:])\n");
 
     // htdemucs hits an unsupported op on Apple-GPU (MPS) with torch 2.5, so CPU it is (~0.8x real time on M1)

@@ -113,7 +113,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>LOAD</td><td>Open a file (wav, aiff, flac, mp3, m4a, ogg). Dragging a file onto the deck does the same. Up to 10 minutes are loaded.</td></tr>
-<tr><td>PLAY / PAUSE</td><td>The big button under the ZOOM knob. Start or pause. With a <b>Launch</b> grid set (top bar), PLAY blinks <b>WAIT</b> and the deck starts on the next 1 bar / 1/2 / 1/4 / 1/8 / 1/16 of the master clock. Press it again while it waits to cancel. With <b>To Start</b> on, a pause jumps back to the START marker, so the next PLAY starts the track from the same point.</td></tr>
+<tr><td>PLAY / PAUSE</td><td>The big button under the ZOOM knob. Start or pause. With a <b>Launch</b> grid set (top bar), PLAY blinks <b>WAIT</b> and the deck starts on the next 4 bars / 2 bars / 1 bar (the default) / 1/2 / 1/4 / 1/8 / 1/16 of the master clock. With the deck's KIT on, a pause always goes back to the top: the track to START and the kit to bar 1, step 1. Press it again while it waits to cancel. With <b>To Start</b> on, a pause jumps back to the START marker, so the next PLAY starts the track from the same point.</td></tr>
 <tr><td>STOP</td><td>Stops and returns to the START marker.</td></tr>
 <tr><td>START marker</td><td><b>Alt-click</b> the waveform to set where the track starts (snapped to the nearest beat; add Shift for the exact spot). A green flag shows it. Saved with the session.</td></tr>
 <tr><td>Drag the art</td><td>Drag the cover art onto another deck: that deck gets the same track, with the same settings, cues, START, grid and kit patterns (a duplicate).</td></tr>
@@ -429,6 +429,12 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 </ul>
 <p>The kit goes through the deck's own volume, pan, inserts, mute and routing. The deck's scope shows the kit too. Patterns, pads and row settings are saved with the session.</p>
 
+<h2 id="eqscreen">Loop EQ and sampler (the screen on the open deck)</h2>
+<p>The screen at the top right of the open deck has three tabs: <b>EQ</b>, <b>SMP</b> (sampler) and <b>VIS</b> (the old FX visuals).</p>
+<p><b>EQ</b>: the loop's own 3-band EQ. Only the loop (LOOP tab audio) goes through it; the kit does not. You see the loop's spectrum (ruby bars, with a faint flickering hologram layer), the EQ curve, a frequency axis (20 Hz to 20 kHz) and a dB scale (±15 dB). Drag <b>L</b> (low shelf), <b>M</b> (mid bell) or <b>H</b> (high shelf): left / right = frequency, up / down = gain. Use the mouse wheel on M for its width (Q). Double-click a handle to set it back to 0 dB. Along the top: <b>ON / BYP</b> (bypass, for A/B), <b>FLAT</b> (all bands to 0), <b>FX&gt;LOOP</b> and <b>FX&gt;KIT</b> (the deck's FX rack inserts run on the loop, on the kit, or on both). At the right: <b>OUT</b> (EQ output gain), <b>LOOP</b> and <b>KIT</b> volume (drag up / down). The thin bar on the right edge is the loop's output level.</p>
+<p><b>SMP</b> (sampler): pick what to record: <b>APP IN</b> (the app's input), <b>EXT IN</b> (a mic or audio interface, set in AUDIO I/O), <b>MASTER</b>, <b>COMPUTER</b> (anything your computer plays: a video, a live stream, a call, a movie clip) or one deck (<b>D1</b>–<b>D4</b>, after its FX). <b>REC</b> starts and stops, <b>TO DECK</b> picks the deck the take loads into, <b>BAR SYNC</b> starts and stops on the bar, <b>MONITOR</b> lets you hear the input. The live scope shows the audio coming in. Drag <b>WAV</b> (bottom right) to put the last take on any deck, or out to your DAW or Finder.</p>
+<p><b>COMPUTER</b> needs macOS 14.2 or later. macOS asks once for permission the first time you pick it. The app's own sound is left out, so it never records itself. Nothing is captured unless COMPUTER is the chosen source.</p>
+
 <h2 id="routing">Routing (pickwhip / daisy chain)</h2>
 <p>Every deck has an <b>OUT</b> socket (in its header, and on its card). Drag a cable out of it and drop it on another deck: this deck now plays <i>into</i> that deck, through its inserts, mute / solo and on to master. Chain as many as you like (1 → 2 → 3). Drop it on the top bar, or on its own deck, or just click the socket, to send it back to master. A loop (1 → 2 → 1) is refused. Cables glow in the source deck's colour.</p>
 <p><b>Duck:</b> the deck you whip <i>from</i> is compressed under the deck it goes <i>into</i>, with a 3-band compressor (lows under 200 Hz, mids, highs over 2.5 kHz). Each band of the source goes down when the same band of the target is loud, so a kick in the target pushes down the source's lows but leaves its hats. The cable flares in the target's colour and shows <b>DUCK -x dB</b>. Set how hard in the deck's ▾ menu: Off, Light, Medium (default), Hard, Full.</p>
@@ -497,7 +503,8 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>FX Step</td><td>Step length for the FX rack's sequencer lanes.</td></tr>
 <tr><td>UNDO / REDO</td><td>Cmd+Z undoes, Shift+Cmd+Z (or Cmd+Y) redoes: knobs, switches, kit patterns, rank settings, swing. A change that settles for a moment is one step (up to 80). Track loads are not undone (use MENU &gt; Restore a backup).</td></tr>
 <tr><td>▶ ALL / ⏸ ALL</td><td>Master play / pause (hotkey: Space). If anything plays, all decks stop and go back to START. If nothing plays, every loaded deck starts together on the next Launch boundary.</td></tr>
-<tr><td>Launch</td><td>The launch magnet: Off, 1 Bar, 1/2, 1/4, 1/8, 1/16. PLAY waits for this boundary of the master clock.</td></tr>
+<tr><td>Launch</td><td>The launch magnet: Off, 1/16, 1/8, 1/4, 1/2, 1 Bar (default), 2 Bars, 4 Bars. PLAY waits for this boundary of the master clock. Bars follow the time signature.</td></tr>
+<tr><td>Cmd+Space</td><td>Play / pause only the deck that is open. The other decks pause. macOS uses Cmd+Space for Spotlight, so <b>Shift+Space</b> does the same thing.</td></tr>
 <tr><td>To Start</td><td>On: a pause returns the deck to its START marker.</td></tr>
 <tr><td>Hotkeys</td><td>Cmd+S save, Shift+Cmd+S save as, Cmd+O open, Cmd+Z / Shift+Cmd+Z undo / redo, Space master play. In the kit grid: Cmd+C / Cmd+X / Cmd+V / Cmd+D.</td></tr>
 <tr><td>Master scope</td><td>Oscilloscope of the master output.</td></tr>
@@ -569,6 +576,10 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>FX units on the deck</td><td>Sized by how much each one is <i>actually</i> changing the sound (wet vs dry). Melt drips goo, Distort crackles, Gate darkens exactly when it cuts, Freeze frosts, Reverb glows and lingers with the tail, PingPong ghosts bounce at the delay time.</td></tr>
 <tr><td>REV on</td><td>The panel's clock runs backwards: goo rises from the bottom and retracts, waves and ghosts travel the other way, and the loop scan line runs right to left.</td></tr>
 </table>
+
+<h2 id="matrix">Matrix admin and source code</h2>
+<p>MENU &gt; <b>Matrix admin</b> opens a list of every setting in the app (more than 300). Type in the search box to find one (by name or id: <code>d1_</code> = deck 1, <code>eq</code>, <code>kit</code>, <code>rec</code> ...). Change it there, or press <b>DEF</b> to set it back to its default. <b>SAVE XML</b> writes every setting to a plain XML file you can read and edit; <b>LOAD XML</b> reads it back. <b>ALL DEFAULT</b> resets every setting (your patterns, kits and tracks stay). <b>SOURCE CODE</b> opens the app's source, which ships inside the app (STEM SIIQ.app &gt; Show Package Contents &gt; Contents/Resources/Source).</p>
+<p><b>Privacy and access.</b> STEM SIIQ has no network code: it does not go online, send data or check for updates. It asks for the microphone only when you record or monitor an input, and for computer audio only when you pick COMPUTER in the sampler. It writes only to ~/Music/STEM SIIQ (recordings, stems, sessions) and ~/Library/Application Support/STEM SIIQ (settings and the stem model). The only outside programs it can start are <code>lame</code> (for MP3 export, if you installed it) and an optional Python stem engine you set up yourself.</p>
 
 <h2 id="files">Files &amp; stem cleanup</h2>
 <table>

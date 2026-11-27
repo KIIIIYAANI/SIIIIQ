@@ -199,6 +199,7 @@ public:
     std::atomic<double> uiGlitchStart { -1.0 }, uiGlitchEnd { -1.0 };   // glitch window (source samples), like the chop window
     std::atomic<double> cues[Params::numCues];
     ScopeBuffer scope;
+    ScopeBuffer loopScope;   // the LOOP audio after its EQ (the EQ screen's spectrum)
     LiveScope live;   // KIT ON: the waveform shows this (the deck's sound, scrolling)
 
     // Step sequencer (up to 32 bars). Slice lane: which slice each step plays (0 = rest, 1..32 = slice).
