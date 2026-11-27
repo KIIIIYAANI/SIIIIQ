@@ -186,10 +186,22 @@ Each deck has a **VIS** screen (a small one on each card and FX unit) whose scie
 - **Code table** with a red box stepping on 16ths: Chop / Gate.
 - Idle: a slanted STAND BY readout. Always: a sequence string with the current step boxed, red beat LEDs and lime level dashes on the bezels, and a glowing target reticle on whatever you just moved.
 
+### Two skins (MENU > Skin)
+- **Cyber City** (dark): the cockpit above. The **SIIIIQ** logo is built from bars in shining chrome, with a glint that sweeps across.
+- **Skinny Cream** (daylight): warm cream plates under a rising sun off the top-right corner. Every button, knob and box casts a long shadow away from the sun (its angle follows where the control sits); pressed or lit buttons sit lower and cast a shorter one. Every hard shadow, lit bevel and glint comes from the same sun, so shadows fall down-left. Displays stay dark glass with a sun glint across the top and the top-right corner. The logo is debossed into the plate.
+- Buttons and decks use four colours only: red, blue, yellow, green (deck 1 red, 2 blue, 3 green, 4 yellow).
+- A sub hit flashes **ラーマ!** (RA-MA!) by the logo.
+
+### Split scope (KIT ON)
+The waveform screen turns into a split live scope: the kit on the top half, the loop on the bottom half. Each is cut along its centre line, so the two centres meet at the division, where a red laser line runs with a streak that crosses once a beat. When a part comes in after silence (or KIT goes on), it fades in through an ordered dither.
+
+### Kit and loop clock
+The kit runs on its track's clock (tempo and beat phase), so the loop and the kit always play together. With SYNC on the track is on the master, so all three share one tempo; with SYNC off (or RATE, pitch, stretch) the kit follows the track.
+
 The old skins (Gonzo, Rainbro, Sewerpunx, Soppy Forest, Ink) are archived: still in the code (`Skin.h`, `SkinFx.h`, `SkinThemes.h`) but not selectable.
 
 ## Breakdown (KIT tab)
-Every loaded track is cut into labelled hits on 15 rows. Each row is one layer of the track with its own frequency band, and the rows run low to high:
+Every loaded track is cut into labelled hits on 15 rows. Each row is one layer of the track with its own frequency band, and the rows run low to high (rank colours: SUB BASS to CYMBAL run red to bright yellow, MELODY / UNIQUE blue, VOX / ADLIB green, FILL / BREAK grey):
 
 | Row | Band | What goes in it |
 |---|---|---|
