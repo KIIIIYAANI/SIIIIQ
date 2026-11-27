@@ -104,7 +104,15 @@ public:
     // SAMPLER: COMPUTER AUDIO (a macOS tap, only on while that source is picked) and the live scope of the record source
     SystemAudio systemAudio;
     ScopeBuffer recScope;
-    void updateComputerCapture();   // message thread: start / stop the tap to match the record source
+    void updateComputerCapture();
+    // RANK PREVIEW: click a rank name (deck paused) and that rank's pattern plays once, alone, through the deck
+    void startRankPreview (int deck, int row);   // message thread
+    void stopRankPreview (int deck);
+    std::atomic<int> uiRankPreview[Params::numDecks] { -1, -1, -1, -1 };   // the rank playing, or -1
+    std::shared_ptr<juce::AudioBuffer<float>> rankPrev[Params::numDecks], rankPrevAudio[Params::numDecks];
+    int rankPrevPos[Params::numDecks] {};
+    std::atomic<bool> rankPrevNew[Params::numDecks] {};
+    juce::SpinLock rankPrevLock;   // message thread: start / stop the tap to match the record source
     std::atomic<int> encodeState { 0 }; // 0 none, 1 encoding, 2 done, 3 failed
     ScopeBuffer masterScope;
     juce::File getRecordingsFolder() const;

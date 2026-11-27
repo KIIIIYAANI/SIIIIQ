@@ -680,7 +680,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         auto& db = deckBufs[(size_t) i];
         auto& kit = kits[(size_t) i];
         const bool kitOn = pKit[i]->load() > 0.5f && kit.uiState.load() == 2;
-        decks[(size_t) i]->kitReplaces.store (kitOn && pKitTrack[i]->load() < 0.5f);
+        decks[(size_t) i]->kitReplaces.store (false);   // the track keeps playing under the kit (LOOP VOL sets its level)
         auto& dk = *decks[(size_t) i];
         dk.render (db, n, ctx);
         {
@@ -694,6 +694,16 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
         // the kit plays into its own buffer, goes into its history, and is read back live or from the past
         // (wherever the deck's Repeat / Stutter / Chop / Glitch head is), then added to the deck
+        {
+            // RANK PREVIEW: a new one (or a stop) from the message thread, then play it into the deck once
+            if (const juce::SpinLock::ScopedTryLockType sl (rankPrevLock); sl.isLocked() && rankPrevNew[i].load())
+            {
+                rankPrevNew[i].store (false);
+                std::swap (rankPrevAudio[(size_t) i], rankPrev[(size_t) i]);   // the old buffer is freed on the message thread later
+                rankPrevPos[i] = 0;
+                if (rankPrevAudio[(size_t) i] != nullptr && rankPrevAudio[(size_t) i]->getNumSamples() == 0) rankPrevAudio[(size_t) i] = nullptr;
+            }
+        }
         auto& kt = kitTaps[(size_t) i];
         kt.tmp.clear (0, n);
         kit.render (kt.tmp, n, ctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * pKitVol[i]->load(), pPanD[i]->load());
@@ -751,6 +761,19 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 oL[k] += l * g; oR[k] += r * g;
                 kitOnly[(size_t) i].setSample (0, k, l * g); kitOnly[(size_t) i].setSample (1, k, r * g);
                 if (++kt.w >= rl) kt.w = 0;
+            }
+            if (auto* pv = rankPrevAudio[(size_t) i].get(); pv != nullptr && dk.uiPlaying.load())
+            { rankPrevPos[i] = pv->getNumSamples(); uiRankPreview[i].store (-1); }   // the track started: the play-through ends
+            if (auto* pv = rankPrevAudio[(size_t) i].get())
+            {
+                const int left = juce::jmin (n, pv->getNumSamples() - rankPrevPos[i]);
+                for (int c = 0; c < 2; ++c)
+                {
+                    db.addFrom (c, 0, *pv, c, rankPrevPos[i], left);
+                    kitOnly[(size_t) i].addFrom (c, 0, *pv, c, rankPrevPos[i], left);
+                }
+                rankPrevPos[i] += left;
+                if (rankPrevPos[i] >= pv->getNumSamples()) uiRankPreview[i].store (-1);
             }
         }
     }
@@ -1267,6 +1290,30 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
                 u.kitVals.push_back (v);
     }
     return u;
+}
+
+void MeltdeckProcessor::startRankPreview (int deck, int row)
+{
+    deck = juce::jlimit (0, Params::numDecks - 1, deck);
+    auto buf = std::make_shared<juce::AudioBuffer<float>>();
+    kits[(size_t) deck].renderOffline (1 << row, kits[(size_t) deck].editPat.load(), uiBpm.load(), sr > 0 ? sr : 44100.0, *buf);
+    {
+        const juce::SpinLock::ScopedLockType sl (rankPrevLock);
+        rankPrev[(size_t) deck] = buf;   // picked up by the audio thread
+        rankPrevNew[deck].store (true);
+    }
+    uiRankPreview[deck].store (row);
+}
+
+void MeltdeckProcessor::stopRankPreview (int deck)
+{
+    deck = juce::jlimit (0, Params::numDecks - 1, deck);
+    {
+        const juce::SpinLock::ScopedLockType sl (rankPrevLock);
+        rankPrev[(size_t) deck] = std::make_shared<juce::AudioBuffer<float>>();   // empty = stop
+        rankPrevNew[deck].store (true);
+    }
+    uiRankPreview[deck].store (-1);
 }
 
 void MeltdeckProcessor::updateComputerCapture()

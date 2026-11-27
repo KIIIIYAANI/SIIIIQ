@@ -1517,7 +1517,7 @@ KitPage::Cols KitPage::cols() const
     c.play = 0.f; c.name = 22.f; c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
     c.m = c.hitR + 15.f; c.s = c.m + 21.f; c.dice = c.s + 22.f; c.clr = c.dice + 21.f;
     c.grid = c.clr + 24.f;
-    c.drag = W - 24.f; c.rv = c.drag - 23.f; c.sw = c.rv - 23.f; c.dk = c.sw - 23.f; c.knobs = c.dk - knobBankW - 4.f;
+    c.drag = W; c.rv = c.drag - 23.f;   // (no WAV column: drag a rank name for its WAV) c.sw = c.rv - 23.f; c.dk = c.sw - 23.f; c.knobs = c.dk - knobBankW - 4.f;
     c.gridW = c.knobs - 8.f - c.grid;
     return c;
 }
@@ -1598,12 +1598,12 @@ void KitPage::resized()
         const float tw = knobBankW / 7.f, fw = knobBankW / numFxKnobs;
         for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setBounds ((int) (c.knobs + k * tw), y, (int) tw, rh);
         for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setBounds ((int) (c.knobs + k * fw), y, (int) fw, rh);
-        playB[r]->setBounds ((int) c.play + 1, y + 2, 20, rh - 4);
+        playB[r]->setVisible (false);   // no HEAR buttons: click the rank name (track paused) to hear the rank
         muteB[r]->setBounds ((int) c.m, y + 2, 20, rh - 4);
         revB[r]->setBounds ((int) c.rv, y + 2, 20, rh - 4);
         swB[r]->setBounds ((int) c.sw, y + 2, 20, rh - 4);
         soloB[r]->setBounds ((int) c.s, y + 2, 20, rh - 4);
-        drags[r]->setBounds ((int) c.drag + 2, y + 2, 22, rh - 4);
+        drags[r]->setVisible (false);
         diceB[r]->setBounds ((int) c.dice, y + 2, 20, rh - 4);
         clrB[r]->setBounds ((int) c.clr, y + 2, 20, rh - 4);
     }
@@ -2116,7 +2116,7 @@ void KitPage::tick()
         const bool has = k != nullptr && ! k->rows[r].empty();
         for (int kk = 0; kk < 7; ++kk) knobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f);
         for (int kk = 0; kk < numFxKnobs; ++kk) fxKnobs[r * numFxKnobs + kk]->setAlpha (has ? 1.f : 0.3f);
-        playB[r]->setEnabled (has);
+        playB[r]->setVisible (false);
         diceB[r]->setEnabled (has);
     }
     prevBtn.setEnabled (totalSteps() > vis());
@@ -2191,8 +2191,6 @@ void KitPage::paint (juce::Graphics& g)
     g.drawText ("REV", juce::Rectangle<float> (c.rv - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
     g.drawText ("SW", juce::Rectangle<float> (c.sw - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
     g.drawText ("DK", juce::Rectangle<float> (c.dk - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
-    g.drawText ("WAV", juce::Rectangle<float> (c.drag - 1.f, ly - 2.f, 26.f, 11.f), juce::Justification::centred);
-    g.drawText ("HEAR", juce::Rectangle<float> (c.play, ly - 2.f, 30.f, 11.f), juce::Justification::centredLeft);
     g.drawText ("M", juce::Rectangle<float> (c.m, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
     g.drawText ("S", juce::Rectangle<float> (c.s, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
     g.drawText ("HIT", juce::Rectangle<float> (c.hitL, ly - 2.f, 60.f, 11.f), juce::Justification::centredLeft);
@@ -2214,6 +2212,7 @@ void KitPage::paint (juce::Graphics& g)
         g.setColour (has ? (audible ? rc : rc.withAlpha (0.45f)) : ck::stencil.withAlpha (0.35f));
         g.setFont (ck::mono (9.5f));
         g.drawText (bd::rowNames[r], nm.reduced (4.f, 0.f), juce::Justification::centredLeft);
+        if (proc.uiRankPreview[deck].load() == r) { g.setColour (rc); g.drawRoundedRectangle (nm, 3.f, 1.6f); }   // playing through
         // hit selector: < name >   (click the name for the whole list)
         auto lcd = juce::Rectangle<float> (c.hitName, rr.getY() + 2.f, c.hitR - c.hitName, rr.getHeight() - 4.f);
         g.setColour (ck::screen); g.fillRect (lcd);
@@ -2497,6 +2496,18 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     const bool boxOnRow = hasSel && r >= selR0 && r <= selR1;
     if (p.x >= c.hitL && p.x < c.hitName) { if (boxOnRow) nudgeHits (r, -1); else setSel (r, kit.rs[r].sel.load() - 1, auditionOn()); return; }
     if (p.x >= c.hitR && p.x < c.hitR + 14.f) { if (boxOnRow) nudgeHits (r, 1); else setSel (r, kit.rs[r].sel.load() + 1, auditionOn()); return; }
+    if (! padView && p.x >= c.name && p.x < c.hitL)
+    {
+        // the rank name: drag = the rank as a WAV; click (track paused) = hear this rank's pattern once, alone
+        if (has) { drag = Drag::rankName; dragRow = r; downX = p.x; downY = p.y; }
+        return;
+    }
+    if (! padView && p.x >= c.hitName && p.x < c.hitR && proc.uiRankPreview[deck].load() >= 0)
+    {
+        proc.stopRankPreview (deck);   // the slice name ends a rank play-through
+        repaint();
+        return;
+    }
     if (p.x >= c.name && p.x < c.hitR)   // name / hit: hear it; in pad view, drag it onto a pad
     {
         if (has) setSel (r, kit.rs[r].sel.load(), true);
@@ -2565,6 +2576,17 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     const int ep = kit.editPat.load();
     const int total = totalSteps();
     if (drag == Drag::whip) { whipPos = e.position; repaint(); return; }
+    if (drag == Drag::rankName)
+    {
+        if (e.getDistanceFromDragStart() > 5 && dragRow >= 0)
+        {
+            const int r = dragRow;
+            drag = Drag::none;
+            auto f = proc.renderKitToFile (deck, 1 << r, juce::String (bd::rowNames[r]).toLowerCase().replaceCharacter (' ', '_'));
+            if (f.existsAsFile()) juce::DragAndDropContainer::performExternalDragDropOfFiles ({ f.getFullPathName() }, false, this);
+        }
+        return;
+    }
     if (drag == Drag::slice)
     {
         if (e.getDistanceFromDragStart() > 5)
@@ -2653,6 +2675,16 @@ void KitPage::mouseUp (const juce::MouseEvent& e)
     if (e.eventComponent != this) return;
     auto& kit = proc.getKit (deck);
     if (drag == Drag::pad && padDownIdx >= 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, deck, padDownIdx);
+    if (drag == Drag::rankName && dragRow >= 0)
+    {
+        // a click: the deck is paused -> play this rank once (again = stop); playing -> hear its chosen slice
+        if (! proc.getDeck (deck).uiPlaying.load())
+        {
+            if (proc.uiRankPreview[deck].load() == dragRow) proc.stopRankPreview (deck);
+            else proc.startRankPreview (deck, dragRow);
+        }
+        else setSel (dragRow, kit.rs[dragRow].sel.load(), true);
+    }
     if (drag == Drag::whip && dragRow >= 0)
     {
         const int tr = (int) ((e.position.y - headH) / rowH);
@@ -4931,7 +4963,7 @@ void MeltdeckEditor::layoutBoard()
     rowB.removeFromLeft (6);
     place (rowB, allPlayBtn, 70, true);         // master PLAY / PAUSE
     place (rowB, *topControls[13], 64);         // launch grid
-    place (rowB, *topControls[14], 72, true);   // pause to START
+    topControls[14]->setVisible (false);         // TO START: always on (no button)
     masterScope.setBounds (rowB.reduced (4, 2));
 
     r.removeFromTop (6);

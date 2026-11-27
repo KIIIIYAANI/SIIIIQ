@@ -396,7 +396,7 @@ private:
     int page = 0;
     juce::uint32 manualUntil = 0;
     // mouse
-    enum class Drag { none, paint, cell, marquee, pad, slice, whip };
+    enum class Drag { none, paint, cell, marquee, pad, slice, whip, rankName };
     juce::Point<float> whipPos;
     juce::Point<float> whipEnd (int r) const;   // a rank's DUCK whip handle
     void duckMenu (int r);
