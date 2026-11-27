@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
+#include "Metadata.h"
 #if JucePlugin_Build_Standalone
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
@@ -848,7 +849,11 @@ void BigBpm::paint (juce::Graphics& g)
     g.setColour (numCol.withAlpha (0.25f));
     g.setFont (bold (juce::jmin (30.f, r.getHeight() * 0.52f)));
     auto numArea = r.reduced (4.f, 0.f).withTrimmedTop (r.getHeight() * 0.18f).withTrimmedBottom (r.getHeight() * 0.24f);
-    g.drawText ("888.8", numArea.translated (0.f, 0.f), juce::Justification::centred);   // ghost segments
+    // under the number, in dark grey: the track's own (native) BPM; empty deck or master: ghost segments
+    const bool native = deck >= 0 && proc.getDeck (deck).getSampleForGui() != nullptr;
+    if (native) g.setColour (juce::Colour (0xff59605e).withAlpha (0.55f));
+    g.drawText (native ? juce::String (proc.apvts.getRawParameterValue (Params::d (deck, "sbpm"))->load(), 1) : juce::String ("888.8"),
+                numArea.translated (2.f, 3.f), juce::Justification::centred);
     g.setColour (numCol);
     g.drawText (juce::String (shown, 1), numArea, juce::Justification::centred);
     g.setFont (bold (8.5f));
@@ -3543,9 +3548,12 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     art.setBounds (artBox);
     scope.setBounds (artBox.reduced (3, 0).removeFromBottom (14).translated (0, -3));
     r.removeFromLeft (10);
-    auto infoCol = r.removeFromLeft (292);
+    // the BPM tile sits where the DECK label was (the deck number is on the art)
+    bpm.setBounds (r.removeFromLeft (100).reduced (0, 1));
+    r.removeFromLeft (8);
+    title.setBounds ({});
+    auto infoCol = r.removeFromLeft (230);
     auto row1 = infoCol.removeFromTop (h / 2 + 2);
-    title.setBounds (row1.removeFromLeft (72));
     expandBtn.setBounds (row1.removeFromRight (54).reduced (1));
     playBtn.setBounds (row1.removeFromLeft (60).reduced (1));
     stopBtn.setBounds (row1.removeFromLeft (50).reduced (1));
@@ -3558,8 +3566,6 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     r.removeFromRight (6);
     outJack.setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, 24));
     r.removeFromRight (6);
-    bpm.setBounds (r.removeFromRight (96));
-    r.removeFromRight (4);
     mixKnobs[0]->setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, juce::jmin (h, 52)));   // deck volume
     r.removeFromRight (8);
     auto padRow = r.removeFromRight (Params::numCues * 40).withSizeKeepingCentre (Params::numCues * 40, juce::jmin (32, h));
@@ -4759,7 +4765,22 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     topPlate.addAndMakeVisible (masterDrag);
     masterDrag.setTooltip ("Drag the master from the last TAKE into your DAW (record a TAKE first; armed decks come as their own files)");
     masterDrag.ready = [this] { return proc.lastTakeFile (0).existsAsFile(); };
-    masterDrag.makeFile = [this] { return proc.lastTakeFile (0); };
+    masterDrag.makeFiles = [this] { return masterDragFiles(); };
+    topPlate.addAndMakeVisible (masterDragMenu);
+    masterDragMenu.setTooltip ("MASTER drag-out: file type, and one master file or each deck as its own file");
+    masterDragMenu.onClick = [this]
+    {
+        juce::PopupMenu m;
+        m.addSectionHeader ("FILE TYPE");
+        const char* fn[4] { "WAV (24-bit)", "AIFF (24-bit)", "MP3 320 (needs lame)", "AAC / M4A 256" };
+        for (int k = 0; k < 4; ++k) m.addItem (fn[k], true, masterFmt == k, [this, k] { masterFmt = k; });
+        m.addSectionHeader ("WHAT");
+        const char* wn[3] { "One master file", "Master + each deck as its own file", "Each deck as its own file" };
+        for (int k = 0; k < 3; ++k) m.addItem (wn[k], true, masterWhat == k, [this, k] { masterWhat = k; });
+        m.addSeparator();
+        m.addItem ("Decks come from a TAKE: ARM them before you record", false, false, nullptr);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&masterDragMenu));
+    };
 
     auto top = [&] (const char* id, const char* label, juce::Colour c)
     { topPlate.addAndMakeVisible (topControls.add (new ParamControl (p, id, label, c))); };
@@ -4947,6 +4968,7 @@ void MeltdeckEditor::layoutBoard()
     place (rowA, takeStatus, 170);
     rowA.removeFromLeft (4);
     masterDrag.setBounds (rowA.removeFromLeft (84).withSizeKeepingCentre (84, 26));
+    masterDragMenu.setBounds (rowA.removeFromLeft (20).withSizeKeepingCentre (20, 26));
 
     place (rowB, *topControls[2], 80);          // rec to
     place (rowB, *topControls[3], 140);         // rec source
@@ -5088,8 +5110,6 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
         g.setColour (ui::ck::inkC.withAlpha (0.85f));
         g.strokePath (p, juce::PathStrokeType (live ? 5.f : 6.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         ui::ck::glowStroke (g, p, c, live ? 1.8f : 2.4f, live ? 0.7f : 1.f);
-        ui::ck::glowDot (g, a, 3.5f, c);
-        ui::ck::glowDot (g, b, live ? 3.f : 4.5f, c);
     };
     for (int i = 0; i < strips.size(); ++i)
         if (const int d = proc.routeOf (i); d >= 0)
@@ -5099,6 +5119,7 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
             // duck signal: the source is pressed under the target. The cable flares with the gain reduction.
             const float gr = -proc.uiDuckDb[i].load();
             const bool duckOn = proc.apvts.getRawParameterValue (Params::d (i, "duck"))->load() > 0.001f;
+            if (! duckOn) duckTagRect[i] = {};
             if (duckOn)
             {
                 const float k = juce::jlimit (0.f, 1.f, gr / 12.f);
@@ -5109,16 +5130,21 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
                     juce::Path p; p.startNewSubPath (a);
                     p.cubicTo (a.x + reach, a.y + 18.f, b.x + reach, b.y - 18.f, b.x, b.y);
                     ui::ck::glowStroke (g, p, ui::deckCol[d], 1.f + 4.f * k, 0.25f + 0.6f * k);
-                    ui::ck::glowDot (g, mid, 3.f + 5.f * k, ui::deckCol[d]);
                 }
-                const juce::String txt = "DUCK " + (gr >= 0.5f ? "-" + juce::String (gr, 1) + "dB" : juce::String ("ready"));
+                // the tag: drag up / down for the amount (while dragging it shows the amount)
+                const float amt = proc.apvts.getRawParameterValue (Params::d (i, "duck"))->load();
+                const juce::String txt = duckTags[i].dragging ? "DUCK " + juce::String (juce::roundToInt (amt * 100.f)) + "%"
+                                       : "DUCK " + (gr >= 0.5f ? "-" + juce::String (gr, 1) + "dB" : juce::String ("ready"));
                 g.setFont (bold (10.f));
-                const juce::Rectangle<float> r (mid.x + 6.f, mid.y - 8.f, 82.f, 16.f);
+                const juce::Rectangle<float> r (mid.x - 4.f, mid.y - 8.f, 82.f, 16.f);
+                duckTagRect[i] = r;
                 g.setColour (ui::ck::inkC.withAlpha (0.85f)); g.fillRoundedRectangle (r, 4.f);
                 g.setColour (ui::deckCol[d].withAlpha (0.6f + 0.4f * k)); g.drawRoundedRectangle (r, 4.f, 1.f);
                 g.drawText (txt, r, juce::Justification::centred);
             }
         }
+    for (int i = 0; i < Params::numDecks; ++i)
+        if (proc.routeOf (i) < 0) duckTagRect[i] = {};
     if (wireLive && wireSrc >= 0)
     {
         auto& j = wireFx ? fxUnits[wireSrc]->outJack : strips[wireSrc]->outJack;
@@ -5396,6 +5422,45 @@ private:
     std::unique_ptr<juce::FileChooser> chooser;
 };
 } // namespace
+
+juce::StringArray MeltdeckEditor::masterDragFiles()
+{
+    // the last TAKE's streams (0 = master, 1-4 = armed decks), converted to the chosen type in Recordings/Exports
+    juce::Array<juce::File> src;
+    if (masterWhat != 2 && proc.lastTakeFile (0).existsAsFile()) src.add (proc.lastTakeFile (0));
+    if (masterWhat != 0) for (int s = 1; s <= Params::numDecks; ++s) if (auto f = proc.lastTakeFile (s); f.existsAsFile()) src.add (f);
+    juce::StringArray out;
+    if (masterFmt == 0) { for (auto& f : src) out.add (f.getFullPathName()); return out; }
+    auto dir = proc.getRecordingsFolder().getChildFile ("Exports");
+    dir.createDirectory();
+    for (auto& f : src)
+    {
+        const char* ext[4] { ".wav", ".aif", ".mp3", ".m4a" };
+        auto dest = dir.getChildFile (f.getFileNameWithoutExtension() + ext[masterFmt]);
+        if (! dest.existsAsFile() || dest.getLastModificationTime() < f.getLastModificationTime())
+        {
+            if (masterFmt == 1)
+            {
+                std::unique_ptr<juce::AudioFormatReader> rd (juce::WavAudioFormat().createReaderFor (f.createInputStream().release(), true));
+                dest.deleteFile();
+                if (rd != nullptr)
+                    if (auto os = dest.createOutputStream())
+                    {
+                        std::unique_ptr<juce::AudioFormatWriter> w (juce::AiffAudioFormat().createWriterFor (os.get(), rd->sampleRate, rd->numChannels, 24, {}, 0));
+                        if (w != nullptr) { os.release(); w->writeFromAudioReader (*rd, 0, rd->lengthInSamples); }
+                    }
+            }
+            else
+            {
+                TrackInfo tags;
+                tags.title = f.getFileNameWithoutExtension(); tags.artist = "SIIIIQ";
+                encodeCompressed (f, dest, masterFmt == 2 ? 320 : 256, tags, masterFmt == 3);
+            }
+        }
+        if (dest.existsAsFile()) out.add (dest.getFullPathName());
+    }
+    return out;
+}
 
 void MeltdeckEditor::showFilesMenu()
 {
@@ -5699,6 +5764,16 @@ void MeltdeckEditor::applySkin()
 
 void MeltdeckEditor::timerCallback()
 {
+    for (int i = 0; i < Params::numDecks; ++i)
+    {
+        auto& t = duckTags[i];
+        if (t.proc == nullptr) { t.proc = &proc; t.deck = i; board.addChildComponent (t); }
+        if (! t.dragging)
+        {
+            t.setVisible (! duckTagRect[i].isEmpty());
+            if (t.isVisible()) { t.setBounds (duckTagRect[i].toNearestInt()); t.toFront (false); }
+        }
+    }
     proc.updateComputerCapture();   // the COMPUTER AUDIO tap runs only while that record source is picked
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const float dt = lastTime > 0 ? (float) juce::jlimit (0.0, 0.1, now - lastTime) : 0.033f;

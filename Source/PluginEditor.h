@@ -650,11 +650,45 @@ private:
     ui::LookAndFeel lnf;
     ui::SkinState skin;
     ui::Board board { skin };
+    // DUCK tags on the deck whips: drag up / down to set how hard the deck ducks under its target
+    struct DuckTag : public juce::Component
+    {
+        MeltdeckProcessor* proc = nullptr;
+        int deck = 0;
+        float startV = 0.f;
+        bool dragging = false;
+        DuckTag() { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setRepaintsOnMouseActivity (false); }
+        void mouseDown (const juce::MouseEvent&) override
+        {
+            dragging = true;
+            if (auto* p = proc->apvts.getParameter (Params::d (deck, "duck"))) { startV = p->getValue(); p->beginChangeGesture(); }
+        }
+        void mouseDrag (const juce::MouseEvent& e) override
+        {
+            if (auto* p = proc->apvts.getParameter (Params::d (deck, "duck")))
+                p->setValueNotifyingHost (juce::jlimit (0.f, 1.f, startV - e.getDistanceFromDragStartY() * 0.006f));
+            if (auto* t = getParentComponent()) t->repaint();
+        }
+        void mouseUp (const juce::MouseEvent&) override
+        {
+            dragging = false;
+            if (auto* p = proc->apvts.getParameter (Params::d (deck, "duck"))) p->endChangeGesture();
+        }
+        void mouseDoubleClick (const juce::MouseEvent&) override
+        {
+            if (auto* p = proc->apvts.getParameter (Params::d (deck, "duck"))) p->setValueNotifyingHost (p->getDefaultValue());
+        }
+    };
+    DuckTag duckTags[Params::numDecks];
+    juce::Rectangle<float> duckTagRect[Params::numDecks];
     ui::TopPlate topPlate { skin, proc };
     juce::OwnedArray<ui::DeckStrip> strips;
     juce::OwnedArray<ui::FxUnit> fxUnits;
     std::unique_ptr<ui::SquashUnit> squashUnit;
     ui::DragOut masterDrag { juce::Colour (0xffc4ff4a), "MASTER" };
+    juce::TextButton masterDragMenu { juce::CharPointer_UTF8 ("\xe2\x96\xbe") };   // file type, master / each track
+    int masterFmt = 0, masterWhat = 0;   // 0 WAV, 1 AIFF, 2 MP3, 3 AAC (M4A) | 0 master, 1 master + each deck, 2 each deck
+    juce::StringArray masterDragFiles();
     // pickwhip
     void wire (bool fromFx, int index, juce::Point<int> screenPos, bool released);
     void drawCables (juce::Graphics&);
