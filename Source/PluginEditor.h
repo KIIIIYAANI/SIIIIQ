@@ -348,7 +348,9 @@ private:
     juce::Rectangle<float> rowRect (int r) const { return { 0.f, (float) (headH + r * rowH), (float) getWidth(), (float) rowH }; }
     juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }
     juce::Rectangle<float> padRect (int pad) const;
-    juce::Rectangle<float> cellRect (int r, int kk) const;
+public:
+    juce::Rectangle<float> cellRect (int r, int kk) const;   // (public for the tests)
+private:
     int pageFirst() const;
     int totalSteps() const { return proc.kitSteps (deck); }
     int stepAt (float x) const;
@@ -429,6 +431,7 @@ public:
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMove (const juce::MouseEvent&) override;
     int mode = 0;                          // 0 EQ, 1 SAMPLER, 2 VIS (the FX visuals show; only the tabs are drawn)
+    bool bare = true;                      // tabs and controls are outside the screen (DeckStrip): draw only the display
     std::function<void()> onModeChange;
     void resized() override;
 private:
@@ -457,6 +460,46 @@ private:
     std::array<float, 64> bars {}, peaks {};
     int dragBand = -1, dragTag = -1, hover = -1;
     float dragStartV = 0.f, dragStartY = 0.f;
+};
+
+// A tall tab with its name turned on its side (KIT / LOOP / MORE, left of the deck's pages)
+class VertTab : public juce::Button
+{
+public:
+    VertTab (const juce::String& n, juce::Colour c) : juce::Button (n), col (c) { setClickingTogglesState (false); }
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (1.f);
+        const bool on = getToggleState();
+        g.setColour (on ? col : juce::Colour (0xff23272e).brighter (over ? 0.15f : 0.f));
+        g.fillRoundedRectangle (r.translated (0.f, down ? 1.f : 0.f), 4.f);
+        g.setColour (juce::Colours::black.withAlpha (0.5f)); g.drawRoundedRectangle (r, 4.f, 1.f);
+        juce::Graphics::ScopedSaveState ss (g);
+        g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, r.getCentreX(), r.getCentreY()));
+        g.setColour (on ? juce::Colour (0xff101214) : juce::Colours::white.withAlpha (0.8f));
+        g.setFont (juce::FontOptions (12.f, juce::Font::bold));
+        g.drawText (getName(), juce::Rectangle<float> (r.getHeight(), r.getWidth()).withCentre (r.getCentre()), juce::Justification::centred);
+    }
+    juce::Colour col;
+};
+
+// A stem button you can slide: click = mute / unmute, drag up / down = the stem's volume (the fill shows it)
+class StemSlide : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    StemSlide (MeltdeckProcessor& p, int d, int st, juce::Colour c) : proc (p), deck (d), stem (st), col (c)
+    { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); }
+    void paint (juce::Graphics& g) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+private:
+    MeltdeckProcessor& proc;
+    int deck, stem;
+    juce::Colour col;
+    float startV = 0.f;
+    bool moved = false;
 };
 
 class DeckStrip : public Plate, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
@@ -530,6 +573,19 @@ private:
     bool collapsed = false;
     VisScreen vis;
     EqScreen eq;
+    // the screen section: EQ / SMP / VIS tabs above the screen; each tab's controls under it
+    juce::TextButton scrTabs[3];
+    juce::TextButton fxGroupTabs[2];               // VIS: CHOP · STUTTER · REPEAT  |  GLITCH · TIME
+    int fxGroup = 0;
+    juce::OwnedArray<ParamControl> eqCtrls, eqBandBtns, smpCtrls;
+    juce::Rectangle<int> scrCtrlArea;
+    juce::OwnedArray<VertTab> vTabs;               // KIT, LOOP, MORE
+    juce::OwnedArray<StemSlide> stemSlides;
+    void setScreenMode (int m);
+    void layoutScreenControls();
+    DragOut smpWav { juce::Colour (0xffd8475f), "TAKE WAV" };
+    struct FxLabel { int page; juce::Rectangle<int> r; };
+    juce::Array<FxLabel> fxLabelRows;            // effect names left of their rows (painted)
 public:
     RouteJack outJack;                    // where this deck's output goes: master or another deck (daisy chain)
     DragOut takeDrag { juce::Colours::white, "EXP" };

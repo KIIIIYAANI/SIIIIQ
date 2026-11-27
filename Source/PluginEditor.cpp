@@ -1519,10 +1519,10 @@ KitPage::Cols KitPage::cols() const
     Cols c {};
     const float W = (float) getWidth();
     // one cluster per row on the left: PLAY, name, < slice >, M, S, dice, clear. Then the grid, the knobs, reverse, drag.
-    c.play = 0.f; c.name = 22.f; c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
+    c.play = 0.f; c.name = 2.f;   /* (no HEAR column: KIT / LOOP tabs sit left of the page) */ c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
     c.m = c.hitR + 15.f; c.s = c.m + 21.f; c.dice = c.s + 22.f; c.clr = c.dice + 21.f;
     c.grid = c.clr + 24.f;
-    c.drag = W; c.rv = c.drag - 23.f;   // (no WAV column: drag a rank name for its WAV) c.sw = c.rv - 23.f; c.dk = c.sw - 23.f; c.knobs = c.dk - knobBankW - 4.f;
+    c.drag = W; c.rv = c.drag - 23.f;   /* (no WAV column: drag a rank name for its WAV) */ c.sw = c.rv - 23.f; c.dk = c.sw - 23.f; c.knobs = c.dk - knobBankW - 4.f;
     c.gridW = c.knobs - 8.f - c.grid;
     return c;
 }
@@ -2776,6 +2776,17 @@ void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
     tags.clear();
     g.setFont (mono (8.5f));
     float x = f.getX() + 4.f, y = f.getY() + 2.f;
+    const int src = (int) val0 ("recSource");
+    if (bare)
+    {
+        const char* sn[8] { "APP IN", "EXT IN", "MASTER", "COMPUTER", "DECK 1", "DECK 2", "DECK 3", "DECK 4" };
+        g.setColour (cyan.withAlpha (0.85f));
+        g.drawText ("SAMPLER  <  " + juce::String (sn[juce::jlimit (0, 7, src)]), juce::Rectangle<float> (x, y, f.getWidth() - 8.f, 12.f), juce::Justification::centredLeft);
+        if (val0 ("rec") > 0.5f) { g.setColour (rec); g.drawText ("REC " + juce::String (proc.uiRecSeconds.load(), 1) + "s", juce::Rectangle<float> (x, y, f.getWidth() - 12.f, 12.f), juce::Justification::centredRight); }
+        y -= 12.f;
+    }
+    else
+    {
     auto tag = [&] (int id, const juce::String& t, bool lit, juce::Colour c)
     {
         const float w = (float) juce::GlyphArrangement::getStringWidthInt (g.getCurrentFont(), t) + 8.f;
@@ -2790,7 +2801,6 @@ void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
     g.setColour (cyan.withAlpha (0.85f));
     g.drawText ("SAMPLER", juce::Rectangle<float> (x, y, 50.f, 12.f), juce::Justification::centredLeft);
     x += 52.f;
-    const int src = (int) val0 ("recSource");
     const char* sn[8] { "APP IN", "EXT IN", "MASTER", "COMPUTER", "D1", "D2", "D3", "D4" };
     y += 15.f; x = f.getX() + 4.f;
     for (int k = 0; k < 8; ++k) tag (tgSmpSrc + k, sn[k], src == k, rubyHi);
@@ -2801,6 +2811,7 @@ void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
     tag (tgSmpTo, "TO DECK " + juce::String ((int) val0 ("recTarget") + 1), true, deckCol[juce::jlimit (0, 3, (int) val0 ("recTarget"))]);
     tag (tgSmpBar, "BAR SYNC", val0 ("recQuant") > 0.5f, phos);
     tag (tgSmpMon, "MONITOR", val0 ("inMon") > 0.01f, orange);
+    }
 
     // live oscilloscope of the record source
     auto sc = juce::Rectangle<float> (f.getX() + 6.f, y + 18.f, f.getWidth() - 12.f, f.getBottom() - y - 40.f);
@@ -2858,6 +2869,45 @@ juce::Point<float> EqScreen::handle (int b) const
 juce::Rectangle<float> EqScreen::modeTag (int m) const { auto r = getLocalBounds().toFloat().reduced (6.f); return { r.getRight() - 90.f + m * 30.f, r.getY() + 2.f, 28.f, 12.f }; }
 void EqScreen::resized() { takeOut.setBounds (getWidth() - 62, getHeight() - 30, 52, 20); }
 
+//==============================================================================
+void StemSlide::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (2.f, 1.f);
+    const bool muted = proc.apvts.getRawParameterValue (Params::d (deck, Params::stemMuteIDs[stem]))->load() > 0.5f;
+    const float v = proc.apvts.getRawParameterValue (Params::d (deck, Params::stemVolIDs[stem]))->load();
+    g.setColour (juce::Colour (0xff15181d)); g.fillRoundedRectangle (r, 4.f);
+    auto fill = r.reduced (1.5f).withTrimmedTop ((r.getHeight() - 3.f) * (1.f - juce::jlimit (0.f, 1.f, v / 1.25f)));
+    g.setColour (col.withAlpha (muted ? 0.18f : 0.85f)); g.fillRoundedRectangle (fill, 3.f);
+    g.setColour (muted ? col.withAlpha (0.4f) : col); g.drawRoundedRectangle (r, 4.f, 1.2f);
+    g.setColour (muted ? juce::Colours::white.withAlpha (0.4f) : juce::Colours::white);
+    g.setFont (juce::FontOptions (11.f, juce::Font::bold));
+    g.drawText (juce::String (Params::stemShort[stem]).toUpperCase() + (muted ? "  OFF" : "  " + juce::String (juce::roundToInt (v * 100.f)) + "%"), r, juce::Justification::centred);
+}
+void StemSlide::mouseDown (const juce::MouseEvent&)
+{
+    moved = false;
+    if (auto* p = proc.apvts.getParameter (Params::d (deck, Params::stemVolIDs[stem]))) { startV = p->convertFrom0to1 (p->getValue()); p->beginChangeGesture(); }
+}
+void StemSlide::mouseDrag (const juce::MouseEvent& e)
+{
+    if (std::abs (e.getDistanceFromDragStartY()) < 3 && ! moved) return;
+    moved = true;
+    if (auto* p = proc.apvts.getParameter (Params::d (deck, Params::stemVolIDs[stem])))
+        p->setValueNotifyingHost (p->convertTo0to1 (juce::jlimit (0.f, 1.25f, startV - e.getDistanceFromDragStartY() * 0.01f)));
+    repaint();
+}
+void StemSlide::mouseUp (const juce::MouseEvent&)
+{
+    if (auto* p = proc.apvts.getParameter (Params::d (deck, Params::stemVolIDs[stem]))) p->endChangeGesture();
+    if (! moved)
+        if (auto* m = proc.apvts.getParameter (Params::d (deck, Params::stemMuteIDs[stem]))) m->setValueNotifyingHost (m->getValue() > 0.5f ? 0.f : 1.f);
+    repaint();
+}
+void StemSlide::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (auto* p = proc.apvts.getParameter (Params::d (deck, Params::stemVolIDs[stem]))) p->setValueNotifyingHost (p->getDefaultValue());
+}
+
 double EqScreen::response (double hz) const
 {
     const double fs = 48000.0;
@@ -2878,7 +2928,7 @@ double EqScreen::response (double hz) const
 void EqScreen::timerCallback()
 {
     if (! isShowing() || mode == 2) return;
-    takeOut.setVisible (mode == 1);
+    takeOut.setVisible (mode == 1 && ! bare);
     if (mode == 1) { repaint(); return; }
     // spectrum of the loop audio: 2048-point FFT (Hann), 64 log bands from 20 Hz to 20 kHz, fast up / slow down
     auto& sb = proc.getDeck (deck).loopScope;
@@ -2910,6 +2960,7 @@ void EqScreen::timerCallback()
 bool EqScreen::hitTest (int x, int y)
 {
     if (mode != 2) return true;
+    if (bare) return false;
     for (int m = 0; m < 3; ++m) if (modeTag (m).contains ((float) x, (float) y)) return true;
     return false;
 }
@@ -2919,6 +2970,7 @@ void EqScreen::paint (juce::Graphics& g)
     using namespace ck;
     auto modeTabs = [&]
     {
+        if (bare) return;   // the tabs and controls live outside the screen now
         const char* mn[3] { "EQ", "SMP", "VIS" };
         g.setFont (mono (8.f));
         for (int m = 0; m < 3; ++m)
@@ -3045,8 +3097,9 @@ void EqScreen::paint (juce::Graphics& g)
         g.setColour (lv > 0.97f ? rec : phos.withAlpha (0.8f)); g.fillRect (m.withTop (m.getBottom() - m.getHeight() * lv));
     }
 
-    // top line: clickable tags
     tags.clear();
+    if (! bare)
+    {
     g.setFont (mono (8.5f));
     float x = f.getX() + 4.f;
     auto tag = [&] (int id, const juce::String& t, bool lit, juce::Colour c)
@@ -3095,6 +3148,12 @@ void EqScreen::paint (juce::Graphics& g)
         btag (tgLoopVol, "LOOP " + juce::String (juce::roundToInt (val ("loopVol") * 100.f)) + "%");
         const float o = val ("eqOut");
         btag (tgOut, "OUT " + juce::String (o >= 0 ? "+" : "") + juce::String (o, 1));
+    }
+    }
+    else
+    {
+        g.setFont (mono (8.5f)); g.setColour (cyan.withAlpha (0.85f));
+        g.drawText ("TRACK EQ", f.reduced (6.f, 3.f).removeFromTop (12.f), juce::Justification::centredLeft);
     }
     modeTabs();
 
@@ -3393,16 +3452,89 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
         m->getButton()->setColour (juce::TextButton::textColourOnId, dim);
         m->getButton()->setTooltip (juce::String (Params::stemNames[st]) + ": click to mute");
     }
-    setFocus ((int) proc.apvts.state.getProperty ("focus" + juce::String (d), (int) pgChop));
+    // stems: slide buttons in the row under the sequencer (click = mute, drag = volume)
+    for (int st = 0; st < Params::numStems; ++st)
+    {
+        auto* ss = stemSlides.add (new StemSlide (p, d, st, stemCol[st]));
+        addAndMakeVisible (ss);
+        ss->setTooltip (juce::String (Params::stemNames[st]) + ": click = mute / unmute, drag up / down = volume, double-click = 100%");
+        stemKnobs[st]->setVisible (false); stemMutes[st]->setVisible (false);
+    }
+    // KIT / LOOP / MORE: tall tabs left of the pages (KIT on top)
+    {
+        const int pgs[3] { pgKit, pgLoop, pgMore };
+        const char* nm[3] { "KIT", "LOOP", "MORE" };
+        for (int k = 0; k < 3; ++k)
+        {
+            auto* vt = vTabs.add (new VertTab (nm[k], col));
+            addAndMakeVisible (vt);
+            vt->onClick = [this, pg = pgs[k]] { setFocus (pg); };
+        }
+        for (auto* t : tabs) t->setVisible (false);
+        moreTab.setVisible (false);
+    }
+    // the screen section: EQ / SMP / VIS above the screen
+    {
+        const char* sn[3] { "EQ", "SAMPLER", "VIS + EFFECTS" };
+        for (int k = 0; k < 3; ++k)
+        {
+            addAndMakeVisible (scrTabs[k]);
+            scrTabs[k].setButtonText (sn[k]);
+            scrTabs[k].setColour (juce::TextButton::buttonOnColourId, col);
+            scrTabs[k].setColour (juce::TextButton::textColourOnId, ink);
+            scrTabs[k].onClick = [this, k] { setScreenMode (k); };
+        }
+        const char* gn[2] { "CHOP  STUTTER  REPEAT", "GLITCH  TIME" };
+        for (int k = 0; k < 2; ++k)
+        {
+            addAndMakeVisible (fxGroupTabs[k]);
+            fxGroupTabs[k].setButtonText (gn[k]);
+            fxGroupTabs[k].setColour (juce::TextButton::buttonOnColourId, ck::orange);
+            fxGroupTabs[k].setColour (juce::TextButton::textColourOnId, ink);
+            fxGroupTabs[k].onClick = [this, k] { fxGroup = k; setScreenMode (eq.mode); };
+        }
+        auto addG = [&] (juce::OwnedArray<ParamControl>& arr, const juce::String& id, const char* label, juce::Colour c)
+        { auto* pc = arr.add (new ParamControl (p, id, label, c)); addAndMakeVisible (pc); return pc; };
+        addG (eqCtrls, Params::d (d, "eqOn"), "EQ On", col);
+        addG (eqCtrls, Params::d (d, "loopFx"), "FX > Loop", ck::orange);
+        addG (eqCtrls, Params::d (d, "kitFx"), "FX > Kit", ck::orange);
+        addG (eqCtrls, Params::d (d, "lkDuck"), "Duck", col);
+        addG (eqCtrls, Params::d (d, "eqOut"), "EQ Out", col);
+        addG (eqCtrls, Params::d (d, "loopVol"), "Loop Vol", col);
+        addG (eqCtrls, Params::d (d, "kitVol"), "Kit Vol", col);
+        addG (eqCtrls, Params::d (d, "lkDuckAmt"), "Duck Amt", col);
+        for (int b = 0; b < Params::numEqBands; ++b)
+        {
+            auto* bb = addG (eqBandBtns, Params::d (d, ("eq" + juce::String (b + 1) + "On").toRawUTF8()), "", col);
+            if (auto* btn = bb->getButton()) { btn->setButtonText (juce::String (b + 1)); btn->setTooltip ("EQ band " + juce::String (b + 1) + " on / off"); }
+            bb->setLabelVisible (false);
+        }
+        addG (smpCtrls, "recSource", "Source", col);
+        addG (smpCtrls, "rec", "REC", rec);
+        addG (smpCtrls, "recTarget", "To Deck", col);
+        addG (smpCtrls, "recQuant", "Bar Sync", ck::phos);
+        addG (smpCtrls, "inMon", "Monitor", col);
+        addChildComponent (smpWav);
+        smpWav.setTooltip ("The last recording: drag it onto any deck, or out to your DAW / Finder");
+        smpWav.ready = [this] { return juce::File (proc.lastRecordedFile).existsAsFile(); };
+        smpWav.makeFile = [this] { return juce::File (proc.lastRecordedFile); };
+    }
+    eq.bare = true;
+    setScreenMode ((int) proc.apvts.state.getProperty ("scr" + juce::String (d), 0));
+    setFocus ((int) proc.apvts.state.getProperty ("focus" + juce::String (d), (int) pgLoop));
 }
 
 void DeckStrip::setFocus (int pg)
 {
     focus = juce::jlimit (0, (int) numPages - 1, pg);
     if (focus == pgSeq || focus == pgPads) focus = pgKit;
+    if (focus >= pgRepeat && focus <= pgTime) { fxGroup = focus >= pgGlitch ? 1 : 0; focus = pgLoop; setScreenMode (2); }   // effects: under the VIS screen
     proc.apvts.state.setProperty ("focus" + juce::String (deck), focus, nullptr);
     for (int p = 0; p < numPages; ++p)
-        for (auto* c : pageCtrls[p]) c->setVisible (p == focus && ! collapsed);
+        if (p < pgRepeat || p > pgTime)
+            for (auto* c : pageCtrls[p]) c->setVisible (p == focus && ! collapsed);
+    for (int k = 0; k < vTabs.size(); ++k) vTabs[k]->setToggleState ((k == 0 && focus == pgKit) || (k == 1 && focus == pgLoop) || (k == 2 && focus == pgMore), juce::dontSendNotification);
+    for (int k = 1; k < mixKnobs.size(); ++k) mixKnobs[k]->setVisible (focus == pgLoop && ! collapsed);   // pan .. jump grid: on the LOOP page
     seqGrid->setVisible (focus == pgSeq && ! collapsed);
     seqClear.setVisible (focus == pgSeq && ! collapsed);
     kitPage->setVisible (focus == pgKit && ! collapsed);
@@ -3435,9 +3567,12 @@ void DeckStrip::setCollapsed (bool c)
 {
     collapsed = c;
     for (auto* comp : std::initializer_list<juce::Component*> { &info, &trackArtist, &stemStatus, &stemsBtn, &gridBtn, &zoomKnob, &zoomLabel,
-                                                               &loadBtn, &deckMenuBtn, &moreTab, stretchBox.get(), seqStrip.get(), armBtn.get(), &takeDrag })
+                                                               &loadBtn, &deckMenuBtn, stretchBox.get(), seqStrip.get(), armBtn.get(), &takeDrag })
         comp->setVisible (! c);
-    for (int t = 0; t < tabs.size(); ++t) tabs[t]->setVisible (! c && t != pgSeq && t != pgPads);
+    for (auto* t : tabs) t->setVisible (false);   // the old tab row: replaced by KIT / LOOP / MORE and the screen section
+    moreTab.setVisible (false);
+    for (auto* t : vTabs) t->setVisible (! c);
+    for (auto* ss : stemSlides) ss->setVisible (! c);
     expandBtn.setVisible (c);
     // a card opens on a click anywhere that isn't a control
     for (auto* comp : std::initializer_list<juce::Component*> { &title, &trackTitle, &art, &scope, &wave, &vis })
@@ -3446,11 +3581,12 @@ void DeckStrip::setCollapsed (bool c)
     for (auto* k : mixKnobs) k->setVisible (! c);
     mixKnobs[0]->setVisible (true);          // Volume stays on the compact card, so every deck can be mixed without opening it
     mixKnobs[0]->setLabelVisible (! c);
-    for (auto* k : stemKnobs) k->setVisible (! c);
-    for (auto* k : stemMutes) k->setVisible (! c);
+    for (auto* k : stemKnobs) k->setVisible (false);
+    for (auto* k : stemMutes) k->setVisible (false);
     vis.compact = c;
     vis.setLabel (c ? juce::String() : "VIS-" + juce::String (deck + 1) + "  SIGNAL MONITOR");
     setFocus (focus);   // page controls follow, and relayout
+    setScreenMode (eq.mode);
 }
 
 void DeckStrip::mouseDown (const juce::MouseEvent& e)
@@ -3463,6 +3599,16 @@ void DeckStrip::mouseDown (const juce::MouseEvent& e)
 void DeckStrip::paint (juce::Graphics& g)
 {
     Plate::paint (g);
+    if (! collapsed && eq.mode == 2)
+    {
+        const char* en[] { "", "REPEAT", "STUTTER", "CHOP", "GLITCH", "TIME" };
+        g.setFont (ck::mono (9.5f));
+        for (auto& l : fxLabelRows)
+        {
+            g.setColour (ck::orange.withAlpha (0.85f));
+            g.drawText (en[juce::jlimit (0, 5, l.page)], l.r.toFloat(), juce::Justification::centredLeft);
+        }
+    }
     if (! collapsed && ! fxTabArea.isEmpty())
     {
         // the EFFECTS group: a recessed tray with its own label, apart from the main LOOP / KIT tabs
@@ -3623,37 +3769,42 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     playBtn.setBounds (left.removeFromTop (40).withSizeKeepingCentre (104, 40));
     left.removeFromTop (4);
     stopBtn.setBounds (left.removeFromTop (26).withSizeKeepingCentre (104, 26));
+    left.removeFromTop (10);
+    mixKnobs[0]->setBounds (left.removeFromTop (84).withSizeKeepingCentre (84, 84));   // deck VOLUME, on the left
     r.removeFromLeft (14);
 
-    // right column: the VIS screen, mixer, stems
+    // right column: the screen section. Tabs above (EQ / SAMPLER / VIS + EFFECTS), the screen, its controls under it
     auto right = r.removeFromRight (340);
     r.removeFromRight (14);
     const int waveH = 204;
     const bool kitView = focus == pgKit;
-    vis.setBounds (right.removeFromTop (waveH + 6).translated (0, -3));
-    eq.setBounds (vis.getBounds());
-    eq.setVisible (true);
-    right.removeFromTop (8);
-    auto mix = right.removeFromTop (132);
-    const int mw = mix.getWidth() / 3, mh = mix.getHeight() / 2;
-    for (int k = 0; k < mixKnobs.size(); ++k)
-        mixKnobs[k]->setBounds (mix.getX() + (k % 3) * mw, mix.getY() + (k / 3) * mh, mw, mh);
-    right.removeFromTop (6);
-    stemStatus.setBounds (right.removeFromTop (14));
-    auto stemBlock = right.removeFromTop (88);
-    auto stemBtns = stemBlock.removeFromBottom (24);
-    const int sw = stemBlock.getWidth() / Params::numStems;
-    for (int st = 0; st < Params::numStems; ++st)
     {
-        stemKnobs[st]->setBounds (stemBlock.removeFromLeft (sw));
-        stemMutes[st]->setBounds (stemBtns.removeFromLeft (sw).reduced (3, 0));
+        auto st = right.removeFromTop (24);
+        const int tw = st.getWidth() / 3;
+        for (int k = 0; k < 3; ++k) scrTabs[k].setBounds (st.removeFromLeft (tw).reduced (2, 0));
     }
+    right.removeFromTop (6);
+    vis.setBounds (right.removeFromTop (waveH - 24));
+    eq.setBounds (vis.getBounds());
+    right.removeFromTop (10);
+    stemStatus.setBounds (right.removeFromBottom (14));
+    scrCtrlArea = right;
+    layoutScreenControls();
 
     // centre: the big screen, pads, the sequencer, then the effect pages
     // KIT view: a shorter screen and no pads / strip, so the breakdown rows get the room
     const int kitRowsH = KitPage::headH + bd::numRows * KitPage::rowH;
     wave.setBounds (r.removeFromTop (kitView ? juce::jmax (64, r.getHeight() - kitRowsH - 46) : waveH).reduced (2, 0));
     r.removeFromTop (kitView ? 8 : 12);
+    {
+        // KIT (top), LOOP, MORE: tall tabs down the left of everything under the waveform
+        auto vt = r.removeFromLeft (30);
+        r.removeFromLeft (6);
+        const int kh = (int) (vt.getHeight() * 0.42f), lh = (int) (vt.getHeight() * 0.38f);
+        vTabs[0]->setBounds (vt.removeFromTop (kh).reduced (0, 2));
+        vTabs[1]->setBounds (vt.removeFromTop (lh).reduced (0, 2));
+        vTabs[2]->setBounds (vt.reduced (0, 2));
+    }
     if (! kitView)
     {
         auto padRow = r.removeFromTop (36);
@@ -3663,17 +3814,14 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
         seqStrip->setBounds (r.removeFromTop (52));
         r.removeFromTop (10);
     }
-    // tab row: the main tabs LOOP and KIT, then the EFFECTS group, then MORE
-    auto tRow = r.removeFromTop (26);
-    const int mainW = juce::jmin (110, tRow.getWidth() / 7);
-    tabs[pgLoop]->setBounds (tRow.removeFromLeft (mainW).reduced (2, 0));
-    tabs[pgKit]->setBounds (tRow.removeFromLeft (mainW).reduced (2, 0));
-    moreTab.setBounds (tRow.removeFromRight (juce::jmin (80, mainW)).reduced (2, 0));
-    tRow.removeFromLeft (12); tRow.removeFromRight (12);
-    fxTabArea = tRow.expanded (0, 3);
-    tRow.removeFromLeft (58);   // the EFFECTS label
-    const int fw = tRow.getWidth() / 5;
-    for (int t = pgRepeat; t <= pgTime; ++t) tabs[t]->setBounds (tRow.removeFromLeft (fw).reduced (2, 1));
+    // stems: slide buttons (click = mute, drag = volume) where the effect tabs were
+    {
+        auto sRow = r.removeFromTop (28);
+        sRow.removeFromLeft (36);
+        const int sw = sRow.getWidth() / Params::numStems;
+        for (auto* ss : stemSlides) ss->setBounds (sRow.removeFromLeft (sw).reduced (3, 0));
+        fxTabArea = {};
+    }
     r.removeFromTop (8);
 
     pageArea = r;
@@ -3689,6 +3837,20 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
         seqClear.setBounds (head.removeFromTop (24).reduced (4, 0));
         seqGrid->setBounds (r);
     }
+    else if (focus == pgLoop)
+    {
+        helpLabel.setBounds (r.removeFromBottom (16));
+        auto row = r.withSizeKeepingCentre (r.getWidth(), juce::jmin (r.getHeight(), 96));
+        juce::Array<ParamControl*> cs;
+        for (auto* c : pageCtrls[pgLoop]) cs.add (c);
+        for (int k = 1; k < mixKnobs.size(); ++k) cs.add (mixKnobs[k]);
+        const int cw = juce::jmin (92, row.getWidth() / juce::jmax (1, cs.size()));
+        for (auto* c : cs)
+        {
+            auto cell = row.removeFromLeft (cw);
+            c->setBounds (c->isToggle() ? cell.withSizeKeepingCentre (cw - 6, 44) : cell);
+        }
+    }
     else
     {
         helpLabel.setBounds (r.removeFromBottom (16));
@@ -3701,6 +3863,89 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
             auto cell = row.withX (row.getX() + k * cw).withWidth (cw);
             pc[k]->setBounds (pc[k]->isToggle() || dynamic_cast<juce::AudioParameterChoice*> (pc[k]->param) != nullptr
                                   ? cell.withSizeKeepingCentre (cw - 6, 44) : cell);
+        }
+    }
+}
+
+void DeckStrip::setScreenMode (int m)
+{
+    m = juce::jlimit (0, 2, m);
+    eq.mode = m;
+    proc.apvts.state.setProperty ("scr" + juce::String (deck), m, nullptr);
+    const bool open = ! collapsed;
+    for (int k = 0; k < 3; ++k) { scrTabs[k].setToggleState (k == m, juce::dontSendNotification); scrTabs[k].setVisible (open); }
+    for (int k = 0; k < 2; ++k) { fxGroupTabs[k].setToggleState (k == fxGroup, juce::dontSendNotification); fxGroupTabs[k].setVisible (open && m == 2); }
+    for (auto* c : eqCtrls) c->setVisible (open && m == 0);
+    for (auto* c : eqBandBtns) c->setVisible (open && m == 0);
+    for (auto* c : smpCtrls) c->setVisible (open && m == 1);
+    smpWav.setVisible (open && m == 1);
+    for (int p = pgRepeat; p <= pgTime; ++p)
+        for (auto* c : pageCtrls[p]) c->setVisible (open && m == 2 && (fxGroup == 0 ? p <= pgChop : p >= pgGlitch));
+    eq.setVisible (open && m != 2);
+    vis.setVisible (true);
+    layoutScreenControls();
+    repaint();
+}
+
+void DeckStrip::layoutScreenControls()
+{
+    auto r = scrCtrlArea;
+    if (r.isEmpty() || collapsed) return;
+    const int m = eq.mode;
+    auto place = [] (ParamControl* pc, juce::Rectangle<int> cell)
+    {
+        pc->setBounds (pc->isToggle() || dynamic_cast<juce::AudioParameterChoice*> (pc->param) != nullptr ? cell.withSizeKeepingCentre (cell.getWidth() - 4, 26) : cell);
+    };
+    if (m == 0)
+    {
+        // EQ: switches, band 1-8 on / off, then the knobs
+        auto row = r.removeFromTop (30);
+        const int w4 = row.getWidth() / 4;
+        for (int k = 0; k < 4; ++k) place (eqCtrls[k], row.removeFromLeft (w4));
+        r.removeFromTop (4);
+        auto bands = r.removeFromTop (26);
+        const int bw = bands.getWidth() / Params::numEqBands;
+        for (auto* b : eqBandBtns) b->setBounds (bands.removeFromLeft (bw).reduced (2, 0));
+        r.removeFromTop (6);
+        auto knobs = r.removeFromTop (juce::jmin (76, r.getHeight()));
+        for (int k = 4; k < eqCtrls.size(); ++k) eqCtrls[k]->setBounds (knobs.removeFromLeft (r.getWidth() / 4));
+    }
+    else if (m == 1)
+    {
+        auto row = r.removeFromTop (30);
+        const int w3 = row.getWidth() / 3;
+        place (smpCtrls[0], row.removeFromLeft (w3 + 20));
+        place (smpCtrls[1], row.removeFromLeft (w3 - 20));
+        place (smpCtrls[2], row);
+        r.removeFromTop (6);
+        auto row2 = r.removeFromTop (juce::jmin (76, r.getHeight()));
+        const int w = row2.getWidth() / 3;
+        place (smpCtrls[3], row2.removeFromLeft (w));
+        smpCtrls[4]->setBounds (row2.removeFromLeft (w));
+        smpWav.setBounds (row2.withSizeKeepingCentre (juce::jmin (90, row2.getWidth()), 28));
+    }
+    else
+    {
+        // VIS + EFFECTS: two groups; one row per effect, its name at the left
+        auto gt = r.removeFromTop (24);
+        fxGroupTabs[0].setBounds (gt.removeFromLeft (gt.getWidth() * 3 / 5).reduced (2, 0));
+        fxGroupTabs[1].setBounds (gt.reduced (2, 0));
+        r.removeFromTop (6);
+        const int first = fxGroup == 0 ? pgRepeat : pgGlitch, last = fxGroup == 0 ? pgChop : pgTime;
+        int rows = 0;
+        for (int p = first; p <= last; ++p) rows += (pageCtrls[p].size() + 4) / 5;
+        const int rh = juce::jmin (62, r.getHeight() / juce::jmax (1, rows));
+        fxLabelRows.clear();
+        for (int p = (fxGroup == 0 ? pgChop : pgGlitch); fxGroup == 0 ? p >= pgRepeat : p <= pgTime; p += (fxGroup == 0 ? -1 : 1))
+        {
+            auto& pc = pageCtrls[p];
+            for (int k = 0; k < pc.size(); k += 5)
+            {
+                auto row = r.removeFromTop (rh);
+                if (k == 0) fxLabelRows.add ({ p, row.removeFromLeft (54) }); else row.removeFromLeft (54);
+                const int cw = row.getWidth() / 5;
+                for (int j = k; j < juce::jmin (k + 5, pc.size()); ++j) place (pc[j], row.removeFromLeft (cw));
+            }
         }
     }
 }

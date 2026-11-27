@@ -762,6 +762,32 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 kitOnly[(size_t) i].setSample (0, k, l * g); kitOnly[(size_t) i].setSample (1, k, r * g);
                 if (++kt.w >= rl) kt.w = 0;
             }
+            {
+                // LOOP <> KIT duck: the ducked part dips with the other part's level (fast attack, ~150 ms release)
+                const int mode = (int) apvts.getRawParameterValue (Params::d (i, "lkDuck"))->load();
+                if (mode > 0)
+                {
+                    const float amt = apvts.getRawParameterValue (Params::d (i, "lkDuckAmt"))->load();
+                    const float at = (float) (1.0 - std::exp (-1.0 / (0.004 * sr))), rl = (float) (1.0 - std::exp (-1.0 / (0.15 * sr)));
+                    auto& ko = kitOnly[(size_t) i];
+                    float* xL = db.getWritePointer (0); float* xR = db.getWritePointer (1);
+                    float* kL = ko.getWritePointer (0); float* kR = ko.getWritePointer (1);
+                    float e = lkEnv[i], red = 0.f;
+                    for (int k = 0; k < n; ++k)
+                    {
+                        const float lL = xL[k] - kL[k], lR = xR[k] - kR[k];
+                        const float key = mode == 1 ? juce::jmax (std::abs (kL[k]), std::abs (kR[k])) : juce::jmax (std::abs (lL), std::abs (lR));
+                        e += (key - e) * (key > e ? at : rl);
+                        red = amt * juce::jlimit (0.f, 1.f, e * 4.f);
+                        const float g = 1.f - red;
+                        if (mode == 1) { xL[k] = lL * g + kL[k]; xR[k] = lR * g + kR[k]; }
+                        else { kL[k] *= g; kR[k] *= g; xL[k] = lL + kL[k]; xR[k] = lR + kR[k]; }
+                    }
+                    lkEnv[i] = e;
+                    uiLkDuck[i].store (red);
+                }
+                else { lkEnv[i] = 0.f; uiLkDuck[i].store (0.f); }
+            }
             if (auto* pv = rankPrevAudio[(size_t) i].get(); pv != nullptr && dk.uiPlaying.load())
             { rankPrevPos[i] = pv->getNumSamples(); uiRankPreview[i].store (-1); }   // the track started: the play-through ends
             if (auto* pv = rankPrevAudio[(size_t) i].get())

@@ -216,6 +216,8 @@ private:
     bd::Biquad loopEq[Params::numDecks][Params::numEqBands];
     float loopEqKey[Params::numDecks][Params::numEqBands * 4] {};
     float loopGainSm[Params::numDecks] { 1.f, 1.f, 1.f, 1.f };
+    float lkEnv[Params::numDecks] {};
+    std::atomic<float> uiLkDuck[Params::numDecks] {};   // how far the ducked part is down now (0..1)
     std::atomic<float> *pLoopVol[Params::numDecks] {}, *pKitVol[Params::numDecks] {}, *pEq[Params::numDecks][2 + Params::numEqBands * 4] {}, *pLoopFx[Params::numDecks] {}, *pKitFx[Params::numDecks] {};
     // pickwhip duck: a deck routed into another is compressed under it, band by band (low < 200 Hz, mid, high > 2.5 kHz),
     // keyed by the target deck's own sound (before anything is routed into it)

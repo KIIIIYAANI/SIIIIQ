@@ -219,6 +219,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             fl (d (i, (bp + "Q").toRawUTF8()), bn + "Q", 0.3f, 8.f, eqBandQ[b], 1.2f);
         }
         bl (d (i, "loopFx"), p + "FX Rack On Loop", true);
+        // LOOP <> KIT duck: one part dips under the other (sidechain), by Amount
+        ch (d (i, "lkDuck"), p + "Loop / Kit Duck", juce::StringArray { "Off", "Loop under Kit", "Kit under Loop" }, 0);
+        fl (d (i, "lkDuckAmt"), p + "Loop / Kit Duck Amount", 0.f, 1.f, 0.6f);
         bl (d (i, "kitFx"), p + "FX Rack On Kit", true);
         fl (d (i, "duck"), p + "Duck Under Target", 0.f, 1.f, 0.6f);   // pickwhip: this deck is pressed under the deck it feeds (3 bands)            // Master, or into another deck's inserts
         bl (d (i, "tdist"),   p + "Time Distort", false);

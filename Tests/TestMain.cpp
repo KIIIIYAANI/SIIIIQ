@@ -1146,6 +1146,7 @@ int main (int argc, char** argv)
         if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
         rms (proc, 4);
         setParam (proc, Params::d (0, "kit"), 1.f);
+        setParam (proc, Params::d (0, "loopVol"), 0.f);   // the track keeps playing under the kit: mute it for the kit-only checks
         rms (proc, 20);
         const double kitLevel = rms (proc, 60);
         check (kitLevel > 1.0e-3, "kit plays its pattern (rms " + juce::String (kitLevel, 4) + ")");
@@ -1280,11 +1281,12 @@ int main (int argc, char** argv)
         kit.clearPattern();
         rms (proc, 400);   // let the last hits ring out (a BREAK slice is a whole bar)
         const double empty = rms (proc, 40);
-        check (empty < kitLevel * 0.1, "kit replaces the track (empty pattern rms " + juce::String (empty, 5) + ")");
-        setParam (proc, Params::d (0, "kitTrack"), 1.f);
+        check (empty < kitLevel * 0.1, "kit alone (LOOP VOL 0): an empty pattern is quiet (rms " + juce::String (empty, 5) + ")");
+        setParam (proc, Params::d (0, "loopVol"), 1.f);
+        rms (proc, 20);
         const double under = rms (proc, 40);
-        check (under > empty * 4.0 + 1.0e-4, "Track On keeps the track under the kit");
-        setParam (proc, Params::d (0, "kitTrack"), 0.f);
+        setParam (proc, Params::d (0, "loopVol"), 0.f);
+        check (under > empty * 4.0 + 1.0e-4, "the track keeps playing under the kit");
         { size_t q = 0; for (auto& r : kit.pat[0]) for (auto& st : r) st.store (saved[q++]); }
         // dice changes the part but keeps hits valid
         juce::Random rnd (7);
@@ -1568,6 +1570,7 @@ int main (int argc, char** argv)
             f.deleteFile(); proc.autosaveFile.deleteFile(); proc.autosaveFile = keepAuto;
             kit.rs[bd::kick].vol.store (1.f);
         }
+        setParam (proc, Params::d (0, "loopVol"), 1.f);
         setParam (proc, Params::d (0, "kit"), 0.f);
 
         // routing: deck 1 -> deck 2 means deck 2's mute silences deck 1; loops fall back to master
@@ -1673,7 +1676,8 @@ int main (int argc, char** argv)
                 auto src = juce::Desktop::getInstance().getMainMouseSource();
                 const float grid = 22.f + 56.f + 14.f + 80.f + 15.f + 21.f + 22.f + 21.f + 24.f;
                 const float gridW = (kp->getWidth() - 24.f - 23.f - 9 * 23.f - 4.f) - 8.f - grid;
-                auto at = [&] (int r, int k) { return juce::Point<float> (grid + (k + 0.5f) * gridW / 32.f, (float) (ui::KitPage::headH + r * ui::KitPage::rowH + ui::KitPage::rowH / 2)); };
+                juce::ignoreUnused (grid, gridW);
+                auto at = [&] (int r, int k) { return kp->cellRect (r, k).getCentre(); };
                 auto ev = [&] (juce::Point<float> p, juce::Point<float> down, juce::ModifierKeys m, bool dragged)
                 { return juce::MouseEvent (src, p, m, 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), 1, dragged); };
                 auto btn = [&] (const juce::String& t) { for (auto* ch : kp->getChildren()) if (auto* b = dynamic_cast<juce::TextButton*> (ch); b != nullptr && b->getButtonText() == t) return b; return (juce::TextButton*) nullptr; };
