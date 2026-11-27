@@ -1496,7 +1496,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
         const juce::String kitSrc = kit.sourceFile.isNotEmpty() ? kit.sourceFile : restoredKitFile[i];
         if (kitSrc.isNotEmpty())
         {
-            dx->setAttribute ("kitV", 4);
+            dx->setAttribute ("kitV", 5);
             dx->setAttribute ("kitBands", (int) kit.bands.load());
             for (int p = 0; p < bd::numPats; ++p)
             {
@@ -1644,7 +1644,8 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                 const bool v2 = ver >= 2;
                 auto rowOf = [ver] (int r)
                 {
-                    if (ver >= 4) return r;
+                    if (ver >= 5) return r;
+                    if (ver == 4) return r < 15 ? bd::rowMapV4[r] : -1;
                     if (ver == 3) return r < 14 ? bd::rowMapV3[r] : -1;
                     if (ver == 2) return r < 13 ? bd::rowMapV2[r] : -1;
                     return r < 10 ? bd::rowMapV1[r] : -1;
@@ -1730,7 +1731,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     q.chop = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[18].getFloatValue()) : 0.f;
                     q.glitch = v.size() >= 20 ? juce::jlimit (0.f, 1.f, v[19].getFloatValue()) : 0.f;
                     q.swing = v.size() >= 21 && v[20].getIntValue() != 0;
-                    q.duckSrc = v.size() >= 24 ? juce::jlimit (-1, bd::numRows - 1, v[21].getIntValue()) : -1;
+                    q.duckSrc = v.size() >= 24 ? juce::jlimit (-1, bd::numRows - 1, v[21].getIntValue() < 0 ? -1 : rowOf (v[21].getIntValue())) : -1;
                     if (q.duckSrc.load() == r) q.duckSrc = -1;
                     q.duckAmt = v.size() >= 24 ? juce::jlimit (0.f, 1.f, v[22].getFloatValue()) : 0.7f;
                     q.duckRel = v.size() >= 24 ? juce::jlimit (0.f, 1.f, v[23].getFloatValue()) : 0.35f;

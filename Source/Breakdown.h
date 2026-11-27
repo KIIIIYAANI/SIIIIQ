@@ -8,9 +8,9 @@
 namespace bd
 {
 // Rows run low to high by the frequency band each one lives in; the broadband rows (whole phrases / one-offs) last
-enum Row { sub = 0, kick, midb, bass, snare, clap, perc, notes, vox, adlib, hat, cym, uniq, fill, brk, numRows };
-inline const char* rowNames[] { "SUB BASS", "KICK", "MID BASS", "BASSLINE", "SNARE", "CLAP", "PERC", "MELODY", "VOX", "ADLIB",
-                                "HAT", "CYMBAL", "UNIQUE", "FILL", "BREAK" };
+enum Row { sub = 0, kick, midb, bass, snare, clap, perc, hat, cym, notes, uniq, vox, adlib, fill, brk, numRows };
+inline const char* rowNames[] { "SUB BASS", "KICK", "MID BASS", "BASSLINE", "SNARE", "CLAP", "PERC", "HAT", "CYMBAL",
+                                "MELODY", "UNIQUE", "VOX", "ADLIB", "FILL", "BREAK" };
 // each row's band (Hz; 0 = open). It picks which sounds belong in the row and, with BANDS on, filters how the row
 // plays (24 dB/oct), so every row is its own layer of the track
 struct RowBand { float hp, lp; };
@@ -21,18 +21,20 @@ inline const RowBand rowBand[numRows] { { 0.f, 80.f },      // SUB BASS: the pro
                                          { 150.f, 0.f },     // SNARE: body + crack
                                          { 400.f, 0.f },     // CLAP: no body, all crack
                                          { 200.f, 8000.f },  // PERC
-                                         { 250.f, 0.f },     // MELODY: above the bass
-                                         { 120.f, 0.f },     // VOX
-                                         { 150.f, 0.f },     // ADLIB
                                          { 5000.f, 0.f },    // HAT
                                          { 3000.f, 0.f },    // CYMBAL
-                                         { 0.f, 0.f }, { 0.f, 0.f }, { 0.f, 0.f } };   // UNIQUE, FILL, BREAK: open
+                                         { 250.f, 0.f },     // MELODY: above the bass
+                                         { 0.f, 0.f },       // UNIQUE: open
+                                         { 120.f, 0.f },     // VOX
+                                         { 150.f, 0.f },     // ADLIB
+                                         { 0.f, 0.f }, { 0.f, 0.f } };   // FILL, BREAK: open
 inline bool isDrumRow (int r) { return r == kick || r == snare || r == clap || r == hat || r == cym || r == perc; }
 inline bool isTonalRow (int r) { return r == sub || r == midb || r == bass || r == notes; }
-// older sessions: saved row -> row now (v1: 10 rows, v2: 13 rows, v3: 14 rows)
+// older sessions: saved row -> row now (v1: 10 rows, v2: 13 rows, v3: 14 rows, v4: 15 rows in the old order)
 inline const int rowMapV1[] { kick, snare, hat, cym, perc, fill, brk, bass, notes, vox };
 inline const int rowMapV2[] { kick, snare, hat, cym, perc, fill, brk, sub, midb, notes, vox, adlib, uniq };
 inline const int rowMapV3[] { kick, snare, hat, cym, perc, fill, brk, bass, sub, midb, notes, vox, adlib, uniq };
+inline const int rowMapV4[] { sub, kick, midb, bass, snare, clap, perc, notes, vox, adlib, hat, cym, uniq, fill, brk };
 constexpr int numPats = 4;                            // patterns A-D per kit
 constexpr int numPads = 9;                            // 3 x 3 pad mode (one bank)
 constexpr int numPadBanks = 4, numPadSlots = numPads * numPadBanks;   // banks 5 6 7 8: drums, perc, melody, bass

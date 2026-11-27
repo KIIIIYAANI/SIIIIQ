@@ -1152,10 +1152,14 @@ void RouteJack::paint (juce::Graphics& g)
 namespace
 {
 // row colours run with frequency, like a spectrum: low rows red / orange, high rows blue / violet; open rows gold / grey
-const juce::Colour kitRowCol[] { juce::Colour (0xffff3355), juce::Colour (0xffff6a3d), juce::Colour (0xffff9a2e), juce::Colour (0xffffc53d),
-                                 juce::Colour (0xffe8ff4a), juce::Colour (0xffa8ff4a), juce::Colour (0xff4affa0), juce::Colour (0xff3dfff0),
-                                 juce::Colour (0xff4ac8ff), juce::Colour (0xff4a8dff), juce::Colour (0xff8c7bff), juce::Colour (0xffc77bff),
-                                 juce::Colour (0xffffe066), juce::Colour (0xffd8dccb), juce::Colour (0xffaab4c4) };
+// SUB BASS .. CYMBAL: red -> bright yellow, one clear step per rank; MELODY / UNIQUE: blues; VOX / ADLIB: greens;
+// FILL / BREAK: greys
+const juce::Colour kitRowCol[] { juce::Colour (0xffe8202e), juce::Colour (0xffff3a2a), juce::Colour (0xffff5a26), juce::Colour (0xffff7a22),
+                                 juce::Colour (0xffff9420), juce::Colour (0xffffad1e), juce::Colour (0xffffc41e), juce::Colour (0xffffda24),
+                                 juce::Colour (0xfffff03a),
+                                 juce::Colour (0xff3f8cff), juce::Colour (0xff6fc4ff),
+                                 juce::Colour (0xff2fd463), juce::Colour (0xff9ae85a),
+                                 juce::Colour (0xffb4b8bf), juce::Colour (0xff7d838c) };
 static_assert (sizeof (kitRowCol) / sizeof (kitRowCol[0]) == bd::numRows, "one colour per kit row");
 const char* kitKnobNames[] { "VOL", "PIT", "ATK", "SUS", "LO", "MID", "HI" };
 const char* kitFxNames[] { "REV", "SIZE", "DLY", "TIME", "DRV", "CRU", "FLT", "CHOP", "GLT" };
