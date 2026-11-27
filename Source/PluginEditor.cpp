@@ -401,60 +401,127 @@ bool Waveform::getView (double& v0, double& v1) const
     return true;
 }
 
-// KIT ON: the deck's live sound scrolls right to left (now = right edge). Each column is coloured by its
-// low / mid / high energy (red = bass, green = mids, blue = highs), as the track waveform. ZOOM sets the time span.
+// KIT ON: a split scope. The kit's live sound is on the top half, the loop's on the bottom half. Each is cut along
+// its centre line, so the two centres meet at the division (a red laser line). The sound scrolls right to left
+// (now = right edge); each column is coloured by its low / mid / high energy (red = bass, green = mids,
+// blue = highs). ZOOM sets the time span. When a part comes in (after silence), it fades in through a dither.
 void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
 {
-    const auto& lv = proc.getDeck (deck).live;
+    auto& dk = proc.getDeck (deck);
     static constexpr double spanBeats[] { 16.0, 8.0, 4.0, 2.0, 1.0, 0.5 };
     const double bpm = juce::jmax (30.0, (double) proc.uiBpm.load());
-    const double rate = juce::jmax (8000.0, (double) lv.rate.load());
-    const double spanSec = spanBeats[juce::jlimit (0, 5, zoom)] * 60.0 / bpm;
-    const int chunks = juce::jlimit (8, LiveScope::size - 2, (int) (spanSec * rate / LiveScope::chunk));
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const float mid = r.getCentreY(), half = r.getHeight() * 0.47f;
     const int W = juce::jmax (1, (int) r.getWidth());
-    const int w = lv.write.load();
-    const float mid = r.getCentreY(), half = r.getHeight() * 0.46f;
     // beat lines that scroll with the sound
     {
+        const double rate = juce::jmax (8000.0, (double) dk.live.rate.load());
+        const double spanSec = spanBeats[juce::jlimit (0, 5, zoom)] * 60.0 / bpm;
+        const double chunks = juce::jlimit (8.0, (double) LiveScope::size - 2, spanSec * rate / LiveScope::chunk);
         const double chunksPerBeat = 60.0 / bpm * rate / LiveScope::chunk;
-        const double nowBeat = proc.uiBeat.load();
-        const double frac = nowBeat - std::floor (nowBeat);
+        const double frac = proc.uiBeat.load() - std::floor (proc.uiBeat.load());
         for (int k = 0; ; ++k)
         {
             const double back = (frac + k) * chunksPerBeat;
             if (back > chunks) break;
-            const float x = r.getRight() - (float) (back / chunks) * r.getWidth();
             g.setColour (juce::Colours::white.withAlpha (0.07f));
-            g.drawVerticalLine ((int) x, r.getY(), r.getBottom());
+            g.drawVerticalLine ((int) (r.getRight() - (float) (back / chunks) * r.getWidth()), r.getY(), r.getBottom());
         }
     }
-    g.setColour (juce::Colours::white.withAlpha (0.1f));
-    g.drawHorizontalLine ((int) mid, r.getX(), r.getRight());
-    for (int px = 0; px < W; ++px)
+    for (int part = 0; part < 2; ++part)   // 0 = KIT (top, grows up), 1 = LOOP (bottom, grows down)
     {
-        const int c0 = (int) ((juce::int64) px * chunks / W), c1 = juce::jmax (c0 + 1, (int) ((juce::int64) (px + 1) * chunks / W));
-        float mn = 0.f, mx = 0.f, l = 0.f, m = 0.f, h = 0.f;
-        for (int c = c0; c < c1; ++c)
+        const auto& lv = part == 0 ? dk.liveKit : dk.liveLoop;
+        const double rate = juce::jmax (8000.0, (double) lv.rate.load());
+        const double spanSec = spanBeats[juce::jlimit (0, 5, zoom)] * 60.0 / bpm;
+        const int chunks = juce::jlimit (8, LiveScope::size - 2, (int) (spanSec * rate / LiveScope::chunk));
+        const int w = lv.write.load();
+        // did the part just come in? (sound now, after at least 0.3 s of silence)
         {
-            const size_t idx = (size_t) ((w - chunks + c + LiveScope::size * 2) & (LiveScope::size - 1));
-            mn = juce::jmin (mn, lv.mn[idx]); mx = juce::jmax (mx, lv.mx[idx]);
-            l = juce::jmax (l, lv.lo[idx]); m = juce::jmax (m, lv.md[idx]); h = juce::jmax (h, lv.hi[idx]);
+            float recent = 0.f;
+            for (int c = 1; c <= 6; ++c)
+            {
+                const size_t idx = (size_t) ((w - c + LiveScope::size) & (LiveScope::size - 1));
+                recent = juce::jmax (recent, lv.mx[idx], -lv.mn[idx]);
+            }
+            if (recent < 1.0e-3f) { if (quietSince[part] < 0.0) quietSince[part] = nowMs; }
+            else
+            {
+                if (quietSince[part] >= 0.0 && nowMs - quietSince[part] > 300.0) enterMs[part] = nowMs;
+                quietSince[part] = -1.0;
+            }
         }
-        if (mx - mn < 1.0e-4f) continue;
-        const float mxv = juce::jmax (1.0e-6f, l, m, h);
-        const auto col = juce::Colour::fromFloatRGBA (0.15f + 0.85f * l / mxv, 0.15f + 0.85f * m / mxv, 0.2f + 0.8f * h / mxv, 1.f);
-        const float age = (float) px / (float) W;   // older sound (left) fades a little
-        g.setColour (col.withAlpha (0.45f + 0.55f * age));
-        const float y0 = mid - juce::jmin (1.f, mx) * half, y1 = mid - juce::jmax (-1.f, mn) * half;
-        g.drawVerticalLine ((int) r.getX() + px, y0, juce::jmax (y0 + 1.f, y1));
+        for (int px = 0; px < W; ++px)
+        {
+            const int c0 = (int) ((juce::int64) px * chunks / W), c1 = juce::jmax (c0 + 1, (int) ((juce::int64) (px + 1) * chunks / W));
+            float mn = 0.f, mx = 0.f, l = 0.f, m = 0.f, h = 0.f;
+            for (int c = c0; c < c1; ++c)
+            {
+                const size_t idx = (size_t) ((w - chunks + c + LiveScope::size * 2) & (LiveScope::size - 1));
+                mn = juce::jmin (mn, lv.mn[idx]); mx = juce::jmax (mx, lv.mx[idx]);
+                l = juce::jmax (l, lv.lo[idx]); m = juce::jmax (m, lv.md[idx]); h = juce::jmax (h, lv.hi[idx]);
+            }
+            const float amp = juce::jmin (1.f, part == 0 ? mx : -mn);
+            if (amp < 1.0e-4f) continue;
+            const float mxv = juce::jmax (1.0e-6f, l, m, h);
+            const auto col = juce::Colour::fromFloatRGBA (0.15f + 0.85f * l / mxv, 0.15f + 0.85f * m / mxv, 0.2f + 0.8f * h / mxv, 1.f);
+            const float age = (float) px / (float) W;   // older sound (left) fades a little
+            g.setColour (col.withAlpha (0.45f + 0.55f * age));
+            const float len = juce::jmax (1.f, amp * half);
+            if (part == 0) g.drawVerticalLine ((int) r.getX() + px, mid - len, mid);
+            else g.drawVerticalLine ((int) r.getX() + px, mid, mid + len);
+        }
+        // dithered fade-in: an ordered (4 x 4 Bayer) dither of the background colour covers the half, and a gradient
+        // from the right edge (where the sound enters) clears it over 0.7 s
+        const double t = (nowMs - enterMs[part]) / 700.0;
+        if (t >= 0.0 && t < 1.0)
+        {
+            static constexpr int bayer[16] { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+            const float cell = 3.f;
+            const float y0 = part == 0 ? r.getY() : mid, y1 = part == 0 ? mid : r.getBottom();
+            g.setColour (ink);
+            int cy = 0;
+            for (float y = y0; y < y1; y += cell, ++cy)
+            {
+                int cx = 0;
+                for (float x = r.getX(); x < r.getRight(); x += cell, ++cx)
+                {
+                    const float fromRight = (r.getRight() - x) / r.getWidth();      // 0 at the right edge
+                    const float reveal = (float) t * 1.6f - fromRight * 0.6f;      // the right side clears first
+                    if ((float) bayer[(cy & 3) * 4 + (cx & 3)] / 16.f >= reveal)
+                        g.fillRect (x, y, cell, cell);
+                }
+            }
+        }
+    }
+    // the red laser along the division: a soft glow, a hot core, and a bright streak that runs across once a beat
+    {
+        const juce::Colour laser (0xffff2a2a);
+        for (int k = 4; k >= 1; --k)
+        {
+            g.setColour (laser.withAlpha (0.07f * (float) (5 - k)));
+            g.fillRect (r.getX(), mid - (float) k * 1.5f, r.getWidth(), (float) k * 3.f);
+        }
+        g.setColour (laser);
+        g.fillRect (r.getX(), mid - 0.75f, r.getWidth(), 1.5f);
+        g.setColour (juce::Colour (0xffffd0c8).withAlpha (0.8f));
+        g.fillRect (r.getX(), mid - 0.25f, r.getWidth(), 0.5f);
+        const double beat = proc.uiBeat.load();
+        const float sx = r.getX() + (float) (beat - std::floor (beat)) * r.getWidth() * 1.3f - r.getWidth() * 0.15f;
+        juce::ColourGradient streak (laser.withAlpha (0.f), sx - 90.f, mid, juce::Colours::white.withAlpha (0.95f), sx, mid, false);
+        streak.addColour (0.7, laser.brighter (0.6f).withAlpha (0.7f));
+        g.setGradientFill (streak);
+        g.fillRect (sx - 90.f, mid - 1.5f, 90.f, 3.f);
+        g.setColour (juce::Colours::white.withAlpha (0.35f));
+        g.fillEllipse (sx - 4.f, mid - 4.f, 8.f, 8.f);
     }
     g.setColour (deckCol[deck]);
     g.fillRect (r.getRight() - 2.f, r.getY(), 2.f, r.getHeight());
     g.setFont (bold (9.f));
     g.setColour (juce::Colours::white.withAlpha (0.55f));
     const double sb = spanBeats[juce::jlimit (0, 5, zoom)];
-    g.drawText ("LIVE  " + (sb >= 4.0 ? juce::String ((int) (sb / 4.0)) + (sb >= 8.0 ? " BARS" : " BAR") : juce::String (sb, 1) + " BEAT" + (sb == 1.0 ? "" : "S")),
+    g.drawText ("KIT    LIVE  " + (sb >= 4.0 ? juce::String ((int) (sb / 4.0)) + (sb >= 8.0 ? " BARS" : " BAR") : juce::String (sb, 1) + " BEAT" + (sb == 1.0 ? "" : "S")),
                 r.reduced (6.f, 3.f), juce::Justification::topLeft);
+    g.drawText ("LOOP", r.reduced (6.f, 3.f), juce::Justification::bottomLeft);
 }
 
 void Waveform::paint (juce::Graphics& g)
@@ -463,7 +530,10 @@ void Waveform::paint (juce::Graphics& g)
     g.setColour (ink);
     g.fillRoundedRectangle (r, 5.f);
     auto& d = proc.getDeck (deck);
-    if (proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f)
+    const bool kitNow = proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f;
+    if (kitNow && ! wasKit) enterMs[0] = enterMs[1] = juce::Time::getMillisecondCounterHiRes();   // the split scope fades in
+    wasKit = kitNow;
+    if (kitNow)
     {
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (r.toNearestInt());

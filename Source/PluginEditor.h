@@ -100,6 +100,8 @@ private:
     const SkinState& skin;
     bool loopDrag = false;
     double dragBeat0 = 0.0, loopMoved = 0.0;
+    double enterMs[2] { -1.0e9, -1.0e9 }, quietSince[2] { 0.0, 0.0 };
+    bool wasKit = false;   // split scope: when KIT / LOOP came in
 };
 
 // Big tempo readout. Drag to change, click to type, right-click for x2 / /2.

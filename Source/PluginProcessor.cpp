@@ -801,6 +801,11 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 rankPrevPos[i] += left;
                 if (rankPrevPos[i] >= pv->getNumSamples()) uiRankPreview[i].store (-1);
             }
+            {
+                auto& ko = kitOnly[(size_t) i];
+                decks[(size_t) i]->liveKit.push (ko.getReadPointer (0), ko.getReadPointer (1), n, sr);
+                decks[(size_t) i]->liveLoop.push (db.getReadPointer (0), db.getReadPointer (1), n, sr, ko.getReadPointer (0), ko.getReadPointer (1));
+            }
         }
     }
     // each deck's own sound, before others are routed into it: the key that a routed deck ducks under

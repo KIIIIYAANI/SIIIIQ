@@ -31,7 +31,8 @@ struct LiveScope
     // audio thread only
     float lo1 = 0.f, lo2 = 0.f, hi1 = 0.f, cMn = 0.f, cMx = 0.f, sl = 0.f, sm = 0.f, sh = 0.f;
     int fill = 0;
-    void push (const float* l, const float* r, int n, double sr)
+    // subL / subR (optional): take this sound away first (the loop part = deck sound - kit sound)
+    void push (const float* l, const float* r, int n, double sr, const float* subL = nullptr, const float* subR = nullptr)
     {
         rate.store ((float) sr);
         const float aLo = (float) (1.0 - std::exp (-juce::MathConstants<double>::twoPi * 200.0 / sr));
@@ -39,7 +40,7 @@ struct LiveScope
         int w = write.load();
         for (int i = 0; i < n; ++i)
         {
-            const float x = 0.5f * (l[i] + r[i]);
+            const float x = subL != nullptr ? 0.5f * ((l[i] - subL[i]) + (r[i] - subR[i])) : 0.5f * (l[i] + r[i]);
             cMn = juce::jmin (cMn, x); cMx = juce::jmax (cMx, x);
             lo1 += (x - lo1) * aLo; lo2 += (lo1 - lo2) * aLo; hi1 += (x - hi1) * aHi;
             const float low = lo2, high = x - hi1, mid = x - low - high;
@@ -200,7 +201,8 @@ public:
     std::atomic<double> cues[Params::numCues];
     ScopeBuffer scope;
     ScopeBuffer loopScope;   // the LOOP audio after its EQ (the EQ screen's spectrum)
-    LiveScope live;   // KIT ON: the waveform shows this (the deck's sound, scrolling)
+    LiveScope live;   // the deck's whole sound, scrolling
+    LiveScope liveKit, liveLoop;   // KIT ON: the split scope (kit on the top half, loop on the bottom half)
 
     // Step sequencer (up to 32 bars). Slice lane: which slice each step plays (0 = rest, 1..32 = slice).
     // FX lanes: Stutter / Repeat / Glitch / Chop / Rev / Mash on lit steps. Runs on the master clock while the
