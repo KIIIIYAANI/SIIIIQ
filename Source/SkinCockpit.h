@@ -12,12 +12,147 @@ namespace ui
 namespace ck
 {
 // manga slate (bezels), inks and emissive colours
-const juce::Colour inkC { 0xff0a0c12 }, slate { 0xff3a4356 }, slateHi { 0xff6f7b93 }, slateLit { 0xff8a96ae }, slateLo { 0xff232a38 },
+inline juce::Colour inkC { 0xff0a0c12 }, slate { 0xff3a4356 }, slateHi { 0xff6f7b93 }, slateLit { 0xff8a96ae }, slateLo { 0xff232a38 },
     slateShade { 0xff2c3343 }, bevelLo { 0xff1d2330 }, spec { 0xffeef4ff }, screen { 0xff030406 },
     cyan { 0xff5fe3f0 }, lime { 0xffc4ff4a }, phos { 0xff8dffb0 }, red { 0xffff2f24 }, orange { 0xffff8a2a },
     pink { 0xffff6fc0 }, purple { 0xff6b3d9a }, tan { 0xffd9b98a }, green { 0xff6fbf5a }, blue { 0xff1f63b8 },
     sky { 0xff4f93c0 }, navy { 0xff101a5a }, stencil { 0xff93a4c4 }, paper { 0xffe2e9f6 },
     key { 0xff465066 }, keyEdge { 0xff7a869e };
+
+// Skinny Cream (daylight): the same drawing with a warm cream palette, long sun shadows and a sun glint on the
+// displays. The sun sits off the top-right corner of the window.
+inline bool daylight = false;
+// which way shadows fall along x: the dark skin is lit from the top-left (+1, shadows to the right); Skinny Cream
+// from the sun at the top-right (-1, shadows to the left). Every hard shadow, lit edge and glint uses this.
+inline float sx() { return daylight ? -1.f : 1.f; }
+inline juce::Colour shadowCol() { return daylight ? juce::Colour (0xff5a4026).withAlpha (0.45f) : juce::Colour (0xff000000); }
+inline void setDaylight (bool on)
+{
+    daylight = on;
+    if (on)
+    {
+        inkC = juce::Colour (0xff6a5644); slate = juce::Colour (0xfff4ecdc); slateHi = juce::Colour (0xfffffbf2); slateLit = juce::Colour (0xfffff7e8);
+        slateLo = juce::Colour (0xffdccfb6); slateShade = juce::Colour (0xffebdfc9); bevelLo = juce::Colour (0xffcdbfa5); spec = juce::Colour (0xffffffff);
+        screen = juce::Colour (0xff1d1a17); stencil = juce::Colour (0xff9c8a74); paper = juce::Colour (0xff3a2f26);
+        key = juce::Colour (0xfffbf5ea); keyEdge = juce::Colour (0xffffffff);
+    }
+    else
+    {
+        inkC = juce::Colour (0xff0a0c12); slate = juce::Colour (0xff3a4356); slateHi = juce::Colour (0xff6f7b93); slateLit = juce::Colour (0xff8a96ae);
+        slateLo = juce::Colour (0xff232a38); slateShade = juce::Colour (0xff2c3343); bevelLo = juce::Colour (0xff1d2330); spec = juce::Colour (0xffeef4ff);
+        screen = juce::Colour (0xff030406); stencil = juce::Colour (0xff93a4c4); paper = juce::Colour (0xffe2e9f6);
+        key = juce::Colour (0xff465066); keyEdge = juce::Colour (0xff7a869e);
+    }
+}
+
+// The four button colours. Every button maps its colour to the nearest of these (greys stay grey).
+inline juce::Colour four (juce::Colour c)
+{
+    if (c.getSaturation() < 0.22f || c.getAlpha() == 0) return c;
+    const float h = c.getHue() * 360.f;
+    const bool d = daylight;
+    if (h < 16.f || h >= 290.f) return juce::Colour (d ? 0xffd8402e : 0xffff3b30);   // red
+    if (h < 75.f)               return juce::Colour (d ? 0xffe3a812 : 0xffffcc29);   // yellow
+    if (h < 165.f)              return juce::Colour (d ? 0xff2f9e58 : 0xff3fd16b);   // green
+    return juce::Colour (d ? 0xff2f6ad0 : 0xff3d8bff);                                // blue
+}
+
+// Daylight: a sun glint on a display. A bright line along the top that fades leftward, and a soft diagonal
+// streak where the top-right corner catches the sun.
+inline void sunGlint (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    if (! daylight || r.isEmpty()) return;
+    juce::Graphics::ScopedSaveState ss (g);
+    g.reduceClipRegion (r.toNearestInt());
+    juce::ColourGradient top (juce::Colours::white.withAlpha (0.f), r.getX() + r.getWidth() * 0.3f, r.getY(), juce::Colours::white.withAlpha (0.75f), r.getRight(), r.getY(), false);
+    g.setGradientFill (top);
+    g.fillRect (r.getX(), r.getY(), r.getWidth(), 1.5f);
+    const float w = juce::jmin (r.getWidth() * 0.35f, 140.f), h = juce::jmin (r.getHeight() * 0.7f, 70.f);
+    juce::Path streak;
+    streak.startNewSubPath (r.getRight() - w, r.getY());
+    streak.lineTo (r.getRight() - w * 0.55f, r.getY());
+    streak.lineTo (r.getRight(), r.getY() + h * 0.55f);
+    streak.lineTo (r.getRight(), r.getY() + h);
+    streak.closeSubPath();
+    juce::ColourGradient sg (juce::Colour (0xfffff4dc).withAlpha (0.2f), r.getRight(), r.getY(), juce::Colour (0xfffff4dc).withAlpha (0.f), r.getRight() - w * 0.6f, r.getY() + h * 0.6f, false);
+    g.setGradientFill (sg);
+    g.fillPath (streak);
+    juce::ColourGradient corner (juce::Colours::white.withAlpha (0.18f), r.getRight(), r.getY(), juce::Colours::white.withAlpha (0.f), r.getRight() - 26.f, r.getY() + 20.f, true);
+    g.setGradientFill (corner);
+    g.fillRect (r.getRight() - 30.f, r.getY(), 30.f, 24.f);
+}
+
+// Daylight: long shadows. Each button, knob and box on a plate casts a shadow away from the sun (off the top-right
+// corner of the window), so a shadow's angle follows where the control sits. Pressed or lit buttons sit lower:
+// a shorter shadow.
+inline void drawLongShadows (juce::Graphics& g, juce::Component& plate)
+{
+    if (! daylight) return;
+    auto* top = plate.getTopLevelComponent();
+    const auto sun = plate.getLocalPoint (top, juce::Point<float> ((float) top->getWidth() + 200.f, -260.f));
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+    {
+        for (auto* ch : c.getChildren())
+        {
+            if (! ch->isVisible()) continue;
+            auto r = plate.getLocalArea (ch, ch->getLocalBounds()).toFloat();
+            std::vector<juce::Point<float>> pts;
+            float lenMul = 1.f;
+            bool round = false;
+            if (auto* b = dynamic_cast<juce::Button*> (ch))
+            {
+                if (b->getToggleState() || b->isDown()) lenMul = 0.35f;
+                r = r.reduced (1.f).withTrimmedRight (2.f).withTrimmedBottom (2.f);
+            }
+            else if (auto* sl = dynamic_cast<juce::Slider*> (ch))
+            {
+                if (! sl->isRotary()) { walk (*ch); continue; }
+                round = true;
+                if (sl->isMouseButtonDown()) lenMul = 0.6f;
+            }
+            else if (dynamic_cast<juce::ComboBox*> (ch) != nullptr) r = r.reduced (1.f).withTrimmedRight (2.f).withTrimmedBottom (2.f);
+            else { walk (*ch); continue; }
+            if (r.getWidth() < 4.f || r.getHeight() < 4.f) continue;
+            if (round)
+            {
+                const float rad = juce::jmin (r.getWidth(), r.getHeight()) * 0.5f - 7.f;
+                if (rad < 3.f) continue;
+                for (int k = 0; k < 16; ++k)
+                {
+                    const float a = juce::MathConstants<float>::twoPi * k / 16.f;
+                    pts.push_back ({ r.getCentreX() + std::cos (a) * rad, r.getCentreY() + std::sin (a) * rad });
+                }
+            }
+            else pts = { r.getTopLeft(), r.getTopRight(), r.getBottomRight(), r.getBottomLeft() };
+            auto dir = r.getCentre() - sun;
+            const float dl = juce::jmax (1.f, dir.getDistanceFromOrigin());
+            dir /= dl;
+            const float len = juce::jlimit (8.f, 30.f, juce::jmin (r.getHeight(), r.getWidth()) * 1.2f) * lenMul;
+            const auto off = dir * len;
+            const size_t n = pts.size();
+            for (size_t k = 0; k < n; ++k) pts.push_back (pts[k] + off);
+            // convex hull (monotone chain) of the shape and the shape moved along the shadow
+            std::sort (pts.begin(), pts.end(), [] (auto a, auto b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+            std::vector<juce::Point<float>> h (pts.size() * 2);
+            size_t m = 0;
+            auto cross = [] (juce::Point<float> o, juce::Point<float> a, juce::Point<float> b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+            for (size_t i = 0; i < pts.size(); ++i) { while (m >= 2 && cross (h[m - 2], h[m - 1], pts[i]) <= 0.f) --m; h[m++] = pts[i]; }
+            for (size_t i = pts.size() - 1, t = m + 1; i-- > 0;) { while (m >= t && cross (h[m - 2], h[m - 1], pts[i]) <= 0.f) --m; h[m++] = pts[i]; }
+            if (m < 4) continue;
+            juce::Path p;
+            p.startNewSubPath (h[0]);
+            for (size_t i = 1; i + 1 < m; ++i) p.lineTo (h[i]);
+            p.closeSubPath();
+            const auto c0 = r.getCentre();
+            juce::ColourGradient gr (juce::Colour (0xff6b4a2c).withAlpha (0.24f), c0.x, c0.y,
+                                     juce::Colour (0xff6b4a2c).withAlpha (0.f), c0.x + off.x * 1.15f + dir.x * juce::jmin (r.getWidth(), r.getHeight()) * 0.5f,
+                                     c0.y + off.y * 1.15f + dir.y * juce::jmin (r.getWidth(), r.getHeight()) * 0.5f, false);
+            g.setGradientFill (gr);
+            g.fillPath (p);
+        }
+    };
+    walk (plate);
+}
 
 inline float frac (double x) { return (float) (x - std::floor (x)); }
 inline float hash (int a, int b)
@@ -111,11 +246,11 @@ inline void screw (juce::Graphics& g, juce::Point<float> c, float r, float ang)
 {
     g.setColour (inkC); g.fillEllipse (c.x - r - 1.f, c.y - r - 1.f, (r + 1.f) * 2.f, (r + 1.f) * 2.f);
     g.setColour (slateHi); g.fillEllipse (c.x - r, c.y - r, r * 2.f, r * 2.f);
-    juce::Path sh; sh.addPieSegment (c.x - r, c.y - r, r * 2.f, r * 2.f, 0.6f, 3.7f, 0.f);
+    juce::Path sh; sh.addPieSegment (c.x - r, c.y - r, r * 2.f, r * 2.f, daylight ? -0.6f : 0.6f, daylight ? -3.7f : 3.7f, 0.f);
     g.setColour (slateLo); g.fillPath (sh);
     g.setColour (inkC);
     g.drawLine (c.x - std::cos (ang) * r * 0.75f, c.y - std::sin (ang) * r * 0.75f, c.x + std::cos (ang) * r * 0.75f, c.y + std::sin (ang) * r * 0.75f, 1.3f);
-    g.setColour (spec.withAlpha (0.9f)); g.fillEllipse (c.x - r * 0.55f, c.y - r * 0.65f, r * 0.5f, r * 0.4f);
+    g.setColour (spec.withAlpha (0.9f)); g.fillEllipse (daylight ? c.x + r * 0.05f : c.x - r * 0.55f, c.y - r * 0.65f, r * 0.5f, r * 0.4f);
 }
 
 inline juce::String code (int seed)
@@ -132,14 +267,15 @@ inline void drawScreenBezel (juce::Graphics& g, juce::Rectangle<float> scr, floa
     auto o = scr.expanded (bevel);
     g.setColour (inkC); g.fillRect (o.expanded (1.5f));
     g.setColour (bevelLo); g.fillRect (o);
-    juce::Path lit;   // picture-frame bevel: lit facets top / left
-    lit.startNewSubPath (o.getX(), o.getBottom());
-    lit.lineTo (o.getX(), o.getY()); lit.lineTo (o.getRight(), o.getY());
-    lit.lineTo (scr.getRight(), scr.getY()); lit.lineTo (scr.getX(), scr.getY()); lit.lineTo (scr.getX(), scr.getBottom());
+    auto mx = [&] (float x) { return daylight ? o.getX() + o.getRight() - x : x; };   // light from the top-right in daylight
+    juce::Path lit;   // picture-frame bevel: lit facets top / the side facing the light
+    lit.startNewSubPath (mx (o.getX()), o.getBottom());
+    lit.lineTo (mx (o.getX()), o.getY()); lit.lineTo (mx (o.getRight()), o.getY());
+    lit.lineTo (mx (scr.getRight()), scr.getY()); lit.lineTo (mx (scr.getX()), scr.getY()); lit.lineTo (mx (scr.getX()), scr.getBottom());
     lit.closeSubPath();
     g.setColour (slateHi); g.fillPath (lit);
     g.setColour (spec.withAlpha (0.7f));
-    g.drawLine (o.getX() + 3.f, o.getY() + 1.5f, o.getX() + o.getWidth() * 0.45f, o.getY() + 1.5f, 1.2f);
+    g.drawLine (mx (o.getX() + 3.f), o.getY() + 1.5f, mx (o.getX() + o.getWidth() * 0.45f), o.getY() + 1.5f, 1.2f);
     g.setColour (inkC); g.drawRect (scr.expanded (0.5f), 1.4f);
     g.setColour (screen); g.fillRect (scr);
 }
@@ -152,6 +288,7 @@ inline void renderCockpitPlate (juce::Graphics& g, juce::Rectangle<float> r, juc
     const float bw = 6.f;
     auto inR = r.reduced (bw);
     auto inner = shape (inR, 8.f);
+    auto mx = [&] (float x) { return daylight ? r.getX() + r.getRight() - x : x; };   // lit side: top-left (dark) / top-right (daylight)
     g.setColour (inkC);
     g.strokePath (outer, juce::PathStrokeType (3.f));
     g.setColour (slateLo); g.fillPath (outer);
@@ -159,9 +296,9 @@ inline void renderCockpitPlate (juce::Graphics& g, juce::Rectangle<float> r, juc
         juce::Graphics::ScopedSaveState ss (g);
         g.reduceClipRegion (outer);
         juce::Path lit;
-        lit.startNewSubPath (r.getX(), r.getBottom() + 50.f);
-        lit.lineTo (r.getX(), r.getY()); lit.lineTo (r.getRight() + 50.f, r.getY());
-        lit.lineTo (inR.getRight(), inR.getY()); lit.lineTo (inR.getX(), inR.getY()); lit.lineTo (inR.getX(), inR.getBottom());
+        lit.startNewSubPath (mx (r.getX()), r.getBottom() + 50.f);
+        lit.lineTo (mx (r.getX()), r.getY()); lit.lineTo (mx (r.getRight() + 50.f), r.getY());
+        lit.lineTo (mx (inR.getRight()), inR.getY()); lit.lineTo (mx (inR.getX()), inR.getY()); lit.lineTo (mx (inR.getX()), inR.getBottom());
         lit.closeSubPath();
         g.setColour (slateLit); g.fillPath (lit);
         juce::Path tab;   // accent stripe on the top bevel
@@ -176,12 +313,12 @@ inline void renderCockpitPlate (juce::Graphics& g, juce::Rectangle<float> r, juc
         // hard cast shadow from the bezel along the top and left (cel band with a 45 degree end)
         const float sw = juce::jmin (14.f, inR.getHeight() * 0.12f);
         juce::Path cast;
-        cast.startNewSubPath (inR.getX(), inR.getY());
-        cast.lineTo (inR.getRight(), inR.getY());
-        cast.lineTo (inR.getRight() - sw, inR.getY() + sw);
-        cast.lineTo (inR.getX() + sw, inR.getY() + sw);
-        cast.lineTo (inR.getX() + sw, inR.getBottom() - sw);
-        cast.lineTo (inR.getX(), inR.getBottom());
+        cast.startNewSubPath (mx (inR.getX()), inR.getY());
+        cast.lineTo (mx (inR.getRight()), inR.getY());
+        cast.lineTo (mx (inR.getRight() - sw), inR.getY() + sw);
+        cast.lineTo (mx (inR.getX() + sw), inR.getY() + sw);
+        cast.lineTo (mx (inR.getX() + sw), inR.getBottom() - sw);
+        cast.lineTo (mx (inR.getX()), inR.getBottom());
         cast.closeSubPath();
         g.setColour (slateShade); g.fillPath (cast);
         juce::Path sheen;   // one lighter diagonal slab
@@ -192,9 +329,9 @@ inline void renderCockpitPlate (juce::Graphics& g, juce::Rectangle<float> r, juc
             juce::Graphics::ScopedSaveState s2 (g);
             juce::Path tri;
             const float tw = juce::jmin (inR.getWidth() * 0.5f, inR.getHeight() * 1.4f);
-            tri.addTriangle (inR.getRight(), inR.getBottom() - tw * 0.65f, inR.getRight(), inR.getBottom(), inR.getRight() - tw, inR.getBottom());
+            tri.addTriangle (mx (inR.getRight()), inR.getBottom() - tw * 0.65f, mx (inR.getRight()), inR.getBottom(), mx (inR.getRight() - tw), inR.getBottom());
             g.reduceClipRegion (tri);
-            halftone (g, inR.withTrimmedLeft (inR.getWidth() - tw), 1.3f, 0.22f, 4.f);
+            halftone (g, daylight ? inR.withWidth (tw) : inR.withTrimmedLeft (inR.getWidth() - tw), 1.3f, daylight ? 0.12f : 0.22f, 4.f);
         }
         const float seamX = inR.getX() + inR.getWidth() * (0.3f + 0.4f * hash (seed, 2));
         g.setColour (inkC.withAlpha (0.55f)); g.drawVerticalLine ((int) seamX, inR.getY() + sw, inR.getBottom());
@@ -203,8 +340,8 @@ inline void renderCockpitPlate (juce::Graphics& g, juce::Rectangle<float> r, juc
     g.setColour (inkC); g.strokePath (inner, juce::PathStrokeType (1.6f));
     g.setColour (inkC); g.strokePath (outer, juce::PathStrokeType (2.4f));
     g.setColour (spec.withAlpha (0.85f));   // specular glints on the lit bevel
-    g.drawLine (r.getX() + 104.f, r.getY() + 2.f, r.getX() + juce::jmax (140.f, r.getWidth() * 0.32f), r.getY() + 2.f, 1.3f);
-    g.drawLine (r.getX() + 2.f, r.getY() + 22.f, r.getX() + 2.f, r.getY() + juce::jmin (r.getHeight() * 0.4f, 70.f), 1.1f);
+    g.drawLine (mx (r.getX() + 104.f), r.getY() + 2.f, mx (r.getX() + juce::jmax (140.f, r.getWidth() * 0.32f)), r.getY() + 2.f, 1.3f);
+    g.drawLine (mx (r.getX() + 2.f), r.getY() + 22.f, mx (r.getX() + 2.f), r.getY() + juce::jmin (r.getHeight() * 0.4f, 70.f), 1.1f);
     screw (g, { r.getRight() - 4.f, r.getY() + 4.f }, 2.4f, 0.4f + seed);
     screw (g, { r.getX() + 4.f, r.getBottom() - 4.f }, 2.4f, 1.3f + seed);
     g.setColour (stencil.withAlpha (0.75f));
@@ -632,6 +769,24 @@ private:
 inline void drawCockpitBackground (juce::Graphics& g, juce::Rectangle<float> r, const SkinState& s)
 {
     using namespace ck;
+    if (daylight)
+    {
+        // rising daylight: warm cream, a sunrise glow from the top-right corner, faint long light bands
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xfffbf3e3), r.getRight(), r.getY(), juce::Colour (0xffe6d5b8), r.getX(), r.getBottom(), false));
+        g.fillRect (r);
+        juce::ColourGradient sunG (juce::Colour (0xffffe6b0).withAlpha (0.55f), r.getRight(), r.getY(), juce::Colour (0xffffe6b0).withAlpha (0.f),
+                                   r.getRight() - r.getWidth() * 0.55f, r.getY() + r.getHeight() * 0.5f, true);
+        g.setGradientFill (sunG); g.fillRect (r);
+        for (int i = 0; i < 5; ++i)
+        {
+            juce::Path band;
+            const float x0 = r.getRight() - r.getWidth() * (0.15f + 0.17f * i);
+            band.addQuadrilateral (x0, r.getY(), x0 + 40.f + 12.f * i, r.getY(), x0 - r.getHeight() * 0.9f + 40.f + 12.f * i, r.getBottom(), x0 - r.getHeight() * 0.9f, r.getBottom());
+            g.setColour (juce::Colours::white.withAlpha (0.05f + 0.015f * (float) std::sin ((float) s.time * 0.2f + i)));
+            g.fillPath (band);
+        }
+        return;
+    }
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff141a28), r.getCentreX(), r.getY(), juce::Colour (0xff05070c), r.getCentreX(), r.getBottom(), false));
     g.fillRect (r);
     g.setColour (cyan.withAlpha (0.06f));
@@ -645,10 +800,22 @@ inline void drawCockpitBackground (juce::Graphics& g, juce::Rectangle<float> r, 
 inline void drawCockpitOverlay (juce::Graphics& g, juce::Rectangle<float> r, const SkinState& s)
 {
     using namespace ck;
+    if (daylight)
+    {
+        // warm morning haze from the sun corner, a light warm vignette on the far (bottom-left) corner
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffefc8).withAlpha (0.10f), r.getRight(), r.getY(), juce::Colours::transparentWhite,
+                                                 r.getRight() - r.getWidth() * 0.6f, r.getY() + r.getHeight() * 0.6f, true));
+        g.fillRect (r);
+        juce::ColourGradient vg (juce::Colours::transparentBlack, r.getRight(), r.getY(), juce::Colour (0xff5a3d22).withAlpha (0.10f), r.getX(), r.getBottom(), true);
+        g.setGradientFill (vg); g.fillRect (r);
+    }
+    else
+    {
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xffbfe8ff).withAlpha (0.06f), r.getCentreX(), r.getY(), juce::Colours::transparentWhite, r.getCentreX(), r.getY() + r.getHeight() * 0.45f, false));
     g.fillRect (r);
     juce::ColourGradient vg (juce::Colours::transparentBlack, r.getCentreX(), r.getCentreY(), juce::Colours::black.withAlpha (0.3f), r.getX(), r.getY(), true);
     g.setGradientFill (vg); g.fillRect (r);
+    }
     for (auto& pg : s.pings)
     {
         const float life = 1.f - pg.age / 0.9f;
@@ -671,17 +838,18 @@ inline void drawCockpitKnob (juce::Graphics& g, juce::Point<float> c, float ar, 
     g.setColour (inkC); g.strokePath (track, juce::PathStrokeType (4.f));
     if (ang > a0 + 0.01f) glowStroke (g, v, accent, 2.4f, 1.f);
     const float fr = ar - 4.f;
-    g.setColour (inkC.withAlpha (0.7f)); g.fillEllipse (c.x - fr + 1.5f, c.y - fr + 2.5f, fr * 2.f, fr * 2.f);
+    g.setColour (daylight ? shadowCol() : inkC.withAlpha (0.7f)); g.fillEllipse (c.x - fr + 1.5f * sx(), c.y - fr + 2.5f, fr * 2.f, fr * 2.f);
     g.setColour (inkC); g.fillEllipse (c.x - fr - 1.2f, c.y - fr - 1.2f, fr * 2.f + 2.4f, fr * 2.f + 2.4f);
     g.setColour (slateLo); g.fillEllipse (c.x - fr, c.y - fr, fr * 2.f, fr * 2.f);
     {
         juce::Graphics::ScopedSaveState ss (g);
         juce::Path disc; disc.addEllipse (c.x - fr, c.y - fr, fr * 2.f, fr * 2.f);
         g.reduceClipRegion (disc);
+        const float k = sx();   // the lit half faces the light
         juce::Path lit;   // lit half: hard diagonal terminator
-        lit.addTriangle (c.x - fr * 2.f, c.y - fr * 2.f, c.x + fr * 1.4f, c.y - fr * 2.f, c.x - fr * 2.f, c.y + fr * 1.4f);
+        lit.addTriangle (c.x - k * fr * 2.f, c.y - fr * 2.f, c.x + k * fr * 1.4f, c.y - fr * 2.f, c.x - k * fr * 2.f, c.y + fr * 1.4f);
         g.setColour (slateHi); g.fillPath (lit);
-        juce::Path mid; mid.addTriangle (c.x + fr * 1.4f, c.y - fr * 2.f, c.x - fr * 2.f, c.y + fr * 1.4f, c.x + fr * 0.5f, c.y + fr * 0.5f);
+        juce::Path mid; mid.addTriangle (c.x + k * fr * 1.4f, c.y - fr * 2.f, c.x - k * fr * 2.f, c.y + fr * 1.4f, c.x + k * fr * 0.5f, c.y + fr * 0.5f);
         g.setColour (slate); g.fillPath (mid);
     }
     const float cr = fr * 0.58f;
@@ -691,10 +859,10 @@ inline void drawCockpitKnob (juce::Graphics& g, juce::Point<float> c, float ar, 
     g.setColour (inkC); g.fillEllipse (c.x - cr - 1.f, c.y - cr - 1.f, cr * 2.f + 2.f, cr * 2.f + 2.f);
     g.setColour (screen); g.fillEllipse (c.x - cr, c.y - cr, cr * 2.f, cr * 2.f);
     g.setColour (slateLit.withAlpha (0.6f));
-    juce::Path lip; lip.addCentredArc (c.x, c.y, cr + 0.5f, cr + 0.5f, 0, juce::MathConstants<float>::pi * 0.25f, juce::MathConstants<float>::pi * 1.25f, true);
+    juce::Path lip; lip.addCentredArc (c.x, c.y, cr + 0.5f, cr + 0.5f, 0, juce::MathConstants<float>::pi * (daylight ? 0.75f : 0.25f), juce::MathConstants<float>::pi * (daylight ? 1.75f : 1.25f), true);
     g.strokePath (lip, juce::PathStrokeType (1.f));
     g.setColour (spec.withAlpha (0.95f));
-    g.fillEllipse (c.x - fr * 0.78f, c.y - fr * 0.78f, fr * 0.26f, fr * 0.2f);
+    g.fillEllipse (daylight ? c.x + fr * 0.52f : c.x - fr * 0.78f, c.y - fr * 0.78f, fr * 0.26f, fr * 0.2f);
     if (cr < 6.f) return;
     g.setColour (phos);
     g.setFont (mono (juce::jlimit (7.f, 11.f, cr * 0.62f)));
@@ -705,10 +873,11 @@ inline void drawCockpitKnob (juce::Graphics& g, juce::Point<float> c, float ar, 
 inline void drawCockpitKey (juce::Graphics& g, juce::Rectangle<float> r, juce::Colour c, bool on, bool over, bool down)
 {
     using namespace ck;
+    c = four (c);
     if (down) r.translate (0.f, 1.f);
     auto p = shape (r, 4.f);
-    g.setColour (inkC);
-    if (! down) g.fillPath (shape (r.translated (1.f, 2.f), 4.f));
+    g.setColour (daylight ? shadowCol() : inkC);
+    if (! down) g.fillPath (shape (r.translated (sx(), 2.f), 4.f));
     if (on) glowRect (g, r, c, 1.2f);
     g.setColour (inkC); g.strokePath (p, juce::PathStrokeType (2.2f));
     {
@@ -730,7 +899,9 @@ inline void drawCockpitKey (juce::Graphics& g, juce::Rectangle<float> r, juce::C
             g.setColour (over ? key.brighter (0.12f) : key); g.fillRect (r);
             g.setColour (down ? slateLo : keyEdge); g.fillRect (r.withHeight (3.f));
             g.setColour (down ? keyEdge : slateLo); g.fillRect (r.withTop (r.getBottom() - 4.f));
-            g.setColour (spec.withAlpha (0.8f)); g.drawLine (r.getX() + 5.f, r.getY() + 1.f, r.getX() + juce::jmin (r.getWidth() * 0.35f, 20.f), r.getY() + 1.f, 1.f);
+            g.setColour (spec.withAlpha (0.8f));
+            if (daylight) g.drawLine (r.getRight() - 5.f, r.getY() + 1.f, r.getRight() - juce::jmin (r.getWidth() * 0.35f, 20.f), r.getY() + 1.f, 1.f);
+            else g.drawLine (r.getX() + 5.f, r.getY() + 1.f, r.getX() + juce::jmin (r.getWidth() * 0.35f, 20.f), r.getY() + 1.f, 1.f);
         }
     }
     g.setColour (inkC); g.strokePath (p, juce::PathStrokeType (1.4f));

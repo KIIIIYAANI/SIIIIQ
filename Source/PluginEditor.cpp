@@ -353,8 +353,8 @@ void ArtView::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (1.f).withTrimmedRight (2.f).withTrimmedBottom (2.f);
     auto s = proc.getDeck (deck).getSampleForGui();
-    g.setColour (ink);
-    g.fillRoundedRectangle (r.translated (2.5f, 2.5f), 6.f);
+    g.setColour (ck::daylight ? ck::shadowCol() : ink);
+    g.fillRoundedRectangle (r.translated (2.5f * ck::sx(), 2.5f), 6.f);
     {
         juce::Graphics::ScopedSaveState ss (g);
         juce::Path clip;
@@ -377,7 +377,7 @@ void ArtView::paint (juce::Graphics& g)
             }
             g.setColour (ink);
             g.setFont (bold (36.f));
-            g.drawText (juce::String (deck + 1), r.translated (2.f, 2.f), juce::Justification::centred);
+            g.drawText (juce::String (deck + 1), r.translated (2.f * ck::sx(), 2.f), juce::Justification::centred);
             g.setColour (juce::Colours::white);
             g.drawText (juce::String (deck + 1), r, juce::Justification::centred);
         }
@@ -886,8 +886,8 @@ void BigBpm::setBpm (double v)
 void BigBpm::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat().reduced (1.f).withTrimmedRight (2.f).withTrimmedBottom (2.f);
-    g.setColour (ink);
-    g.fillRoundedRectangle (r.translated (2.f, 2.f), 5.f);
+    g.setColour (ck::daylight ? ck::shadowCol() : ink);
+    g.fillRoundedRectangle (r.translated (2.f * ck::sx(), 2.f), 5.f);
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xff0b1210), r.getX(), r.getY(), juce::Colour (0xff050807), r.getX(), r.getBottom(), false));
     g.fillRoundedRectangle (r, 5.f);
     // LCD scanlines
@@ -923,7 +923,7 @@ void BigBpm::paint (juce::Graphics& g)
     const bool native = deck >= 0 && proc.getDeck (deck).getSampleForGui() != nullptr;
     if (native) g.setColour (juce::Colour (0xff59605e).withAlpha (0.55f));
     g.drawText (native ? juce::String (proc.apvts.getRawParameterValue (Params::d (deck, "sbpm"))->load(), 1) : juce::String ("888.8"),
-                numArea.translated (2.f, 3.f), juce::Justification::centred);
+                numArea.translated (2.f * ck::sx(), 3.f), juce::Justification::centred);
     g.setColour (numCol);
     g.drawText (juce::String (shown, 1), numArea, juce::Justification::centred);
     g.setFont (bold (8.5f));
@@ -1119,9 +1119,9 @@ void CuePad::paint (juce::Graphics& g)
             return;
         }
     }
-    g.setColour (ink);
-    g.fillRoundedRectangle (r.translated (down ? 1.f : 2.5f, down ? 1.f : 2.5f), 4.f);
-    if (down) r.translate (1.5f, 1.5f);
+    g.setColour (ck::daylight ? ck::shadowCol() : ink);
+    g.fillRoundedRectangle (r.translated ((down ? 1.f : 2.5f) * ck::sx(), down ? 1.f : 2.5f), 4.f);
+    if (down) r.translate (1.5f * ck::sx(), 1.5f);
     auto c = set ? deckCol[deck] : panel2;
     if (down) c = c.brighter (0.5f);
     g.setGradientFill (juce::ColourGradient (c.brighter (0.2f), r.getX(), r.getY(), c.darker (0.3f), r.getX(), r.getBottom(), false));
@@ -4864,33 +4864,63 @@ void SquashUnit::paintOverChildren (juce::Graphics& g)
 
 void TopPlate::paintOverChildren (juce::Graphics& g)
 {
-    // Manga title: inked, offset shadow, hologram fill
-    const float x = 24.f, y = 46.f;
-    juce::GlyphArrangement ga;
-    ga.addLineOfText (bold (33.f), "STEM SIIQ", x, y);
+    // SIIIIQ logo, built from bars: one S, four I bars, a Q with a tail. Cyber City (dark) = shining chrome with a
+    // glint that sweeps across; Skinny Cream (daylight) = debossed into the plate.
     juce::Path p;
-    ga.createPath (p);
-    p.applyTransform (juce::AffineTransform::shear (-0.18f, 0.f).translated (8.f, 0.f));
-    g.setColour (ink);
-    g.fillPath (p, juce::AffineTransform::translation (4.f, 4.f));
-    g.strokePath (p, juce::PathStrokeType (6.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    {
+        const float x0 = 30.f, y0 = 18.f, H = 30.f, t = 5.5f, gap = 4.f;
+        float x = x0;
+        auto bar = [&p] (float x, float y, float w, float h) { p.addRectangle (x, y, w, h); };
+        const float sw = 21.f;   // S
+        bar (x, y0, sw, t); bar (x, y0 + (H - t) * 0.5f, sw, t); bar (x, y0 + H - t, sw, t);
+        bar (x, y0, t, (H + t) * 0.5f); bar (x + sw - t, y0 + (H - t) * 0.5f, t, (H + t) * 0.5f);
+        x += sw + gap + 1.f;
+        for (int i = 0; i < 4; ++i) { bar (x, y0, t, H); x += t + gap; }   // IIII
+        x += 1.f;
+        const float qw = 24.f;   // Q
+        bar (x, y0, qw, t); bar (x, y0 + H - t, qw, t); bar (x, y0, t, H); bar (x + qw - t, y0, t, H);
+        juce::Path tail;
+        tail.addRectangle (-t * 0.5f, -1.f, t, 14.f);
+        tail.applyTransform (juce::AffineTransform::rotation (-0.75f).translated (x + qw - 7.f, y0 + H - 7.f));
+        p.addPath (tail);
+        p.applyTransform (juce::AffineTransform::shear (-0.12f, 0.f).translated (4.f, 0.f));
+    }
     auto pb = p.getBounds();
     const float t = (float) skin.time;
-    juce::ColourGradient gr (juce::Colours::white, pb.getX(), pb.getY(), juce::Colours::white, pb.getRight(), pb.getBottom(), false);
-    gr.clearColours();
-    for (int k = 0; k <= 6; ++k)
+    if (ck::daylight)
     {
-        juce::Colour c = juce::Colours::white;
-        if (skin.skin == cockpit)        c = k % 3 == 0 ? ck::cyan : (k % 3 == 1 ? ck::paper : ck::lime);
-        else if (skin.skin == rainbro)   c = juce::Colour::fromHSV (std::fmod (k / 6.f + t * 0.15f + skin.holoX * 0.3f, 1.f), 0.85f, 1.f, 1.f);
-        else if (skin.skin == sewerpunx) c = juce::Colour (0xff8cff2e).interpolatedWith (juce::Colour (0xffb08a3a), 0.5f + 0.5f * std::sin (k * 1.3f + t * 0.7f));
-        else if (skin.skin == forest)  c = juce::Colour (0xffd8dccb).interpolatedWith (juce::Colour (0xff9fc46a), 0.5f + 0.5f * std::sin (k * 1.1f + t * 0.5f));
-        else if (skin.skin == gonzo)   c = juce::Colours::white;
-        else if (skin.shimmer())         c = juce::Colour::fromHSV (std::fmod (k / 6.f * 0.7f + t * 0.06f + skin.holoX * 0.3f, 1.f), 0.45f, 1.f, 1.f);
-        gr.addColour (k / 6.0, c);
+        g.setColour (juce::Colours::white.withAlpha (0.9f));            // lit lower-left lip (the sun is top-right)
+        g.fillPath (p, juce::AffineTransform::translation (-1.2f, 1.2f));
+        g.setColour (juce::Colour (0xff8c7558));                         // the cut wall in shade
+        g.fillPath (p);
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (p);
+        g.setColour (juce::Colour (0xffe2d3b8));                         // the recessed floor
+        g.fillPath (p, juce::AffineTransform::translation (-1.8f, 2.f));
     }
-    g.setGradientFill (gr);
-    g.fillPath (p);
+    else
+    {
+        g.setColour (ink);
+        g.fillPath (p, juce::AffineTransform::translation (3.f, 3.f));
+        g.strokePath (p, juce::PathStrokeType (4.f, juce::PathStrokeType::mitered));
+        // chrome: sky on top, a hard dark horizon, bright ground below
+        juce::ColourGradient cg (juce::Colour (0xfff4f8ff), 0.f, pb.getY(), juce::Colour (0xffb8c2d4), 0.f, pb.getBottom(), false);
+        cg.addColour (0.42, juce::Colour (0xffdfe6f2));
+        cg.addColour (0.5, juce::Colour (0xff3c4458));
+        cg.addColour (0.56, juce::Colour (0xff6c778e));
+        cg.addColour (0.8, juce::Colour (0xffeef2fa));
+        g.setGradientFill (cg);
+        g.fillPath (p);
+        juce::Graphics::ScopedSaveState ss (g);
+        g.reduceClipRegion (p);
+        const float gx = pb.getX() - 40.f + std::fmod (t * 60.f, pb.getWidth() + 160.f);   // the glint
+        juce::Path shine;
+        shine.addQuadrilateral (gx, pb.getY() - 2.f, gx + 14.f, pb.getY() - 2.f, gx - 6.f, pb.getBottom() + 2.f, gx - 20.f, pb.getBottom() + 2.f);
+        g.setColour (juce::Colours::white.withAlpha (0.75f));
+        g.fillPath (shine);
+        g.setColour (ck::cyan.withAlpha (0.25f));
+        g.fillRect (pb.getX(), pb.getY(), pb.getWidth(), 1.f);
+    }
 
     // beat lights + tempo
     const double beat = proc.uiBeat.load();
@@ -4898,8 +4928,8 @@ void TopPlate::paintOverChildren (juce::Graphics& g)
     for (int i = 0; i < 4; ++i)
     {
         auto e = juce::Rectangle<float> (34.f + i * 18.f, 68.f, 12.f, 12.f);
-        g.setColour (ink);
-        g.fillEllipse (e.translated (1.5f, 1.5f));
+        g.setColour (ck::daylight ? ck::shadowCol() : ink);
+        g.fillEllipse (e.translated (1.5f * ck::sx(), 1.5f));
         g.setColour (i == b ? (i == 0 ? rec : learn) : panel2);
         g.fillEllipse (e);
         g.setColour (ink);
@@ -4908,12 +4938,12 @@ void TopPlate::paintOverChildren (juce::Graphics& g)
     g.setColour (dim);
     g.setFont (bold (12.f));
 
-    // "DON!" onomatopoeia when the sub hits
+    // "RA-MA!" (katakana) when the sub hits
     if (skin.sfx > 0.02f && skin.tremor)
     {
         const float a = skin.sfx;
         juce::GlyphArrangement sfx;
-        sfx.addLineOfText (bold (26.f), juce::String::fromUTF8 ("\xe3\x83\x89\xe3\x83\xb3!"), 0, 0);
+        sfx.addLineOfText (bold (26.f), juce::String::fromUTF8 ("\xe3\x83\xa9\xe3\x83\xbc\xe3\x83\x9e!"), 0, 0);
         juce::Path sp;
         sfx.createPath (sp);
         sp.applyTransform (juce::AffineTransform::rotation (-0.2f).scaled (0.85f + 0.3f * a).translated (118.f, 80.f));
@@ -4940,7 +4970,25 @@ static juce::Rectangle<float> plateBodyInBoard (Plate& p)
 void Board::paintOverChildren (juce::Graphics& g)
 {
     const auto all = getLocalBounds().toFloat();
-    if (skin.skin == cockpit) { drawCockpitOverlay (g, all, skin); if (overlay) overlay (g); return; }
+    if (skin.skin == cockpit)
+    {
+        if (ck::daylight)   // the sun glint on every display
+        {
+            std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+            {
+                for (auto* ch : c.getChildren())
+                {
+                    if (! ch->isVisible()) continue;
+                    if (dynamic_cast<Waveform*> (ch) || dynamic_cast<EqScreen*> (ch) || dynamic_cast<Scope*> (ch) || dynamic_cast<BigBpm*> (ch)
+                        || dynamic_cast<ArtView*> (ch))
+                        ck::sunGlint (g, getLocalArea (ch, ch->getLocalBounds()).toFloat());
+                    else walk (*ch);
+                }
+            };
+            walk (*this);
+        }
+        drawCockpitOverlay (g, all, skin); if (overlay) overlay (g); return;
+    }
     if (skin.skin == rainbro)
     {
         drawRainbroOverlay (g, all, skin);
@@ -5794,6 +5842,13 @@ void MeltdeckEditor::showFilesMenu()
                           status.setText (h > 0 ? "Stems auto-delete " + juce::String (h) + " h after they're made" : juce::String ("Stems are kept"), juce::dontSendNotification);
                       });
     m.addItem ("User Manual", [] { openManual(); });
+    {
+        juce::PopupMenu sk;
+        const bool day = (bool) proc.apvts.state.getProperty ("daylight", false);
+        sk.addItem ("Cyber City (dark)", true, ! day, [this] { proc.apvts.state.setProperty ("daylight", false, nullptr); applySkin(); });
+        sk.addItem ("Skinny Cream (daylight)", true, day, [this] { proc.apvts.state.setProperty ("daylight", true, nullptr); applySkin(); });
+        m.addSubMenu ("Skin", sk);
+    }
     m.addItem ("Matrix admin (every setting)", [this]
     {
         juce::DialogWindow::LaunchOptions lo;
@@ -6056,6 +6111,7 @@ void MeltdeckEditor::trackActivity (float dt)
 // Colours, label ink and transforms for the current skin (Gonzo needs dark text on its light paper)
 void MeltdeckEditor::applySkin()
 {
+    ck::setDaylight ((bool) proc.apvts.state.getProperty ("daylight", false));
     lnf.applySkin (skin.skin);
     const bool light = skin.lightUi();
     std::function<void (juce::Component&)> walk = [&] (juce::Component& c)

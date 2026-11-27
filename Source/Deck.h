@@ -125,6 +125,10 @@ public:
 
     // Audio thread
     void render (juce::AudioBuffer<float>& out, int numSamples, const BeatContext& ctx);
+    // the track's own clock, for its kit (audio thread): beats per output sample and the beat the playhead is on.
+    // The kit runs on this, so loop and kit stay together whatever the deck's SYNC, pitch or stretch does.
+    bool kitClockOk = false;
+    double kitClockBps = 0.0, kitClockBeat = 0.0;
     void cueDown (int cue, const BeatContext& ctx);
     void cueUp (int cue);
     void clearCue (int cue);

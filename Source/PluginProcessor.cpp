@@ -706,7 +706,27 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
         auto& kt = kitTaps[(size_t) i];
         kt.tmp.clear (0, n);
-        kit.render (kt.tmp, n, ctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * pKitVol[i]->load(), pPanD[i]->load());
+        // the kit runs on its track's clock (tempo and beat phase), not the master's, so the loop and the kit are
+        // always together: with SYNC on the track is on the master anyway; with SYNC off the kit follows the track
+        BeatContext kctx = ctx;
+        if (dk.kitClockOk && dk.kitClockBps > 0.0)
+        {
+            const double bps = dk.kitClockBps;
+            if (! kitClockInit[i]) { kitBeat[i] = dk.kitClockBeat; kitClockInit[i] = true; }
+            // stay on the track's beat phase (within a bar): small drift is pulled in, a jump (seek, loop) snaps
+            const double want = dk.kitClockBeat - std::floor (dk.kitClockBeat / 4.0) * 4.0;
+            const double have = kitBeat[i] - std::floor (kitBeat[i] / 4.0) * 4.0;
+            double diff = want - have;
+            if (diff > 2.0) diff -= 4.0; else if (diff < -2.0) diff += 4.0;
+            if (std::abs (diff) > 0.2) kitBeat[i] += diff; else kitBeat[i] += diff * 0.1;
+            kctx.beatPos = kitBeat[i];
+            kctx.beatsPerSample = bps;
+            kctx.bpm = bps * 60.0 * sr;
+            kitBeat[i] += bps * n;
+        }
+        else kitClockInit[i] = false;
+        uiKitBpm[i].store ((float) kctx.bpm);
+        kit.render (kt.tmp, n, kctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * pKitVol[i]->load(), pPanD[i]->load());
         kitOnly[(size_t) i].clear (0, n);
         {
             // two histories: what the kit played (dry) and what you heard (heard). A first pass reads the dry

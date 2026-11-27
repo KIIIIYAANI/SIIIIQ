@@ -1173,6 +1173,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     if (! sl.isLocked() || sample == nullptr || sample->length() < 4)
     {
         uiPlaying = false;
+        kitClockOk = false;
         return;
     }
 
@@ -1189,6 +1190,9 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     const double dir = pRev->load() > 0.5f ? -1.0 : 1.0;
     const bool wrap = pWrap->load() > 0.5f || pKitOn->load() > 0.5f;   // KIT ON: the track always loops (the kit keeps its clock)
     const double headSpeed = srcRatio * tempoRatio * (keylock ? 1.0 : pitchRatio);
+    kitClockOk = spbLocal > 1.0;
+    kitClockBps = kitClockOk ? headSpeed / spbLocal : 0.0;
+    kitClockBeat = kitClockOk ? g.beat (main.pos) : 0.0;
 
     bool allUnity = true;
     for (int s = 0; s < Params::numStems; ++s)

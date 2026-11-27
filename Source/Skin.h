@@ -8,10 +8,10 @@ namespace ui
 {
 const juce::Colour bg { 0xff0d0e12 }, plate1 { 0xff2c3039 }, plate2 { 0xff16181e }, panel2 { 0xff2a2e37 },
     text { 0xffeef0f6 }, dim { 0xff9096a4 }, ink { 0xff000000 };
-const juce::Colour deckCol[] { juce::Colour (0xffff4f9a), juce::Colour (0xff35d6ff), juce::Colour (0xffb98cff), juce::Colour (0xffffe14a) };
+const juce::Colour deckCol[] { juce::Colour (0xffff3b30), juce::Colour (0xff3d8bff), juce::Colour (0xff3fd16b), juce::Colour (0xffffcc29) };   // red, blue, green, yellow
 const juce::Colour learn { 0xffffd84a }, rec { 0xffff3b3b }, fxCol { 0xffff9a3c };
 // Stem colours follow the frequency scale: bass red -> drums amber -> vocals GREEN -> music blue
-const juce::Colour stemCol[] { juce::Colour (0xff39ff7a), juce::Colour (0xffffb22e), juce::Colour (0xffff3d4d), juce::Colour (0xff4a8dff) };
+const juce::Colour stemCol[] { juce::Colour (0xff39ff7a), juce::Colour (0xffffcc29), juce::Colour (0xffff3d4d), juce::Colour (0xff4a8dff) };
 
 // Values are saved in the session, so new skins are appended (inkPlain keeps its old number).
 // Cockpit is the UI; the other skins are archived (kept in code, not selectable) for later.
@@ -57,7 +57,7 @@ struct SkinState
     bool tremor = true;
     double time = 0.0;
     float shake = 0.f;     // current tremor amount 0..1
-    float sfx = 0.f;       // manga "DON!" flash 0..1
+    float sfx = 0.f;       // manga "RA-MA!" flash 0..1
     float holoX = 0.5f;    // mouse-driven tilt of the hologram
     FxLook deck[4], unit[7], top;   // per-deck / per-FX-unit / top plate: effect intensities + control activity
     std::vector<Ping> pings;
@@ -173,11 +173,12 @@ public:
     void paint (juce::Graphics& g) override
     {
         const float scale = 2.f;
-        if (cache.getWidth() != (int) (getWidth() * scale) || cache.getHeight() != (int) (getHeight() * scale) || cachedSkin != skin.skin)
+        if (cache.getWidth() != (int) (getWidth() * scale) || cache.getHeight() != (int) (getHeight() * scale) || cachedSkin != skin.skin + (ck::daylight ? 100 : 0))
             renderCache (scale);
         if (skin.skin == cockpit)
         {
             g.drawImage (cache, getLocalBounds().toFloat());
+            ck::drawLongShadows (g, *this);
             drawCockpitLamps (g, body(), look, skin);
             return;
         }
@@ -242,14 +243,14 @@ private:
 
     void renderCache (float scale)
     {
-        cachedSkin = skin.skin;
+        cachedSkin = skin.skin + (ck::daylight ? 100 : 0);
         cache = juce::Image (juce::Image::ARGB, juce::jmax (1, (int) (getWidth() * scale)), juce::jmax (1, (int) (getHeight() * scale)), true);
         juce::Graphics g (cache);
         g.addTransform (juce::AffineTransform::scale (scale));
         auto r = body();
         {   // soft contact shadow: the plate sits on the case instead of floating on a flat ink offset
-            juce::Path sp; sp.addRoundedRectangle (r.translated (1.5f, 3.f), 8.f);
-            juce::DropShadow (juce::Colours::black.withAlpha (skin.skin == gonzo ? 0.28f : 0.7f), 7, {}).drawForPath (g, sp);
+            juce::Path sp; sp.addRoundedRectangle (r.translated (1.5f * ck::sx(), 3.f), 8.f);
+            juce::DropShadow (ck::daylight ? juce::Colour (0xff5a4026).withAlpha (0.35f) : juce::Colours::black.withAlpha (skin.skin == gonzo ? 0.28f : 0.7f), 7, {}).drawForPath (g, sp);
         }
         if (skin.skin == cockpit)     { renderCockpitPlate (g, r, accent, seed); return; }
         if (skin.skin == sewerpunx)   renderSewerPlate (g, r, accent, seed);
@@ -586,17 +587,17 @@ public:
         juce::Colour btn = panel2, btnText = text, lbl = text, menuBg = plate2;
         if (sk == gonzo)          { btn = juce::Colour (0xfffbf7ef); btnText = gonzoInk; lbl = gonzoInk; menuBg = juce::Colour (0xfffbf7ef); }
         else if (sk == forest)    { btn = juce::Colour (0xff3a2a1a); btnText = juce::Colour (0xfff0e2c4); lbl = juce::Colour (0xfff0e2c4); menuBg = juce::Colour (0xff22180e); }
-        else if (sk == cockpit)   { btn = ck::key; btnText = ck::paper; lbl = ck::paper; menuBg = juce::Colour (0xff0a0d12); }
+        else if (sk == cockpit)   { btn = ck::key; btnText = ck::paper; lbl = ck::paper; menuBg = ck::daylight ? juce::Colour (0xfffaf3e6) : juce::Colour (0xff0a0d12); }
         else if (sk == sewerpunx) { btn = juce::Colour (0xff2f2d22); btnText = juce::Colour (0xffe4e2cf); lbl = juce::Colour (0xffe4e2cf); menuBg = juce::Colour (0xff1a1a12); }
         setColour (juce::TextButton::buttonColourId, btn);
         setColour (juce::TextButton::textColourOffId, btnText);
         setColour (juce::ComboBox::backgroundColourId, btn);
         setColour (juce::ComboBox::textColourId, btnText);
-        setColour (juce::ComboBox::arrowColourId, sk == gonzo ? gonzoInk : (sk == cockpit ? ck::lime : learn));
+        setColour (juce::ComboBox::arrowColourId, sk == gonzo ? gonzoInk : (sk == cockpit ? (ck::daylight ? ck::inkC : ck::lime) : learn));
         setColour (juce::PopupMenu::highlightedBackgroundColourId, sk == cockpit ? ck::lime : learn);
         setColour (juce::Label::textColourId, lbl);
         setColour (juce::PopupMenu::backgroundColourId, menuBg);
-        setColour (juce::PopupMenu::textColourId, sk == gonzo ? gonzoInk : text);
+        setColour (juce::PopupMenu::textColourId, sk == gonzo ? gonzoInk : (sk == cockpit ? ck::paper : text));
     }
 
     // set by the editor: returns (proportion, isMajor) ticks for a knob, and whether magnets are on
@@ -622,9 +623,17 @@ public:
         if (skinPtr != nullptr && skinPtr->skin == cockpit)
         {
             auto p = ck::shape (r, 5.f);
-            g.setColour (juce::Colours::black); g.fillPath (p, juce::AffineTransform::translation (1.5f, 1.5f));
-            g.setColour (ck::screen); g.fillPath (p);
-            g.setColour (ck::cyan.withAlpha (box.isMouseOver (true) ? 0.8f : 0.45f)); g.strokePath (p, juce::PathStrokeType (1.f));
+            g.setColour (ck::shadowCol()); g.fillPath (p, juce::AffineTransform::translation (1.5f * ck::sx(), 1.5f));
+            if (ck::daylight)
+            {
+                g.setColour (ck::key); g.fillPath (p);
+                g.setColour (ck::inkC.withAlpha (box.isMouseOver (true) ? 1.f : 0.7f)); g.strokePath (p, juce::PathStrokeType (1.2f));
+            }
+            else
+            {
+                g.setColour (ck::screen); g.fillPath (p);
+                g.setColour (ck::cyan.withAlpha (box.isMouseOver (true) ? 0.8f : 0.45f)); g.strokePath (p, juce::PathStrokeType (1.f));
+            }
             juce::Path tri;
             const float ax = r.getRight() - 10.f, ay = r.getCentreY();
             tri.addTriangle (ax - 4.f, ay - 2.f, ax + 4.f, ay - 2.f, ax, ay + 3.f);

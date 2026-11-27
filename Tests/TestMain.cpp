@@ -1287,6 +1287,24 @@ int main (int argc, char** argv)
         const double under = rms (proc, 40);
         setParam (proc, Params::d (0, "loopVol"), 0.f);
         check (under > empty * 4.0 + 1.0e-4, "the track keeps playing under the kit");
+        {
+            // the kit runs on its track's clock: SYNC off + RATE 1.2 -> the kit's tempo is the track's, not the master's
+            const float sync0 = proc.apvts.getRawParameterValue (Params::d (0, "sync"))->load();
+            const float rate0 = proc.apvts.getRawParameterValue (Params::d (0, "rate"))->load();
+            setParam (proc, Params::d (0, "sync"), 0.f);
+            setParam (proc, Params::d (0, "rate"), 1.2f);
+            rms (proc, 10);
+            const double trackBpm = proc.apvts.getRawParameterValue (Params::d (0, "sbpm"))->load() * 1.2;
+            const double kb = proc.uiKitBpm[0].load(), mb = proc.uiBpm.load();
+            check (std::abs (kb - trackBpm) < trackBpm * 0.03 && std::abs (kb - mb) > 1.0,
+                   "SYNC off: the kit follows its track (" + juce::String (kb, 1) + " BPM, track " + juce::String (trackBpm, 1) + ", master " + juce::String (mb, 1) + ")");
+            setParam (proc, Params::d (0, "sync"), 1.f);
+            rms (proc, 10);
+            check (std::abs (proc.uiKitBpm[0].load() - proc.uiBpm.load()) < 0.5f, "SYNC on: kit, track and master share one tempo");
+            setParam (proc, Params::d (0, "rate"), rate0);
+            setParam (proc, Params::d (0, "sync"), sync0);
+            rms (proc, 4);
+        }
         { size_t q = 0; for (auto& r : kit.pat[0]) for (auto& st : r) st.store (saved[q++]); }
         // dice changes the part but keeps hits valid
         juce::Random rnd (7);
@@ -1659,6 +1677,21 @@ int main (int argc, char** argv)
         juce::FileOutputStream os (out);
         juce::PNGImageFormat().writeImageToStream (img, os);
         check (out.existsAsFile(), juce::String ("UI snapshot (") + skinNames[sk] + ") " + out.getFileName());
+        {
+            // Skinny Cream (daylight) snapshot from a second editor
+            proc.apvts.state.setProperty ("daylight", true, nullptr);
+            std::unique_ptr<juce::AudioProcessorEditor> ed2 (proc.createEditor());
+            ed2->setSize (MeltdeckEditor::designW, MeltdeckEditor::designH);
+            for (int i = 0; i < 6; ++i) { rms (proc, 4); pump (33); }
+            auto img2 = ed2->createComponentSnapshot (ed2->getLocalBounds(), true, 1.0f);
+            auto out2 = png.getSiblingFile (png.getFileNameWithoutExtension() + "_cream.png");
+            out2.deleteFile();
+            { juce::FileOutputStream os2 (out2); juce::PNGImageFormat().writeImageToStream (img2, os2); }
+            check (out2.existsAsFile() && img2.getPixelAt (img2.getWidth() - 4, 4).getBrightness() > 0.7f, "Skinny Cream snapshot is light");
+            ed2.reset();
+            proc.apvts.state.setProperty ("daylight", false, nullptr);
+            ui::ck::setDaylight (false);
+        }
         if (sk == 0)
         {
             // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
