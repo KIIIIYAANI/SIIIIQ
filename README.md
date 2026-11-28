@@ -1,5 +1,7 @@
 # STEM SIIQ
 
+**User manual with pictures: [Docs/manual/MANUAL.md](Docs/manual/MANUAL.md)**
+
 *(formerly Meltdeck)*
 
 Four-deck hot-cue sampler and glitch-FX instrument. One codebase builds:
@@ -193,7 +195,7 @@ Each deck has a **VIS** screen (a small one on each card and FX unit) whose scie
 - A sub hit flashes **ラーマ!** (RA-MA!) by the logo.
 
 ### Split scope (KIT ON)
-The waveform screen turns into a split live scope: the kit on the top half, the loop on the bottom half. Each is cut along its centre line, so the two centres meet at the division, where a red laser line runs with a streak that crosses once a beat. When a part comes in after silence (or KIT goes on), it fades in through an ordered dither.
+The waveform screen splits: the whole track stays on top (ZOOM to ALL, click to jump), and under it a split live scope (2 beats, close up): the kit on the top half, the loop on the bottom half. Each is cut along its centre line, so the two centres meet at the division, where a red laser line runs with a streak that crosses once a beat. When a part comes in after silence (or KIT goes on), when the loop wraps or the kit pattern starts again, it fades in through an ordered dither. The half that is ducked (LOOP / KIT DUCK) is covered in dither, as dense as the duck is deep.
 
 ### Kit and loop clock
 The kit runs on its track's clock (tempo and beat phase), so the loop and the kit always play together. With SYNC on the track is on the master, so all three share one tempo; with SYNC off (or RATE, pitch, stretch) the kit follows the track.
@@ -243,6 +245,7 @@ Drag a cable from a deck's **OUT** socket onto another deck to feed it into that
 
 ## Drag-out and export
 Drag files straight into a DAW or Finder. They are written to `~/Music/STEM SIIQ/Recordings/Breakdown/`.
+- **DRAG LOOP** (LOOP tab, right of the stem knobs): the loop, 1-16 bars from the bar the playhead is in, at the track's own tempo. Dry, with the effects as set (and their SEQ lanes), or with one of Repeat / Stutter / Chop / Glitch / Time printed on. Stem knobs and mutes are in the bounce.
 - **DRAG OUT** (kit header) gives what the picker next to it says:
   - **Kit loop · WAV / MP3**: the whole kit, exactly the pattern's length at the master tempo, so it loops.
   - **Kit pattern · MIDI**: one track per row. Drums on channel 10 (GM notes: kick 36, snare 38, clap 39, hat 42, perc 47, cymbal 49), pitched rows at their own note, the others as slice triggers from C3 (slice 1 = C3).

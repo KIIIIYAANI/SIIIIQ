@@ -1,0 +1,364 @@
+# STEM SIIQ user manual
+
+STEM SIIQ is a four-deck loop and breakdown instrument. It runs as a Mac app (Standalone) and as a VST3 / AU plug-in.
+Load a track. STEM SIIQ finds the tempo, splits the stems and cuts the track into drum and music hits (the **kit**).
+Then you play the track (the **loop**) and the kit together, add effects, and drag the result into your DAW.
+
+The pictures in this manual come from the app's own test snapshots.
+
+## Contents
+
+1. [The screen at a glance](#1-the-screen-at-a-glance)
+2. [Top bar](#2-top-bar)
+3. [Deck header and waveform](#3-deck-header-and-waveform)
+4. [Left column: art, tempo, zoom, transport, volume](#4-left-column)
+5. [The three side tabs: KIT, LOOP, MORE](#5-the-three-side-tabs-kit-loop-more)
+6. [KIT tab: step grid](#6-kit-tab-step-grid)
+7. [KIT tab: pad view](#7-kit-tab-pad-view)
+8. [LOOP tab](#8-loop-tab)
+9. [MORE tab](#9-more-tab)
+10. [The screen section: EQ, SAMPLER, VIS + EFFECTS](#10-the-screen-section)
+11. [Loop and kit together: clock, duck, split scope](#11-loop-and-kit-together)
+12. [Compact decks and routing](#12-compact-decks-and-routing)
+13. [Master effects rack and SQUASH](#13-master-effects-rack-and-squash)
+14. [Drag out and export](#14-drag-out-and-export)
+15. [Skins](#15-skins)
+16. [Keys and MIDI](#16-keys-and-midi)
+17. [Sessions and files](#17-sessions-and-files)
+
+---
+
+## 1. The screen at a glance
+
+![The whole window, Cyber City skin, deck 1 open on the LOOP tab](img/00-overview-dark.jpg)
+
+From top to bottom:
+
+- **Top bar**: master tempo, global switches, recording, MIDI and the launch grid.
+- **Open deck**: one deck at full size. This is where you do most of the work.
+- **Compact decks**: the other three decks as slim cards. Click a card to open that deck.
+- **Effects rack**: seven master / insert effects and the SQUASH compressor.
+- **Status line**: tips and the MIDI map in short form.
+
+---
+
+## 2. Top bar
+
+![Top bar](img/02-top-bar.png)
+
+| Control | What it does |
+|---|---|
+| **SIIIIQ logo** | The four dots under it are the four decks. A lit dot = that deck plays. |
+| **BPM** | The master tempo. Drag it, or click it and type a value. |
+| **HOST TEMPO** | In a DAW: follow the DAW tempo. Set the BPM by hand and this goes off. |
+| **VOLUME** | Master volume. |
+| **MIDI LEARN / CLEAR MAP** | Map a controller. Click MIDI LEARN, click a control, move a knob or hit a pad. |
+| **VIRTUAL OUT** | Send the master to a virtual audio device, so other apps can record it. |
+| **AUDIO I/O** | Audio and MIDI device settings. |
+| **MENU** | Sessions, skins, stems folder, stem auto-delete, the user manual. |
+| **SAVE / UNDO / REDO** | Save the session now (Cmd+S). Undo and redo kit and deck edits. |
+| **MAGNET** | Knobs snap to musical values (1/16, 1 bar, 120 BPM ...). Hold Shift to ignore it for one move. |
+| **TREMOR** | Screen shake on hits (a visual effect only). |
+| **TAKE / MIX** | Record the master mix (MIX) and every deck with ARM on, each to its own WAV. |
+| **REC, Rec To, Rec Source, Bar Sync, Format** | Record audio into a deck: from the app input, another input, or the master (resample). |
+| **1/16 (FX STEP)** | The step rate of the SEQ lanes in the effects rack. |
+| **KEYS, Keys L, Keys R** | Play pads from the laptop keyboard. Keys L and Keys R pick the deck for each hand. |
+| **ALL** | Master transport: start or stop all loaded decks together. |
+| **LAUNCH** | The launch grid. PLAY waits for the next bar (or beat, or 2 / 4 bars). Set it to **Off** to start at once. |
+
+> **Why does PLAY not start at once?** The launch grid (LAUNCH, top right) is set to 1 bar by default.
+> PLAY waits for the next bar of the master clock, so the deck always comes in on the one.
+> Set LAUNCH to **Off** to start the moment you press PLAY.
+
+---
+
+## 3. Deck header and waveform
+
+![Deck header, waveform and live scope](img/03-deck-header-waveform.png)
+
+**Header** (left to right): deck name, track title, **LOAD** and the deck menu (**▾**), **STEMS** (shows STEMS OK when the split is done), **GRID** (set the downbeat at the playhead), **M** mute, **S** solo, **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
+
+**Waveform**: the whole track, coloured by frequency (red = bass, green = mids, blue = highs).
+
+- Click or drag on it to jump. Alt-click sets the **START** marker (green flag): PLAY starts there.
+- The **ZOOM** knob (left column) zooms it: ALL (the whole track), 32, 16, 8, 4 or 1 bar.
+- At ALL you can drag along the track to scrub. Zoomed in, the view follows the playhead.
+
+**With KIT ON** the screen is split in two:
+
+- **Top**: the track waveform, as above. ZOOM still works and you can still click to jump.
+- **Bottom**: the live scope (close up, 2 beats). See [section 11](#11-loop-and-kit-together).
+
+![The split live scope: kit above the red laser line, loop below](img/15-split-scope.png)
+
+---
+
+## 4. Left column
+
+![Left column](img/04-left-column.png)
+
+- **Artwork**: the cover from the file's tags. The small scope over it is the deck's output.
+- **Tempo tile**: with SYNC on, it shows (and drags) the master tempo, with the track's own tempo under it. Click **SYNC** to lock the deck to the master. With SYNC off it shows the track's BPM.
+- **ZOOM**: the waveform zoom (ALL to 1 bar).
+- **PLAY / PAUSE** and **STOP**: STOP goes back to the START marker.
+- **VOLUME**: the deck volume.
+
+---
+
+## 5. The three side tabs: KIT, LOOP, MORE
+
+The tall tabs on the left of the deck pick what the lower half of the deck shows.
+
+| Tab | What it is for |
+|---|---|
+| **KIT** | The breakdown kit: the step grid (or the pads) that plays the track's own hits. Stem volume is shown as slide bars. |
+| **LOOP** | The track itself: the 8 cue pads, the step sequencer, the stem knobs, the loop controls, the mixer knobs and **DRAG LOOP**. |
+| **MORE** | Settings for the cue pads and for slice finger-drumming (how the track is cut into slices, how a hit plays). |
+
+The effects (Repeat, Stutter, Chop, Glitch, Time) are not under these tabs. They are on the screen section on the right, under **VIS + EFFECTS**. See [section 10](#10-the-screen-section).
+
+---
+
+## 6. KIT tab: step grid
+
+![KIT tab, step grid (Skinny Cream skin)](img/05-kit-steps-cream.png)
+
+The kit has 15 **ranks** (rows). Each rank holds one kind of sound from the track, low to high:
+
+SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yellow) · MELODY, UNIQUE (blue) · VOX, ADLIB (green) · FILL, BREAK (grey).
+
+**Header row**
+
+| Control | What it does |
+|---|---|
+| **KIT ON** | Play the kit with the track. |
+| **TRACK** | Hear the track under the kit. |
+| **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. |
+| **CHAIN** | Play A → B → C → D, each for its count. |
+| **4 Bars** | The pattern length (1 to 32 bars). |
+| **STEPS / PADS** | Step grid or MPC-style pads. |
+| **AUDITION** | Hear a hit when you place it. |
+| **VEL / HIT** | Drag on a step sets its velocity (VEL) or which slice it plays (HIT). |
+| **SELECT** | Draw a box to copy, paste, duplicate or delete. |
+| **Kit loop · WAV** and **DRAG OUT** | Drag the kit (or rows, MIDI, track loop, stems) into your DAW. See [section 14](#14-drag-out-and-export). |
+
+**Second row**: `<` `>` page, **FOLLOW** (the view follows the playhead), **zoom** (1, 2, 4, 8 or 16 bars on screen; keys `-` and `=`), **GROOVE**, **DICE ALL**, **CLEAR**, **RESCAN**, **COPY**, **PASTE**, **DUP**.
+
+**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse).
+
+**The grid**
+
+- Click an empty step to place a hit. Click a lit step to clear it.
+- The number on a step is the slice it plays. The bar under it is its velocity.
+- A thin line marks each beat (4 steps). A heavier line marks each bar. In Skinny Cream every other beat is also a lighter band, so the beats are easy to count.
+
+The same grid in the Cyber City skin:
+
+![KIT tab, step grid (Cyber City skin)](img/06-kit-steps-dark.png)
+
+---
+
+## 7. KIT tab: pad view
+
+![KIT tab, pad view](img/07-kit-pads.png)
+
+- 9 pads, MPC order (pad 1 bottom left). Click high on a pad for a hard hit. Right-click a pad to pick its rank and hit.
+- **Bank tabs** (1 to 4) over the pads: four sets of 9 pads.
+- **REC**: what you play is written into the pattern on the nearest 1/16.
+- **LEARN MIDI**: map a controller pad. **NOTE REPEAT**: a held pad repeats at the rate in the box.
+- **FULL LEVEL**: every hit at full velocity. **ERASE**: hold a pad to remove its steps as they pass.
+- **PAD KEYS**: play the pads from the laptop (Z X C / A S D / Q W E).
+- **CLICK** and the time signature: a metronome on the master tempo.
+
+---
+
+## 8. LOOP tab
+
+![LOOP tab](img/08-loop-tab.png)
+
+From top to bottom:
+
+1. **Cue pads 1 to 8**: click an empty pad to set a cue, click a set pad to play from it. Shift-click or right-click clears it.
+2. **Step sequencer**: **SEQ** on/off, the lane (Slices, or one effect lane: Chop, Stutter, Repeat, Glitch, Rev, Mash), **CLR**, length (**1 Bar**), step size (**1/16**), **REC**, **TRACK** (play the slices over the track). Click a step to light it.
+3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. Click the key under it to mute the stem. (On the KIT tab the same stems are slide bars.)
+4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
+5. **Loop and mixer row**: **LOOP ON**, **LOOP LEN**, **PAN**, **PITCH**, **FILTER** (left = low-pass, right = high-pass), **RATE** (only with SYNC off), **JUMP GRID**.
+
+### DRAG LOOP
+
+![DRAG LOOP with its length and effect boxes](img/16-drag-loop.png)
+
+- Drag the **DRAG LOOP** button into your DAW or a Finder folder. You get one WAV.
+- The loop starts at the bar the playhead is in and plays at the track's own tempo.
+- The first box sets the length: 1, 2, 4, 8 or 16 bars.
+- The second box sets what is printed on the loop:
+
+| Choice | Result |
+|---|---|
+| **Dry** | The track only, no effects. |
+| **+ FX as set** | The deck's effects as they are set now, with their SEQ lanes. |
+| **+ Repeat / + Stutter / + Chop / + Glitch / + Time** | Only that effect, on for the whole loop, with its current settings. |
+
+The stem knobs and mutes are in the bounce too, so you can drag (for example) only the drums with a Chop on top.
+
+---
+
+## 9. MORE tab
+
+![MORE tab](img/09-more-tab.png)
+
+MORE holds the settings for the cue pads and for **slice finger-drumming**. With **SLICES ON**, the pads, the laptop keys and MIDI channels 2 to 5 play short slices of the track as drum hits, not cue jumps.
+
+| Control | What it does |
+|---|---|
+| **CUE MODE** | Trigger (a cue plays on) or Gate (plays only while you hold the pad). |
+| **WRAP** | The track loops back to the start at the end. |
+| **VELOCITY** | Hits follow how hard you play. |
+| **SLICES ON** | Pads play slices, not cues. |
+| **SLICE BY** | Grid (equal steps from cue 1), Transients (detected hits), Track (the whole track in equal parts) or Hot Cues. |
+| **RANGE** | How far from cue 1 the slices go (up to 32 bars). |
+| **SPACE** | How far apart the slices are. |
+| **TRACK CUTS** | How many slices for Slice By: Track. |
+| **LENGTH** | How long a hit plays: To Next (one slice), a note value, or Hold. |
+| **TRIGGER** | One-Shot (plays the full length) or Gate (stops when you let go). |
+| **HIT QUANT** | Off (plays at once) or a note value (a hit waits for the next step). |
+| **VOICES** | Mono (each hit cuts the last) or Poly (hits ring over each other). |
+| **SNAP** | Transient slices start on the nearest 1/16. |
+
+---
+
+## 10. The screen section
+
+The panel on the right of the open deck has three tabs over its screen.
+
+### EQ
+
+![EQ screen](img/10-screen-eq.png)
+
+- An 8-band EQ on the whole deck. **EQ ON**, and the band keys **1 to 8** turn bands on or off. Drag a point on the screen to set a band.
+- **FX > LOOP / FX > KIT**: the deck's effects act on the loop, the kit, or both.
+- **DUCK** (the box) and **DUCK AMT**: the loop / kit duck. See [section 11](#11-loop-and-kit-together).
+- **EQ OUT**, **LOOP VOL**, **KIT VOL**: output trim, loop level, kit level.
+
+### SAMPLER
+
+![SAMPLER screen](img/11-screen-sampler.png)
+
+Record audio into a deck: **SOURCE** (the app input, or computer audio), **TO DECK**, **REC**, **BAR SYNC** (start and stop on a bar), **MONITOR** (hear the input), **TAKE WAV** (drag the recording out).
+
+### VIS + EFFECTS
+
+![VIS + EFFECTS screen](img/12-screen-effects.png)
+
+The signal monitor, with the deck's playhead effects under it in two groups:
+
+- **CHOP STUTTER REPEAT**: **CHOP** (random tempo-synced jumps: STEP, LEN, POS), **STUTTER** (repeats one slice: RATE, ROLL, DECAY), **REPEAT** (beat repeat, the track runs on under it: REPEAT LEN).
+- **GLITCH TIME**: **GLITCH** (stutter, reverse, octave, dropout, jump, mash) and **TIME** (tape stop, wobble, half time, warp, rewind).
+- **KIT TOO**: the effect also cuts the kit. Off: the kit keeps playing straight.
+
+---
+
+## 11. Loop and kit together
+
+**One clock.** The kit always runs on its own track's clock, so the loop and the kit stay together. With SYNC on, the track, the kit and the master share one tempo. With SYNC off (or RATE, pitch or stretch), the kit follows the track.
+
+**Start.** The kit starts on its first step the moment the track starts (after the launch grid, if LAUNCH is on).
+
+**Loop / kit duck.** One part dips under the other, like a sidechain.
+
+1. Open the **EQ** screen (right panel).
+2. In the **DUCK** box, pick **Loop under Kit** (the track dips when the kit hits) or **Kit under Loop**.
+3. Turn **DUCK AMT** for how deep it dips.
+
+**Split scope.** With KIT ON, the lower half of the waveform screen is a live scope:
+
+- the kit on the top half, the loop on the bottom half, cut at their centres, which meet at a red laser line;
+- a bright streak runs along the laser once a beat;
+- colour = energy (red = bass, green = mids, blue = highs);
+- **dither**: a part fades in through a pixel dither when it comes in after silence, when the loop wraps, or when the kit pattern starts again. The half that is being ducked is covered in dither, as dense as the duck is deep.
+
+---
+
+## 12. Compact decks and routing
+
+![Compact decks with a routing cable](img/13-compact-decks.png)
+
+- Each card has the deck number, tempo, **PLAY**, **STOP**, **M**, **S**, **OPEN**, the waveform, 8 pads, volume and a small screen.
+- **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable glows when the target deck ducks the source (**DUCK** tag).
+- Drop a track on a card to load it. Click a card to open it.
+
+---
+
+## 13. Master effects rack and SQUASH
+
+![Effects rack](img/14-master-effects.png)
+
+Seven units: **PITCH DIST**, **DISTORT**, **GATE**, **MELT**, **FREEZE**, **PINGPONG**, **REVERB**.
+
+- The keys **M 1 2 3 4** on each unit: **M** = on the master; **1 to 4** = an insert on those decks.
+- **SEQ**: the unit is gated by a 16-step lane at the FX STEP rate (top bar).
+- **SQUASH**: a 3-band compressor and clipper on the master. AMOUNT, LOW, MID, HIGH, CLIP. Drag the two lines on its screen to move the crossovers.
+
+---
+
+## 14. Drag out and export
+
+All files go to `~/Music/STEM SIIQ/Recordings/Breakdown/`.
+
+| Where | What you get |
+|---|---|
+| **DRAG LOOP** (LOOP tab) | The loop, 1 to 16 bars, dry or with effects printed on. [Section 8](#drag-loop). |
+| **DRAG OUT** (KIT tab) | The box beside it picks: Kit loop WAV / MP3, Kit pattern MIDI, Kit rows (one WAV each), Track loop WAV / MP3, Track stems loop, Track stems whole. |
+| **Rank name** (KIT tab) | Drag a rank's name: that rank alone as a WAV. |
+| **EXP** (deck header) | The deck's file from the last TAKE. |
+| **Deck menu ▾ > Export to folder** | The same exports, saved to a folder. |
+
+---
+
+## 15. Skins
+
+**MENU > Skin**: **Cyber City** (dark) or **Skinny Cream** (daylight).
+
+![Skinny Cream skin](img/01-overview-cream.jpg)
+
+- Skinny Cream has a cream palette and long shadows from a sun at the top-right. Every shadow falls down-left. Pressed or lit keys have shorter shadows.
+- The displays stay dark glass in both skins, so the scopes and meters are easy to read.
+- Buttons use four colours only: red, blue, yellow and green. Decks 1 to 4 are red, blue, green and yellow.
+
+---
+
+## 16. Keys and MIDI
+
+**Laptop keys** (press **KEYS** in the top bar): each hand has a 4 × 4 grid. The bottom row is pads 1 to 4.
+
+```
+left hand (Keys L)     right hand (Keys R)
+1 2 3 4   pads 13-16   7 8 9 0   pads 13-16
+Q W E R   pads 9-12    U I O P   pads 9-12
+A S D F   pads 5-8     J K L ;   pads 5-8
+Z X C V   pads 1-4     M , . /   pads 1-4
+```
+
+**Shortcuts**
+
+| Key | Action |
+|---|---|
+| Space | Master transport: start all loaded decks together, or stop them all (same as ALL) |
+| Shift+Space | Play only the open deck (the others pause). Cmd+Space opens Spotlight on macOS. |
+| Cmd+S / Shift+Cmd+S | Save / Save as |
+| Cmd+Z / Shift+Cmd+Z | Undo / Redo |
+| Kit grid: Cmd+C / X / V / D, Delete | Copy, cut, paste, duplicate, delete the selection |
+| Kit grid: `-` and `=` | Zoom out / in |
+| Kit grid: `[` and `]` | Page back / forward |
+| Kit grid: F | FOLLOW on / off |
+
+**MIDI** (default map): channel 1 notes 36 to 67 = hot cues (8 per deck), 68 to 71 = play / pause decks 1 to 4. Channels 2 to 5 = slice hits on decks 1 to 4 from note 36. Channel 10 notes 36 to 44 = the kit pads. **MIDI LEARN** maps anything else.
+
+---
+
+## 17. Sessions and files
+
+- The session saves by itself within 5 seconds of a change, and backups are kept. After a crash, the next start offers the last autosave.
+- **MENU > Session**: New, Save, Save as, Open, Recent, Restore a backup.
+- Stems are written to `~/Music/STEM SIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**).
+- Recordings and takes: `~/Music/STEM SIIQ/Recordings/`.
