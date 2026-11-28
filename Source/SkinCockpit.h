@@ -407,6 +407,7 @@ public:
         g.drawVerticalLine ((int) qx, f.getY(), f.getBottom());
 
         int shown = 0;
+        anchorSet = false;   // a layer with a grid (the code table) sets where the callout line starts
         const int maxLayers = compact ? 1 : 3;
         for (auto& l : ls)
         {
@@ -426,7 +427,10 @@ public:
         if (! compact && L.eventAge < 0.8f && L.eventCount > 0)
         {
             const float life = 1.f - L.eventAge / 0.8f;
-            const float px = f.getX() + 10.f + juce::jlimit (0.f, 1.f, L.eventPos) * (qx - f.getX() - 20.f), py = f.getY() + f.getHeight() * 0.5f;
+            // the line starts on the grid: at the lit cell of the code table when it shows (it follows the cell as it
+            // steps, and starts there again each time the tag comes back); with no table, where the hit landed
+            float px = f.getX() + 10.f + juce::jlimit (0.f, 1.f, L.eventPos) * (qx - f.getX() - 20.f), py = f.getY() + f.getHeight() * 0.5f;
+            if (anchorSet) { px = anchor.x; py = anchor.y; }
             const juce::Rectangle<float> box (qx + 10.f + (L.eventCount % 2) * 40.f, qy + 8.f + (L.eventCount % 3) * 22.f, 44.f, 32.f);
             g.setColour (spec.withAlpha (life));
             g.drawLine (px, py, box.getX(), box.getCentreY(), 1.f);
@@ -459,6 +463,8 @@ private:
     juce::String label;
     juce::Path lattice;
     int latticeGen = -1;
+    juce::Point<float> anchor;   // callout line start (set by a layer with a grid, each frame)
+    bool anchorSet = false;
     juce::Rectangle<float> latticeArea;
 
     static float vnoise (float x, float y, int s)
@@ -685,6 +691,7 @@ private:
                 auto q = juce::Rectangle<float> (r.getX() + (cell % cols) * cw, r.getY() + (cell / cols) * rh, cw, rh).reduced (3.f);
                 glowRect (g, q, red, a);
                 g.setColour (red.withAlpha (a)); g.drawRect (q, 1.8f);
+                if (! anchorSet) { anchor = { q.getRight(), q.getCentreY() }; anchorSet = true; }
                 break;
             }
             default: break;
