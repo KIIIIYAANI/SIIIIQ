@@ -597,6 +597,9 @@ private:
 public:
     RouteJack outJack;                    // where this deck's output goes: master or another deck (daisy chain)
     DragOut takeDrag { juce::Colours::white, "EXP" };
+    // LOOP tab: drag the loop out as a WAV (its length, and which effect is printed on it)
+    DragOut loopDrag { juce::Colours::white, "DRAG LOOP" };
+    juce::ComboBox loopBarsBox, loopFxBox;
 private:
     void layoutCard (juce::Rectangle<int>);
     void layoutOpen (juce::Rectangle<int>);

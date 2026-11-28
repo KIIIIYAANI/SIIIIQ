@@ -156,6 +156,9 @@ public:
     enum class ExportKind { kitWav = 0, kitMp3, kitMidi, kitRows, trackWav, trackMp3, trackStems, stemsWhole, numKinds };
     static const char* exportNames[];
     juce::StringArray exportDeck (int deck, ExportKind kind);
+    // LOOP DRAG OUT: `bars` bars of the track from the bar the playhead is in, bounced with the effects
+    // (fxMode as Deck::bounceFrom: -1 = as set, 0 = dry, 1..5 = Repeat / Stutter / Chop / Glitch / Time). One WAV
+    juce::StringArray exportLoop (int deck, int bars, int fxMode);
     juce::File lastTakeFile (int stream) const;      // 0 = master, 1..4 = deck (from the last TAKE), or {}
     fx::Multiband squash;
     int routeOf (int deck) const;                    // -1 = master, else destination deck (cycles fall back to master)

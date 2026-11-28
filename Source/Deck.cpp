@@ -1696,3 +1696,53 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     uiLoopStart = loopLen > 0.0 ? loopStart : (repeatOn ? repeatStart : -1.0);
     uiLoopLen = loopLen > 0.0 ? loopLen : (repeatOn ? repLenAt (repeatStart) : 0.0);
 }
+
+void Deck::bounceFrom (const Deck& live, double startPos, int outLen, double outRate, int fxMode, juce::AudioBuffer<float>& out)
+{
+    out.setSize (2, juce::jmax (0, outLen));
+    out.clear();
+    auto smp = live.getSampleForGui();
+    if (smp == nullptr || outLen <= 0) return;
+    setSample (smp);
+    prepare (outRate, 512);
+    gridAnchor.store (live.gridAnchor.load());
+    for (int c = 0; c < Params::numCues; ++c) cues[c].store (live.cues[c].load());
+    for (int st = 0; st < Params::maxSeqSteps; ++st)
+    {
+        seqSlice[st].store (live.seqSlice[st].load());
+        for (int l = 0; l < Params::numLanes; ++l) seqLit[l][st].store (live.seqLit[l][st].load());
+    }
+    int k = 0;
+    auto fix = [&] (std::atomic<float>*& ptr, float v) { ovr[k].store (v); ptr = &ovr[k]; ++k; };
+    fix (pSync, 0.f); fix (pRate, 1.f); fix (pPitch, 0.f); fix (pKeylock, 0.f); fix (pRev, 0.f);
+    fix (pStretch, 3.f);   // 1x
+    fix (pLoop, 0.f); fix (pKitOn, 0.f); fix (pWrap, 1.f); fix (pSeqRec, 0.f); fix (pGain, 1.f); fix (pPan, 0.f);
+    fix (pPads, 0.f);
+    if (fxMode >= 0)
+    {
+        fix (pRepeat, fxMode == 1 ? 1.f : 0.f); fix (pStutter, fxMode == 2 ? 1.f : 0.f); fix (pChop, fxMode == 3 ? 1.f : 0.f);
+        fix (pGlitch, fxMode == 4 ? 1.f : 0.f); fix (pTd, fxMode == 5 ? 1.f : 0.f); fix (pSeq, 0.f);
+    }
+    const Grid g = gridFor (*smp);
+    const double spb = juce::jmax (1.0, g.spbAt (startPos));
+    BeatContext ctx;
+    ctx.sampleRate = outRate;
+    ctx.bpm = smp->sampleRate * 60.0 / spb;
+    ctx.beatsPerSample = ctx.bpm / 60.0 / outRate;
+    ctx.beatPos = g.beat (startPos);
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        main.pos = startPos;
+        playing = true;
+        seqAnchor = true; lastSeqStepAbs = LLONG_MIN;
+    }
+    juce::AudioBuffer<float> blk (2, 512);
+    for (int done = 0; done < outLen; )
+    {
+        const int n = juce::jmin (512, outLen - done);
+        render (blk, n, ctx);
+        for (int c = 0; c < 2; ++c) out.copyFrom (c, done, blk, c, 0, n);
+        ctx.beatPos += n * ctx.beatsPerSample;
+        done += n;
+    }
+}

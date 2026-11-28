@@ -1789,6 +1789,55 @@ int main (int argc, char** argv)
         check (out2.existsAsFile(), "UI snapshot (pad view) " + out2.getFileName());
         proc.apvts.state.setProperty ("kitPads0", false, nullptr);
         proc.apvts.state.setProperty ("kitFx0", false, nullptr);
+        ed2.reset();
+        // manual snapshots: deck 1 on the LOOP tab (effects screen), on MORE (sampler screen), and LOOP in Skinny Cream
+        auto shot = [&] (const char* suffix, int focus, int scr, bool cream)
+        {
+            proc.apvts.state.setProperty ("focus0", focus, nullptr);
+            proc.apvts.state.setProperty ("scr0", scr, nullptr);
+            proc.apvts.state.setProperty ("daylight", cream, nullptr);
+            std::unique_ptr<juce::AudioProcessorEditor> e3 (proc.createEditor());
+            e3->setSize (MeltdeckEditor::designW, MeltdeckEditor::designH);
+            for (int i = 0; i < 10; ++i) { rms (proc, 4); pump (33); }
+            auto im = e3->createComponentSnapshot (e3->getLocalBounds(), true, 1.0f);
+            auto of = png.getSiblingFile (png.getFileNameWithoutExtension() + suffix);
+            of.deleteFile();
+            { juce::FileOutputStream o3 (of); juce::PNGImageFormat().writeImageToStream (im, o3); }
+            check (of.existsAsFile(), juce::String ("UI snapshot ") + of.getFileName());
+            e3.reset();
+            proc.apvts.state.setProperty ("daylight", false, nullptr);
+            ui::ck::setDaylight (false);
+        };
+        shot ("_loop.png", 0, 2, false);
+        shot ("_more.png", 9, 1, false);
+        shot ("_loop_cream.png", 0, 0, true);
+        shot ("_kit_cream_eq.png", 8, 0, true);
+        proc.apvts.state.setProperty ("focus0", 8, nullptr);
+        proc.apvts.state.setProperty ("scr0", 0, nullptr);
+    }
+    // ---- LOOP DRAG OUT: a bounce of the loop, dry and with an effect printed on it ----
+    {
+        auto dry = proc.exportLoop (0, 1, 0);
+        auto gl = proc.exportLoop (0, 1, 4);
+        auto asSet = proc.exportLoop (0, 1, -1);
+        check (dry.size() == 1 && gl.size() == 1 && asSet.size() == 1, "loop drag: dry, + Glitch and FX-as-set each give one WAV");
+        if (dry.size() == 1 && gl.size() == 1)
+        {
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            auto readAll = [&] (const juce::String& path)
+            {
+                juce::AudioBuffer<float> b;
+                if (std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (path))); rd != nullptr)
+                { b.setSize (2, (int) rd->lengthInSamples); rd->read (&b, 0, b.getNumSamples(), 0, true, true); }
+                return b;
+            };
+            auto a = readAll (dry[0]), b = readAll (gl[0]);
+            double diff = 0.0, e = 0.0;
+            const int n = juce::jmin (a.getNumSamples(), b.getNumSamples());
+            for (int i = 0; i < n; ++i) { diff += std::abs (a.getSample (0, i) - b.getSample (0, i)); e += std::abs (a.getSample (0, i)); }
+            check (n > 1000 && e > 1.0, "loop drag: the dry bounce has sound (" + juce::String (n) + " samples)");
+            check (diff > 0.05 * e, "loop drag: + Glitch differs from dry (" + juce::String (diff / juce::jmax (1.0e-9, e), 2) + ")");
+        }
     }
     // ---- launch grid, pause to START, master transport ----
     {

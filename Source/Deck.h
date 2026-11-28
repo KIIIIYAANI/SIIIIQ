@@ -225,6 +225,12 @@ public:
     std::vector<float> kitTap, kitTapGain, kitLoop;   // kitLoop: the over head's loop length in output samples (0 = no loop)
     bool kitTapUsed = false;    // the breakdown kit is playing instead of the track (set by the processor)
 
+    // Offline bounce (message thread, on a fresh Deck): `outLen` output samples of the live deck's track from
+    // `startPos`, at the track's own tempo (no SYNC / RATE / pitch / keylock / reverse / stretch, unity gain).
+    // fxMode: -1 = the effects as set on the live deck (with its SEQ lanes), 0 = dry,
+    // 1 = Repeat, 2 = Stutter, 3 = Chop, 4 = Glitch, 5 = Time Distort (that one on all the way, the others off)
+    void bounceFrom (const Deck& live, double startPos, int outLen, double outRate, int fxMode, juce::AudioBuffer<float>& out);
+
     // Restore cue points (message thread, on state load)
     void setCuePosition (int cue, double pos) { cues[cue].store (pos); }
 
@@ -260,6 +266,7 @@ private:
         *pPads, *pSliceMode, *pSliceGrid, *pHitLen, *pHitMode, *pHitQ, *pHitVoices, *pHitVel,
         *pSeqLen, *pSeqRec, *pSeqTrack, *pSliceSnap, *pSliceRange, *pStretch;
     BeatContext stretched (const BeatContext& c) const;
+    std::atomic<float> ovr[24];   // bounceFrom: fixed values the offline deck reads instead of some parameters
     int sliceCountFor (const SampleData& s) const;
     double lastStretch = 1.0;
 

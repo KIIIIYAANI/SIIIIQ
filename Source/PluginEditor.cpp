@@ -3541,6 +3541,31 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     takeDrag.ready = [this] { return proc.lastTakeFile (deck + 1).existsAsFile(); };
     takeDrag.makeFile = [this] { return proc.lastTakeFile (deck + 1); };
     addAndMakeVisible (takeDrag);
+    // LOOP tab: DRAG LOOP, its length and the effect printed on it
+    loopDrag.col = col;
+    loopDrag.setTooltip ("DRAG LOOP: drag the loop into your DAW or a folder as a WAV. It starts at the bar the playhead is in, "
+                         "at the track's own tempo. The boxes beside it set the length and the effect printed on top.");
+    loopDrag.ready = [this] { return proc.getDeck (deck).getSampleForGui() != nullptr; };
+    loopDrag.makeFiles = [this]
+    {
+        const int bars = 1 << juce::jlimit (0, 4, loopBarsBox.getSelectedId() - 1);
+        return proc.exportLoop (deck, bars, loopFxBox.getSelectedId() - 2);
+    };
+    addChildComponent (loopDrag);
+    for (int b = 0; b < 5; ++b) loopBarsBox.addItem (juce::String (1 << b) + ((1 << b) == 1 ? " bar" : " bars"), b + 1);
+    loopBarsBox.setSelectedId ((int) proc.apvts.state.getProperty ("loopDragBars" + juce::String (d), 3), juce::dontSendNotification);
+    loopBarsBox.onChange = [this] { proc.apvts.state.setProperty ("loopDragBars" + juce::String (deck), loopBarsBox.getSelectedId(), nullptr); };
+    loopBarsBox.setTooltip ("How long the dragged loop is");
+    addChildComponent (loopBarsBox);
+    {
+        const char* fx[] { "+ FX as set", "Dry", "+ Repeat", "+ Stutter", "+ Chop", "+ Glitch", "+ Time" };
+        for (int k = 0; k < 7; ++k) loopFxBox.addItem (fx[k], k + 1);
+    }
+    loopFxBox.setSelectedId ((int) proc.apvts.state.getProperty ("loopDragFx" + juce::String (d), 2), juce::dontSendNotification);
+    loopFxBox.onChange = [this] { proc.apvts.state.setProperty ("loopDragFx" + juce::String (deck), loopFxBox.getSelectedId(), nullptr); };
+    loopFxBox.setTooltip ("What is printed on the dragged loop. FX as set: the deck's effects and their SEQ lanes as they are now. "
+                          "Dry: no effects. + Repeat / Stutter / Chop / Glitch / Time: only that effect, on all the way (with its settings)");
+    addChildComponent (loopFxBox);
     muteBtn = std::make_unique<ParamControl> (p, Params::d (d, "mute"), "M", rec);
     soloBtn = std::make_unique<ParamControl> (p, Params::d (d, "solo"), "S", learn);
     armBtn = std::make_unique<ParamControl> (p, Params::d (d, "arm"), "Arm", rec);
@@ -3662,6 +3687,7 @@ void DeckStrip::setFocus (int pg)
     for (auto* ss : stemSlides) ss->setVisible (! collapsed && focus == pgKit);
     for (auto* k : stemKnobs) k->setVisible (! collapsed && focus != pgKit);
     for (auto* m : stemMutes) m->setVisible (! collapsed && focus != pgKit);
+    for (auto* c : std::initializer_list<juce::Component*> { &loopDrag, &loopBarsBox, &loopFxBox }) c->setVisible (! collapsed && focus == pgLoop);
     helpLabel.setText (pageHelp[focus], juce::dontSendNotification);
     helpLabel.setVisible (focus != pgSeq && focus != pgKit && ! collapsed);
     resized();
@@ -3940,6 +3966,15 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     {
         auto sRow = r.removeFromTop (kitView ? 28 : 74);
         sRow.removeFromLeft (36);
+        if (! kitView)
+        {
+            // LOOP tab: DRAG LOOP on the right of the stem knobs, its length and effect under it
+            auto dr = sRow.removeFromRight (220).withTrimmedLeft (12).reduced (0, 6);
+            loopDrag.setBounds (dr.removeFromTop (28).reduced (1));
+            dr.removeFromTop (4);
+            loopBarsBox.setBounds (dr.removeFromLeft (dr.getWidth() * 2 / 5).reduced (1));
+            loopFxBox.setBounds (dr.reduced (1));
+        }
         const int sw = sRow.getWidth() / Params::numStems;
         for (int st = 0; st < Params::numStems; ++st)
         {

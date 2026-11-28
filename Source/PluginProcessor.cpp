@@ -2235,6 +2235,35 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
     return out;
 }
 
+juce::StringArray MeltdeckProcessor::exportLoop (int deck, int bars, int fxMode)
+{
+    juce::StringArray out;
+    auto& live = *decks[(size_t) deck];
+    auto s = live.getSampleForGui();
+    if (s == nullptr) return out;
+    bars = juce::jlimit (1, 64, bars);
+    const auto g = live.gridFor (*s);
+    const double startBeat = std::floor (g.beat (live.uiPos.load()) / 4.0) * 4.0;
+    const double a = juce::jlimit (0.0, (double) s->length() - 1.0, g.pos (startBeat));
+    const double b = juce::jlimit (a, (double) s->length(), g.pos (startBeat + 4.0 * bars));
+    const double rate = sr > 0.0 ? sr : 44100.0;
+    const int outLen = (int) std::lround ((b - a) * rate / s->sampleRate);
+    if (outLen < 64) return out;
+    auto tmp = std::make_unique<Deck> (deck, apvts);
+    juce::AudioBuffer<float> buf;
+    tmp->bounceFrom (live, a, outLen, rate, fxMode, buf);
+    static const char* fxName[] { "dry", "Repeat", "Stutter", "Chop", "Glitch", "Time" };
+    const juce::String fx = fxMode < 0 ? "FX" : fxName[juce::jlimit (0, 5, fxMode)];
+    auto dir = getRecordingsFolder().getChildFile ("Breakdown");
+    dir.createDirectory();
+    const double bpm = s->sampleRate * 60.0 / juce::jmax (1.0, g.spbAt (a));
+    auto f = dir.getChildFile (juce::File::createLegalFileName (s->file.getFileNameWithoutExtension() + " - Loop " + juce::String (bars)
+                               + (bars == 1 ? " bar" : " bars") + " from bar " + juce::String ((int) (startBeat / 4.0) + 1) + " " + fx + " "
+                               + juce::String (juce::roundToInt (bpm)) + "bpm") + ".wav");
+    if (writeWav (f, buf, rate)) out.add (f.getFullPathName());
+    return out;
+}
+
 juce::AudioProcessorEditor* MeltdeckProcessor::createEditor() { return new MeltdeckEditor (*this); }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new MeltdeckProcessor(); }
