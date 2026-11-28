@@ -94,6 +94,12 @@ public:
 private:
     bool getView (double& v0, double& v1) const;
     void paintLive (juce::Graphics&, juce::Rectangle<float>);   // KIT ON: live scrolling scope
+    int liveZoom = 3;            // the kit scope's span (2 beats): close up, to see the hits
+    bool ignoreClick = false;
+    double lastPos = -1.0;       // KIT ON: to see the loop wrap (a new cycle dithers in)
+    int lastKitStep = -1;
+    bool kitOn() const { return proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f; }
+    static float trackShare() { return 0.5f; }   // KIT ON: the track waveform's share of the height (top)
     void seekTo (float x);
     MeltdeckProcessor& proc;
     int deck;

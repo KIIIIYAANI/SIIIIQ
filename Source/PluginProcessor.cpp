@@ -709,7 +709,9 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         // the kit runs on its track's clock (tempo and beat phase), not the master's, so the loop and the kit are
         // always together: with SYNC on the track is on the master anyway; with SYNC off the kit follows the track
         BeatContext kctx = ctx;
-        if (dk.kitClockOk && dk.kitClockBps > 0.0)
+        // only while the track plays: a paused track's clock stands still, so the kit starts on the track's own
+        // beat (not on a clock that ran on while paused)
+        if (dk.kitClockOk && dk.kitClockBps > 0.0 && dk.uiPlaying.load())
         {
             const double bps = dk.kitClockBps;
             if (! kitClockInit[i]) { kitBeat[i] = dk.kitClockBeat; kitClockInit[i] = true; }

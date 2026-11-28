@@ -95,6 +95,7 @@ public:
     // Metering / status
     std::atomic<double> uiBpm { 120.0 }, uiBeat { 0.0 };
     std::atomic<float> uiKitBpm[Params::numDecks] {};   // the tempo each kit runs at now (its track's)
+    std::atomic<float> uiLkDuck[Params::numDecks] {};   // how far the ducked part is down now (0..1)
     std::atomic<float> uiLevel { 0.f };
     std::atomic<int> uiRecState { 0 };     // 0 idle, 1 waiting, 2 recording, 3 stopping, 4 done
     std::atomic<double> uiRecSeconds { 0.0 };
@@ -220,7 +221,6 @@ private:
     float lkEnv[Params::numDecks] {};
     double kitBeat[Params::numDecks] {};          // each kit's clock (follows its track)
     bool kitClockInit[Params::numDecks] {};
-    std::atomic<float> uiLkDuck[Params::numDecks] {};   // how far the ducked part is down now (0..1)
     std::atomic<float> *pLoopVol[Params::numDecks] {}, *pKitVol[Params::numDecks] {}, *pEq[Params::numDecks][2 + Params::numEqBands * 4] {}, *pLoopFx[Params::numDecks] {}, *pKitFx[Params::numDecks] {};
     // pickwhip duck: a deck routed into another is compressed under it, band by band (low < 200 Hz, mid, high > 2.5 kHz),
     // keyed by the target deck's own sound (before anything is routed into it)

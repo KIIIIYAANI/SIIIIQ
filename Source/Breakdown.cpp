@@ -1321,7 +1321,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                         if (a32 % 2 == 0 && padRec.load() && lastStepAbs != LLONG_MIN) continue;   // on a 1/16: written + played below
                         trigAt[r].push_back (i); trigHit[r].push_back (h | (heldVel[pd] << 8));
                     }
-            if (a32 % 2 != 0)
+            if (a32 % 2 != 0 && lastStepAbs != LLONG_MIN)   // (a start on the second half of a step plays that step now)
             {
                 // the second half of a split step: a 1/32 later, same hit and velocity
                 if (lastSt >= 0 && lastStepAbs != LLONG_MIN && lastStepAbs == (a32 - 1) / 2)
@@ -1336,7 +1336,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                             }
                 continue;
             }
-            const long long a = a32 / 2;
+            const long long a = (a32 - (((a32 % 2) + 2) % 2)) / 2;   // floor (a32 / 2), also below zero
             if (a == lastStepAbs) continue;
             if (lastStepAbs == LLONG_MIN)
             {

@@ -416,7 +416,7 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
     // beat lines that scroll with the sound
     {
         const double rate = juce::jmax (8000.0, (double) dk.live.rate.load());
-        const double spanSec = spanBeats[juce::jlimit (0, 5, zoom)] * 60.0 / bpm;
+        const double spanSec = spanBeats[juce::jlimit (0, 5, liveZoom)] * 60.0 / bpm;
         const double chunks = juce::jlimit (8.0, (double) LiveScope::size - 2, spanSec * rate / LiveScope::chunk);
         const double chunksPerBeat = 60.0 / bpm * rate / LiveScope::chunk;
         const double frac = proc.uiBeat.load() - std::floor (proc.uiBeat.load());
@@ -432,7 +432,7 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
     {
         const auto& lv = part == 0 ? dk.liveKit : dk.liveLoop;
         const double rate = juce::jmax (8000.0, (double) lv.rate.load());
-        const double spanSec = spanBeats[juce::jlimit (0, 5, zoom)] * 60.0 / bpm;
+        const double spanSec = spanBeats[juce::jlimit (0, 5, liveZoom)] * 60.0 / bpm;
         const int chunks = juce::jlimit (8, LiveScope::size - 2, (int) (spanSec * rate / LiveScope::chunk));
         const int w = lv.write.load();
         // did the part just come in? (sound now, after at least 0.3 s of silence)
@@ -471,13 +471,18 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
             else g.drawVerticalLine ((int) r.getX() + px, mid, mid + len);
         }
         // dithered fade-in: an ordered (4 x 4 Bayer) dither of the background colour covers the half, and a gradient
-        // from the right edge (where the sound enters) clears it over 0.7 s
+        // from the right edge (where the sound enters) clears it over 0.7 s. It also plays when the part starts a new
+        // cycle (the loop wraps, the kit pattern goes back to step 1). LOOP / KIT DUCK: the ducked half is dithered
+        // over, as dense as the duck is deep
         const double t = (nowMs - enterMs[part]) / 700.0;
-        if (t >= 0.0 && t < 1.0)
+        const int duckMode = (int) proc.apvts.getRawParameterValue (Params::d (deck, "lkDuck"))->load();
+        const float duck = (duckMode == 1 && part == 1) || (duckMode == 2 && part == 0) ? juce::jlimit (0.f, 1.f, proc.uiLkDuck[deck].load()) : 0.f;
+        if ((t >= 0.0 && t < 1.0) || duck > 0.02f)
         {
             static constexpr int bayer[16] { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
             const float cell = 3.f;
             const float y0 = part == 0 ? r.getY() : mid, y1 = part == 0 ? mid : r.getBottom();
+            const bool fading = t >= 0.0 && t < 1.0;
             g.setColour (ink);
             int cy = 0;
             for (float y = y0; y < y1; y += cell, ++cy)
@@ -486,8 +491,9 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
                 for (float x = r.getX(); x < r.getRight(); x += cell, ++cx)
                 {
                     const float fromRight = (r.getRight() - x) / r.getWidth();      // 0 at the right edge
-                    const float reveal = (float) t * 1.6f - fromRight * 0.6f;      // the right side clears first
-                    if ((float) bayer[(cy & 3) * 4 + (cx & 3)] / 16.f >= reveal)
+                    const float reveal = fading ? (float) t * 1.6f - fromRight * 0.6f : 1.f;   // the right side clears first
+                    const float cover = juce::jmax (1.f - reveal, duck * 0.8f);    // 0 = clear, 1 = all dither
+                    if ((float) bayer[(cy & 3) * 4 + (cx & 3)] / 16.f < cover)
                         g.fillRect (x, y, cell, cell);
                 }
             }
@@ -518,7 +524,7 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
     g.fillRect (r.getRight() - 2.f, r.getY(), 2.f, r.getHeight());
     g.setFont (bold (9.f));
     g.setColour (juce::Colours::white.withAlpha (0.55f));
-    const double sb = spanBeats[juce::jlimit (0, 5, zoom)];
+    const double sb = spanBeats[juce::jlimit (0, 5, liveZoom)];
     g.drawText ("KIT    LIVE  " + (sb >= 4.0 ? juce::String ((int) (sb / 4.0)) + (sb >= 8.0 ? " BARS" : " BAR") : juce::String (sb, 1) + " BEAT" + (sb == 1.0 ? "" : "S")),
                 r.reduced (6.f, 3.f), juce::Justification::topLeft);
     g.drawText ("LOOP", r.reduced (6.f, 3.f), juce::Justification::bottomLeft);
@@ -532,15 +538,31 @@ void Waveform::paint (juce::Graphics& g)
     auto& d = proc.getDeck (deck);
     const bool kitNow = proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f;
     if (kitNow && ! wasKit) enterMs[0] = enterMs[1] = juce::Time::getMillisecondCounterHiRes();   // the split scope fades in
+    if (kitNow && d.uiPlaying.load())
+    {
+        // a new cycle: the track jumps back (the loop wraps), or the kit pattern goes back to step 1
+        const double pos = d.uiPos.load();
+        if (lastPos >= 0.0 && pos < lastPos - 0.25 * (d.getSampleForGui() != nullptr ? d.getSampleForGui()->sampleRate : 44100.0)) enterMs[1] = juce::Time::getMillisecondCounterHiRes();
+        lastPos = pos;
+        const int st = proc.getKit (deck).uiStep.load();
+        if (st == 0 && lastKitStep > 0) enterMs[0] = juce::Time::getMillisecondCounterHiRes();
+        lastKitStep = st;
+    }
+    else { lastPos = -1.0; lastKitStep = -1; }
     wasKit = kitNow;
     if (kitNow)
     {
-        juce::Graphics::ScopedSaveState ss (g);
-        g.reduceClipRegion (r.toNearestInt());
-        paintLive (g, r);
+        // KIT ON: the whole track on top (ZOOM zooms it, click to jump), the live kit / loop scope under it (close up)
+        auto lr = r.withTrimmedTop (std::floor (r.getHeight() * trackShare()));
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (lr.toNearestInt());
+            paintLive (g, lr);
+        }
         g.setColour (juce::Colour (0xff3a3f4a));
         g.drawRoundedRectangle (r, 5.f, 1.f);
-        return;
+        g.drawHorizontalLine ((int) lr.getY(), r.getX(), r.getRight());
+        r = r.withBottom (lr.getY() - 1.f);
     }
     auto s = d.getSampleForGui();
     double v0 = 0, v1 = 1;
@@ -794,6 +816,8 @@ void Waveform::seekTo (float x)
 }
 void Waveform::mouseDown (const juce::MouseEvent& e)
 {
+    ignoreClick = kitOn() && e.y > getHeight() * trackShare();   // KIT ON: the scope under the track is not for seeking
+    if (ignoreClick) return;
     // a press inside a running loop grabs the loop (drag slides it); a click without dragging still seeks
     loopDrag = false; loopMoved = 0.0;
     auto& d = proc.getDeck (deck);
@@ -817,6 +841,7 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
 }
 void Waveform::mouseDrag (const juce::MouseEvent& e)
 {
+    if (ignoreClick) return;
     if (loopDrag)
     {
         auto& d = proc.getDeck (deck);
@@ -838,6 +863,7 @@ void Waveform::mouseDrag (const juce::MouseEvent& e)
 }
 void Waveform::mouseUp (const juce::MouseEvent& e)
 {
+    if (ignoreClick) { ignoreClick = false; return; }
     if (loopDrag && ! e.mouseWasDraggedSinceMouseDown()) seekTo ((float) e.x);
     loopDrag = false;
     repaint();
@@ -2366,10 +2392,28 @@ void KitPage::paint (juce::Graphics& g)
                 g.setColour (ck::paper.withAlpha (0.85f));
                 ck::brackets (g, cell.expanded (1.f, 2.f), 3.f, 1.2f);
             }
-            if (kk > 0 && st % juce::jmax (4, kit.barSteps.load()) == 0)
+            if (ck::daylight && v == 0 && ((st / 4) & 1) != 0)
             {
-                g.setColour (ck::stencil.withAlpha (0.5f));
-                g.fillRect (cell.getX() - (cw > 14.f ? 1.5f : 1.f) - 0.5f, rr.getY() + 1.f, 1.f, rr.getHeight() - 2.f);
+                // Skinny Cream: every other beat (4 steps) is a lighter band, so the beats read at a glance
+                g.setColour (ck::slateLit.withAlpha (0.28f));
+                g.fillRect (cell.reduced (1.f));
+            }
+            const bool barLine = st % juce::jmax (4, kit.barSteps.load()) == 0;
+            if (kk > 0 && (barLine || (ck::daylight && st % 4 == 0)))
+            {
+                const float gapX = cell.getX() - (cw > 14.f ? 1.5f : 1.f);
+                if (ck::daylight)
+                {
+                    // Skinny Cream: a dark line each beat, a heavier one each bar
+                    const float w = barLine ? 2.f : 1.f;
+                    g.setColour (juce::Colour (0xff3a2a1c).withAlpha (barLine ? 0.95f : 0.6f));
+                    g.fillRect (gapX - w * 0.5f, rr.getY(), w, rr.getHeight());
+                }
+                else
+                {
+                    g.setColour (ck::stencil.withAlpha (0.5f));
+                    g.fillRect (gapX - 0.5f, rr.getY() + 1.f, 1.f, rr.getHeight() - 2.f);
+                }
             }
         }
     }
@@ -3614,6 +3658,10 @@ void DeckStrip::setFocus (int pg)
     kitPage->setVisible (focus == pgKit && ! collapsed);
     seqStrip->setVisible (focus != pgKit && ! collapsed);
     for (auto* pd : pads) pd->setVisible (collapsed || focus != pgKit);
+    // stem volume: slide bars with the KIT in view, knobs (and mute keys) under the LOOP / MORE tabs
+    for (auto* ss : stemSlides) ss->setVisible (! collapsed && focus == pgKit);
+    for (auto* k : stemKnobs) k->setVisible (! collapsed && focus != pgKit);
+    for (auto* m : stemMutes) m->setVisible (! collapsed && focus != pgKit);
     helpLabel.setText (pageHelp[focus], juce::dontSendNotification);
     helpLabel.setVisible (focus != pgSeq && focus != pgKit && ! collapsed);
     resized();
@@ -3888,12 +3936,19 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
         seqStrip->setBounds (r.removeFromTop (52));
         r.removeFromTop (10);
     }
-    // stems: slide buttons (click = mute, drag = volume) where the effect tabs were
+    // stems: KIT view = slide bars (click = mute, drag = volume); LOOP view = a knob over a mute key per stem
     {
-        auto sRow = r.removeFromTop (28);
+        auto sRow = r.removeFromTop (kitView ? 28 : 74);
         sRow.removeFromLeft (36);
         const int sw = sRow.getWidth() / Params::numStems;
-        for (auto* ss : stemSlides) ss->setBounds (sRow.removeFromLeft (sw).reduced (3, 0));
+        for (int st = 0; st < Params::numStems; ++st)
+        {
+            auto cell = sRow.removeFromLeft (sw);
+            stemSlides[st]->setBounds (cell.reduced (3, 0));
+            auto mk = cell.removeFromBottom (20).reduced (6, 1);
+            stemMutes[st]->setBounds (mk);
+            stemKnobs[st]->setBounds (cell.withSizeKeepingCentre (juce::jmin (cell.getWidth(), 60), cell.getHeight()));
+        }
         fxTabArea = {};
     }
     r.removeFromTop (8);
