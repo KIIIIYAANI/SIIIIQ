@@ -695,6 +695,7 @@ void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, d
     stopLeft = -1;   // a new hit after pause: the FX ring as normal again
     auto& nv = v[next];
     next ^= 1;
+    transEnv = 1.f;
     nv.active = true; nv.pos = h.start; nv.speed = speed; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
     const double natural = h.len / juce::jmax (1.0e-6, speed);   // the slice as cut, in output samples
     nv.end = h.start + h.len;
@@ -800,11 +801,21 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
                 for (auto& f : bandLp) { f.set (3, outRate, juce::jmin (nyq, (double) (bd.lp > 0.f ? bd.lp : 20000.f)), 0.707, 0.0); f.reset(); }
                 bandRate = outRate;
             }
+            // MID BASS and BASSLINE keep their transients: for ~30 ms after each hit the sound skips the low-pass,
+            // then it eases into the band (the low-pass alone made them sound muffled)
+            const bool keepAttack = row == midb || row == bass;
+            const float tDec = (float) std::exp (-1.0 / (0.03 * outRate));
             for (int i = 0; i < n; ++i)
             {
                 float l = sL[i], r = sR[i];
                 if (bd.hp > 0.f) for (auto& f : bandHp) { l = f.process (l, 0); r = f.process (r, 1); }
+                const float dl = l, dr = r;
                 if (bd.lp > 0.f) for (auto& f : bandLp) { l = f.process (l, 0); r = f.process (r, 1); }
+                if (keepAttack && transEnv > 1.0e-4f)
+                {
+                    l += (dl - l) * transEnv; r += (dr - r) * transEnv;
+                    transEnv *= tDec;
+                }
                 sL[i] = l; sR[i] = r;
             }
         }

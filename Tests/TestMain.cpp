@@ -1,4 +1,5 @@
 // Headless test: load a track, separate stems, play through the engine, check stem muting, snapshot the UI.
+#include <typeinfo>
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 
@@ -1804,6 +1805,47 @@ int main (int argc, char** argv)
             std::unique_ptr<juce::AudioProcessorEditor> e3 (proc.createEditor());
             e3->setSize (MeltdeckEditor::designW, MeltdeckEditor::designH);
             for (int i = 0; i < 10; ++i) { rms (proc, 4); pump (33); }
+            {
+                // overlap audit: visible sibling controls must not cover each other
+                int overlaps = 0;
+                std::function<void (juce::Component&, juce::String)> walk = [&] (juce::Component& c, juce::String path)
+                {
+                    auto nm = [] (juce::Component* x)
+                    {
+                        juce::String n = typeid (*x).name();
+                        if (auto* b = dynamic_cast<juce::Button*> (x)) n << " '" << b->getButtonText() << "'";
+                        if (auto* l = dynamic_cast<juce::Label*> (x)) n << " '" << l->getText().substring (0, 20) << "'";
+                        if (x->getComponentID().isNotEmpty()) n << " #" << x->getComponentID();
+                        return n;
+                    };
+                    const int nc = c.getNumChildComponents();
+                    for (int i = 0; i < nc; ++i)
+                    {
+                        auto* a = c.getChildComponent (i);
+                        if (! a->isVisible() || a->getBounds().isEmpty()) continue;
+                        for (int j = i + 1; j < nc; ++j)
+                        {
+                            auto* b = c.getChildComponent (j);
+                            if (! b->isVisible() || b->getBounds().isEmpty()) continue;
+                            if (a->getProperties().contains ("overlay") || b->getProperties().contains ("overlay")) continue;
+                            {
+                                // planned layers: the cable hit layer, the window corner, the scope over the cover art, the EQ / VIS screens in one slot
+                                const juce::String ta = typeid (*a).name(), tb = typeid (*b).name(), both = ta + "|" + tb;
+                                if (both.contains ("CableHit") || both.contains ("ResizableCorner") || both.contains ("DuckTag")
+                                    || (both.contains ("ArtView") && both.contains ("Scope")) || (both.contains ("VisScreen") && both.contains ("EqScreen")))
+                                    continue;
+                            }
+                            const auto x = a->getBounds().getIntersection (b->getBounds());
+                            if (x.getWidth() > 2 && x.getHeight() > 2 && ++overlaps > 0)
+                                std::cout << "  OVERLAP" << suffix << " in " << path << ": " << nm (a) << " " << a->getBounds().toString()
+                                          << "  x  " << nm (b) << " " << b->getBounds().toString() << "\n";
+                        }
+                        walk (*a, path + "/" + juce::String (typeid (*a).name()).fromLastOccurrenceOf ("::", false, false).substring (0, 24));
+                    }
+                };
+                walk (*e3, "Editor");
+                check (overlaps == 0, juce::String ("no controls cover each other (") + suffix + ", " + juce::String (overlaps) + " overlaps)");
+            }
             auto im = e3->createComponentSnapshot (e3->getLocalBounds(), true, 1.0f);
             auto of = png.getSiblingFile (png.getFileNameWithoutExtension() + suffix);
             of.deleteFile();

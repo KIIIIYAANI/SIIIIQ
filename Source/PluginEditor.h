@@ -670,12 +670,14 @@ public:
     void setDrawerOpen (bool o);
     bool isDrawerOpen() const { return drawerOpen; }
     std::function<void()> onPull;              // click the front (closed) or the pull tab (open)
+    int openW = 520;                           // the open rack is laid out at this width (it is revealed as it slides out)
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
 private:
     bool drawerOpen = true;
-    juce::Rectangle<float> pullTab, lampArea;
+    bool spine() const { return ! drawerOpen && getWidth() < 80; }
+    juce::Rectangle<float> pullTab, lampArea, onLamp;
     MeltdeckProcessor& proc;
     int unit;
     juce::OwnedArray<ParamControl> controls, targets;
@@ -701,9 +703,11 @@ public:
     void setDrawerOpen (bool o);
     bool isDrawerOpen() const { return drawerOpen; }
     std::function<void()> onPull;
+    int openW = 420;
 private:
     bool drawerOpen = true;
-    juce::Rectangle<float> pullTab;
+    bool spine() const { return ! drawerOpen && getWidth() < 80; }
+    juce::Rectangle<float> pullTab, onLamp;
     // the band screen: frequency left to right (log), crossovers you can drag, each band's level, threshold and squash
     float xOf (float hz) const;
     float hzOf (float x) const;
@@ -847,7 +851,8 @@ private:
     // FX drawers: units 0-6 and SQUASH (7). One is open at a time (or none: the row tucks down to the fronts).
     static constexpr int numDrawers = 8;
     int fxDrawer = -1;
-    float drawerW[numDrawers] {};
+    juce::Rectangle<float> drawerR[numDrawers];
+    void drawerTargets (juce::Rectangle<float>* out) const;
     bool drawersPlaced = false;
     juce::Rectangle<int> fxRow;
     void pullDrawer (int i);

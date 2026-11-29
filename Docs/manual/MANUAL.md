@@ -308,9 +308,9 @@ Seven units: **PITCH DIST**, **DISTORT**, **GATE**, **MELT**, **FREEZE**, **PING
 
 **Drawers.** Each unit (and SQUASH) is a drawer. Only one drawer is open at a time.
 
-- **Open a drawer:** click its front (or the **▲** tab). The open drawer slides closed and the new one slides out, wide and easy to read.
+- **Open a drawer:** click its front. The closed drawers stack at the left as narrow spines, and the open one slides out to the right of them.
+- **On a spine:** the pickwhip socket is at the top, the name runs up the spine, and the lamp at the bottom turns the effect on or off (click it). Click anywhere else on the spine to open that drawer.
 - **Close it:** click **▼** on the open drawer. When all drawers are closed, the row shrinks to a slim line of fronts and the decks get the space.
-- **Closed front:** the on key with the name, lamps for where it runs (M, 1-4), the pickwhip socket and, when the row is tall, the unit's live screen.
 - The app remembers which drawer was open.
 
 - The keys **M 1 2 3 4** on each unit: **M** = on the master; **1 to 4** = an insert on those decks.
@@ -387,4 +387,6 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 - **FILTER** (left = low-pass, right = high-pass) is in the **EQ** screen section, first in the knob row.
 - **Pad hits play on top of the track.** The loop or track keeps sounding while kit and slice hits play, so the loop and the kit play independently.
 - **DUCK tags** rest on the gap between two racks, where the cable crosses it.
+- **Value pop-ups**: only one shows at a time. When you click to type, the pop-up goes away.
+- **MID BASS and BASSLINE** keep the attack of each note: the first ~30 ms skips the band's low-pass, so these rows stay punchy with BANDS on.
 - **Volume** is in the left corner of every deck, open or compact.

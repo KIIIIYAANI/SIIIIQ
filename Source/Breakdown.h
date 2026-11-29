@@ -17,7 +17,7 @@ struct RowBand { float hp, lp; };
 inline const RowBand rowBand[numRows] { { 0.f, 80.f },      // SUB BASS: the prominent stuff under 80 Hz
                                          { 30.f, 8000.f },   // KICK: low end + punch + beater click
                                          { 80.f, 300.f },    // MID BASS
-                                         { 30.f, 800.f },    // BASSLINE: the whole bass part
+                                         { 30.f, 2000.f },   // BASSLINE: the whole bass part (its pluck and growl reach up to ~2 kHz)
                                          { 150.f, 0.f },     // SNARE: body + crack
                                          { 400.f, 0.f },     // CLAP: no body, all crack
                                          { 200.f, 8000.f },  // PERC
@@ -132,6 +132,7 @@ struct RowEngine
     Biquad eq[3], bandHp[2], bandLp[2];        // the row's band (rowBand), before the EQ, when bandOn
     double bandRate = 0.0;
     bool bandOn = true;
+    float transEnv = 0.f;                      // MID BASS / BASSLINE: the attack of each hit skips the low-pass (keeps the pluck)
     // row FX
     juce::Reverb verb;
     float verbKey = -1.f;

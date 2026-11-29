@@ -194,6 +194,10 @@ void Knob::showTip()
     if (top == nullptr || top == this) return;
     if (tip == nullptr) tip = std::make_unique<ValueTip>();
     if (tip->getParentComponent() != top) top->addChildComponent (*tip);
+    // one value pop-up at a time: hide the one another knob left up (they stacked on top of each other)
+    static juce::Component::SafePointer<juce::Component> shown;
+    if (shown != nullptr && shown.getComponent() != tip.get()) shown->setVisible (false);
+    shown = tip.get();
     tip->text = (popupName.isNotEmpty() ? popupName + "  " : juce::String()) + getTextFromValue (getValue());
     const int w = juce::jlimit (60, 320, (int) (tip->text.length() * 7.2f) + 22), h = 24;
     auto kb = top->getLocalArea (this, getLocalBounds());
@@ -235,7 +239,11 @@ void Knob::mouseUp (const juce::MouseEvent& e)
     if (tip != nullptr) tip->hideSoon();
     if (resetClick) { resetClick = false; return; }
     juce::Slider::mouseUp (e);
-    if (! dragged && onClickToType && ! (learnActive && learnActive())) onClickToType();
+    if (! dragged && onClickToType && ! (learnActive && learnActive()))
+    {
+        if (tip != nullptr) tip->setVisible (false);   // the typing box takes its place
+        onClickToType();
+    }
 }
 
 //==============================================================================
@@ -2449,7 +2457,12 @@ void KitPage::tick()
     copyBtn.setEnabled (hasSel);
     dupBtn.setEnabled (hasSel);
     pasteBtn.setEnabled (clip.rows > 0);
-    repaint();
+    if (padView) { repaint(); return; }
+    // the moving parts are the header and the grid (left of the knob bank): repainting the whole page every frame
+    // also redrew ~110 knobs, which was most of the app's drawing time
+    const auto c = cols();
+    repaint (0, 0, getWidth(), headH);
+    repaint (0, headH, juce::jmax (0, (int) std::ceil (c.knobs) - 2), getHeight() - headH);
 }
 
 void KitPage::paint (juce::Graphics& g)
@@ -4539,6 +4552,31 @@ static void drawPullTab (juce::Graphics& g, juce::Rectangle<float> t, juce::Colo
     g.fillPath (a);
 }
 
+// A closed drawer in the tall row: a narrow spine. Pickwhip on top, the name running up the spine, an on lamp at the
+// bottom (click it to switch the effect on / off), the rest of the spine pulls the drawer out.
+static void drawSpine (juce::Graphics& g, juce::Rectangle<float> body, const juce::String& name, juce::Colour c, bool on,
+                       juce::Rectangle<float> lamp, bool hot)
+{
+    auto txt = body.withTrimmedTop (30.f).withTrimmedBottom (lamp.getHeight() + 10.f);
+    g.saveState();
+    g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, txt.getCentreX(), txt.getCentreY()));
+    const auto rt = juce::Rectangle<float> (txt.getHeight(), txt.getWidth()).withCentre (txt.getCentre());
+    g.setFont (ck::mono (11.f));
+    g.setColour (on ? c.brighter (0.3f) : (hot ? ck::phos : ck::stencil));
+    g.drawFittedText (name.toUpperCase(), rt.toNearestInt(), juce::Justification::centred, 1, 0.7f);
+    g.restoreState();
+    g.setColour (on ? c : ck::inkC);
+    g.fillEllipse (lamp);
+    g.setColour (on ? c.brighter (0.6f) : c.withAlpha (0.4f));
+    g.drawEllipse (lamp, 1.2f);
+    if (on) { g.setColour (c.withAlpha (0.25f)); g.fillEllipse (lamp.expanded (3.f)); }
+}
+
+static void toggleParam (MeltdeckProcessor& proc, const juce::String& id)
+{
+    if (auto* p = proc.apvts.getParameter (id)) p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.f : 1.f);
+}
+
 void FxUnit::setDrawerOpen (bool o)
 {
     if (o == drawerOpen) return;
@@ -4562,11 +4600,18 @@ void FxUnit::mouseMove (const juce::MouseEvent& e)
 void FxUnit::mouseUp (const juce::MouseEvent& e)
 {
     if (proc.learnMode.load() || e.mouseWasDraggedSinceMouseDown()) return;
+    if (spine() && onLamp.expanded (4.f).contains (e.position)) { toggleParam (proc, controls[0]->pid); repaint(); return; }
     if ((! drawerOpen || pullTab.contains (e.position)) && onPull) onPull();
 }
 
 void FxUnit::paintOverChildren (juce::Graphics& g)
 {
+    if (spine())
+    {
+        const bool on = proc.apvts.getRawParameterValue (controls[0]->pid)->load() > 0.5f;
+        drawSpine (g, body(), controls[0]->getButton() != nullptr ? controls[0]->getButton()->getButtonText() : juce::String(), accent, on, onLamp, isMouseOver (true));
+        return;
+    }
     const bool hot = isMouseOver (true) && (! drawerOpen || pullTab.contains (getMouseXYRelative().toFloat()));
     drawPullTab (g, pullTab, accent, drawerOpen, hot);
     if (drawerOpen || lampArea.isEmpty()) return;
@@ -4587,6 +4632,18 @@ void FxUnit::paintOverChildren (juce::Graphics& g)
 void FxUnit::resized()
 {
     auto r = body().toNearestInt().reduced (12, 8);
+    if (spine())
+    {
+        auto sp = body().toNearestInt().reduced (4, 6);
+        controls[0]->setVisible (false);
+        vis.setBounds ({});
+        lampArea = pullTab = {};
+        outJack.setBounds (sp.removeFromTop (22).withSizeKeepingCentre (20, 20));
+        onLamp = sp.removeFromBottom (16).withSizeKeepingCentre (14, 14).toFloat();
+        return;
+    }
+    controls[0]->setVisible (true);
+    onLamp = {};
     if (! drawerOpen)
     {
         // the closed front: [on key with the name] [where it runs] [pickwhip] [pull tab]
@@ -4606,6 +4663,8 @@ void FxUnit::resized()
         return;
     }
     lampArea = {};
+    // lay out at the full open width: while the drawer slides out, the rack is revealed from the left
+    r.setWidth (juce::jmin (760, juce::jmax (r.getWidth(), openW - (getWidth() - r.getWidth()))));   // a rack, not a stretched row
     // open: a wide, readable rack. Head: [on key] [M 1 2 3 4] ... [SEQ] [pickwhip] [pull tab]
     auto head = r.removeFromTop (24);
     pullTab = head.removeFromRight (24).toFloat().reduced (1.f, 1.f);
@@ -5175,15 +5234,26 @@ void SquashUnit::setDrawerOpen (bool o)
 void SquashUnit::resized()
 {
     auto r = body().toNearestInt().reduced (12, 8);
+    screen = {};
+    if (spine())
+    {
+        auto sp = body().toNearestInt().reduced (4, 6);
+        controls[0]->setVisible (false);
+        pullTab = {};
+        onLamp = sp.removeFromBottom (16).withSizeKeepingCentre (14, 14).toFloat();
+        return;
+    }
+    controls[0]->setVisible (true);
+    onLamp = {};
     if (! drawerOpen)
     {
         auto head = r.removeFromTop (juce::jmin (26, r.getHeight()));
         pullTab = head.removeFromRight (22).toFloat().reduced (1.f, 2.f);
         head.removeFromRight (4);
         controls[0]->setBounds (head);
-        screen = {};
         return;
     }
+    r.setWidth (juce::jmin (760, juce::jmax (r.getWidth(), openW - (getWidth() - r.getWidth()))));
     auto head = r.removeFromTop (24);
     pullTab = head.removeFromRight (24).toFloat().reduced (1.f, 1.f);
     controls[0]->setBounds (head.removeFromLeft (130));
@@ -5238,6 +5308,7 @@ void SquashUnit::mouseDrag (const juce::MouseEvent& e)
 
 void SquashUnit::mouseUp (const juce::MouseEvent& e)
 {
+    if (dragLine < 0 && spine() && onLamp.expanded (4.f).contains (e.position) && ! proc.learnMode.load()) { toggleParam (proc, "mb_on"); repaint(); return; }
     if (dragLine < 0 && ! proc.learnMode.load() && ! e.mouseWasDraggedSinceMouseDown()
         && (! drawerOpen || pullTab.contains (e.position)) && onPull) { onPull(); return; }
     if (dragLine >= 0)
@@ -5247,6 +5318,11 @@ void SquashUnit::mouseUp (const juce::MouseEvent& e)
 
 void SquashUnit::paintOverChildren (juce::Graphics& g)
 {
+    if (spine())
+    {
+        drawSpine (g, body(), "Squash", ck::lime, proc.apvts.getRawParameterValue ("mb_on")->load() > 0.5f, onLamp, isMouseOver (true));
+        return;
+    }
     {
         const bool hot = isMouseOver (true) && (! drawerOpen || pullTab.contains (getMouseXYRelative().toFloat()));
         drawPullTab (g, pullTab, ck::lime, drawerOpen, hot);
@@ -5816,36 +5892,43 @@ void MeltdeckEditor::pullDrawer (int i)
     board.repaint();
 }
 
-// Each drawer's width moves toward its target (snap = jump there). Open: FX rack 520, SQUASH 420; the closed fronts share the rest.
+// Where each drawer goes. One open: the closed ones stack at the left as spines (in order), the open one fills the rest
+// to their right. None open: slim fronts side by side.
+void MeltdeckEditor::drawerTargets (juce::Rectangle<float>* out) const
+{
+    const auto row = fxRow.toFloat();
+    if (fxDrawer < 0)
+    {
+        const float w = row.getWidth() / numDrawers;
+        for (int k = 0; k < numDrawers; ++k) out[k] = { row.getX() + k * w, row.getY(), w, row.getHeight() };
+        return;
+    }
+    constexpr float spineW = 44.f;
+    float x = row.getX();
+    for (int k = 0; k < numDrawers; ++k)
+        if (k != fxDrawer) { out[k] = { x, row.getY(), spineW, row.getHeight() }; x += spineW; }
+    out[fxDrawer] = { x, row.getY(), row.getRight() - x, row.getHeight() };
+}
+
+// Each drawer moves toward its place (snap = jump there): the open one slides out to the right from its spine
 void MeltdeckEditor::layoutFxRow (bool snap)
 {
     if (fxRow.isEmpty() || squashUnit == nullptr) return;
-    const float W = (float) fxRow.getWidth();
-    float target[numDrawers];
-    if (fxDrawer < 0) for (auto& t : target) t = W / numDrawers;
-    else
-    {
-        const float ow = fxDrawer == numDrawers - 1 ? 420.f : 520.f;
-        for (int k = 0; k < numDrawers; ++k) target[k] = k == fxDrawer ? ow : (W - ow) / (numDrawers - 1);
-    }
-    bool moving = false;
-    float sum = 0.f;
+    juce::Rectangle<float> target[numDrawers];
+    drawerTargets (target);
+    const int openW = fxDrawer >= 0 ? juce::roundToInt (target[fxDrawer].getWidth()) : 520;
+    for (auto* u : fxUnits) u->openW = openW;
+    squashUnit->openW = openW;
     for (int k = 0; k < numDrawers; ++k)
     {
-        const float d = target[k] - drawerW[k];
-        drawerW[k] = (snap || std::abs (d) < 1.5f) ? target[k] : drawerW[k] + d * 0.35f;   // ease out
-        moving = moving || drawerW[k] != target[k];
-        sum += drawerW[k];
+        auto& c = drawerR[k];
+        const auto& t = target[k];
+        auto step = [snap] (float a, float b) { return (snap || std::abs (b - a) < 1.5f) ? b : a + (b - a) * 0.35f; };   // ease out
+        c = { step (c.getX(), t.getX()), step (c.getY(), t.getY()), step (c.getWidth(), t.getWidth()), step (c.getHeight(), t.getHeight()) };
+        drawerComp (k)->setBounds (c.getSmallestIntegerContainer().getIntersection (fxRow));
     }
-    float x = (float) fxRow.getX();
-    for (int k = 0; k < numDrawers; ++k)
-    {
-        const float w = drawerW[k] * W / juce::jmax (1.f, sum);   // always fill the row exactly
-        const int x0 = juce::roundToInt (x), x1 = juce::roundToInt (x + w);
-        drawerComp (k)->setBounds (x0, fxRow.getY(), x1 - x0, fxRow.getHeight());
-        x += w;
-    }
-    juce::ignoreUnused (moving);
+    // the drawer sliding out goes over the ones it passes
+    if (fxDrawer >= 0) drawerComp (fxDrawer)->toFront (false);
 }
 
 void MeltdeckEditor::layoutBoard()
@@ -5883,10 +5966,11 @@ void MeltdeckEditor::layoutBoard()
     rowA.removeFromLeft (8);
     place (rowA, *topControls[11], 64, true);   // TAKE
     place (rowA, *topControls[12], 50, true);   // Mix in takes
-    place (rowA, takeStatus, 170);
-    rowA.removeFromLeft (4);
-    masterDrag.setBounds (rowA.removeFromLeft (84).withSizeKeepingCentre (84, 26));
-    masterDragMenu.setBounds (rowA.removeFromLeft (20).withSizeKeepingCentre (20, 26));
+    // the master drag-out keeps its place at the right end; the TAKE text gets what is left (never under it)
+    masterDragMenu.setBounds (rowA.removeFromRight (20).withSizeKeepingCentre (20, 26));
+    masterDrag.setBounds (rowA.removeFromRight (84).withSizeKeepingCentre (84, 26));
+    rowA.removeFromRight (4);
+    takeStatus.setBounds (rowA.reduced (3, 0));
 
     place (rowB, *topControls[2], 80);          // rec to
     place (rowB, *topControls[3], 140);         // rec source
@@ -6760,17 +6844,13 @@ void MeltdeckEditor::applySkin()
 void MeltdeckEditor::timerCallback()
 {
     {
-        // FX drawers slide toward their widths
+        // FX drawers slide toward their places
         bool sliding = false;
         if (! fxRow.isEmpty())
         {
-            const float W = (float) fxRow.getWidth();
-            const float ow = fxDrawer == numDrawers - 1 ? 420.f : 520.f;
-            for (int k = 0; k < numDrawers && ! sliding; ++k)
-            {
-                const float t = fxDrawer < 0 ? W / numDrawers : (k == fxDrawer ? ow : (W - ow) / (numDrawers - 1));
-                sliding = drawerW[k] != t;
-            }
+            juce::Rectangle<float> t[numDrawers];
+            drawerTargets (t);
+            for (int k = 0; k < numDrawers && ! sliding; ++k) sliding = drawerR[k] != t[k];
         }
         if (sliding) layoutFxRow (false);
     }
