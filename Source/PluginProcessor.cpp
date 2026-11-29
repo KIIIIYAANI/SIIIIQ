@@ -236,6 +236,7 @@ MeltdeckProcessor::MeltdeckProcessor()
     takeWriter = std::make_unique<TakeWriterThread> (*this);
     takeWriter->startThread();
     startTimerHz (20);
+    restoreLastRecordings();
     if (wrapperType == wrapperType_Standalone)
     {
         // a marker that lives while the app runs: still there at the next start = the app did not close normally
@@ -2008,6 +2009,32 @@ juce::File MeltdeckProcessor::renderKitToFile (int deck, int rowMask, const juce
         }
     }
     return f;
+}
+
+void MeltdeckProcessor::restoreLastRecordings()
+{
+    // after a restart: the newest TAKE folder and the newest REC file in Recordings, so the drag-outs still work
+    auto dir = getRecordingsFolder();
+    if (! dir.isDirectory()) return;
+    if (lastTakeFolder == juce::File())
+    {
+        juce::File best; juce::Time bt;
+        for (auto& d : dir.findChildFiles (juce::File::findDirectories, false, "Take_*"))
+            if (d.getChildFile ("Master.wav").existsAsFile() && d.getLastModificationTime() > bt) { best = d; bt = d.getLastModificationTime(); }
+        if (best != juce::File())
+        {
+            lastTakeFolder = best;
+            lastTakeFiles.clear();
+            for (auto& f : best.findChildFiles (juce::File::findFiles, false, "*.wav")) lastTakeFiles.add (f.getFileName());
+        }
+    }
+    if (lastRecordedFile.isEmpty())
+    {
+        juce::File best; juce::Time bt;
+        for (auto& f : dir.findChildFiles (juce::File::findFiles, false, "STEMSIIQ_*.wav"))
+            if (f.getLastModificationTime() > bt) { best = f; bt = f.getLastModificationTime(); }
+        if (best != juce::File()) lastRecordedFile = best.getFullPathName();
+    }
 }
 
 juce::File MeltdeckProcessor::lastTakeFile (int stream) const

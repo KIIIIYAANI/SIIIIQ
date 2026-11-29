@@ -177,6 +177,23 @@ inline void drawHolo (juce::Graphics& g, juce::Rectangle<float> r, float corner,
 namespace ui
 {
 // A manga-inked steel plate: hard offset shadow, brushed metal, screentone, hazard tab, bolts.
+// Draw a picture made at the screen's pixel scale `sc` so that each of its pixels lands on one screen pixel: `at` moves by
+// less than half a pixel onto the pixel grid. CoreGraphics then copies it straight instead of resampling it every frame.
+inline void drawPixelAligned (juce::Graphics& g, const juce::Component& c, const juce::Image& img, float sc, juce::Point<float> at)
+{
+    juce::Point<float> off;
+    if (auto* top = c.getTopLevelComponent())
+    {
+        float ds = 1.f;
+        if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (top->getScreenBounds())) ds = (float) d->scale;
+        const auto p = top->getLocalPoint (&c, at) * ds;
+        off = { (std::round (p.x) - p.x) / sc, (std::round (p.y) - p.y) / sc };
+    }
+    g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+    g.drawImageTransformed (img, juce::AffineTransform::scale (1.f / sc).translated (at.x + off.x, at.y + off.y));
+    g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+}
+
 class Plate : public juce::Component
 {
 public:
@@ -186,14 +203,13 @@ public:
     {
         // the plate picture is made at the screen's real pixel scale, so drawing it is a straight copy (no smoothing)
         const float scale = skin.skin == cockpit
-                          ? juce::jlimit (1.f, 4.f, std::round (g.getInternalContext().getPhysicalPixelScaleFactor() * 8.f) / 8.f) : 2.f;
-        if (cache.getWidth() != (int) (getWidth() * scale) || cache.getHeight() != (int) (getHeight() * scale) || cachedSkin != skin.skin + (ck::daylight ? 100 : 0))
+                          ? juce::jlimit (1.f, 4.f, g.getInternalContext().getPhysicalPixelScaleFactor()) : 2.f;
+        if (cache.getWidth() != (int) std::ceil (getWidth() * scale) || cache.getHeight() != (int) std::ceil (getHeight() * scale)
+            || cachedSkin != skin.skin + (ck::daylight ? 100 : 0) || std::abs (cacheScale - scale) > 1.0e-4f)
             renderCache (scale);
         if (skin.skin == cockpit)
         {
-            g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
-            g.drawImage (cache, getLocalBounds().toFloat());
-            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+            drawPixelAligned (g, *this, cache, scale, {});
             ck::drawLongShadows (g, *this);
             drawCockpitLamps (g, body(), look, skin);
             return;
@@ -276,7 +292,8 @@ private:
     void renderCache (float scale)
     {
         cachedSkin = skin.skin + (ck::daylight ? 100 : 0);
-        cache = juce::Image (juce::Image::ARGB, juce::jmax (1, (int) (getWidth() * scale)), juce::jmax (1, (int) (getHeight() * scale)), true);
+        cacheScale = scale;
+        cache = juce::Image (juce::Image::ARGB, juce::jmax (1, (int) std::ceil (getWidth() * scale)), juce::jmax (1, (int) std::ceil (getHeight() * scale)), true);
         juce::Graphics g (cache);
         g.addTransform (juce::AffineTransform::scale (scale));
         auto r = body();
@@ -365,7 +382,7 @@ private:
         g.drawRoundedRectangle (r.reduced (2.5f), 6.5f, 1.f);
     }
 
-    juce::Image cache;
+    juce::Image cache; float cacheScale = 0.f;
     int cachedSkin = -1;
 };
 

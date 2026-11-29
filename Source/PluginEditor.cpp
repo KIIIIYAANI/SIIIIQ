@@ -1,3 +1,4 @@
+#include <typeinfo>
 #include "PluginEditor.h"
 #include "BinaryData.h"
 #include "Metadata.h"
@@ -406,11 +407,17 @@ void Scope::paint (juce::Graphics& g)
         const int i = (w - show - 2 - k + 2 * N) & (N - 1);
         if (buf.data[(size_t) i] <= 0.f && buf.data[(size_t) ((i + 1) & (N - 1))] > 0.f) { start = i; break; }
     }
+    // about one point per pixel (a 512-point zigzag in a 100 px box cost CoreGraphics a lot and looked the same)
     juce::Path p;
-    for (int x = 0; x < show; ++x)
+    const int pts = juce::jlimit (2, show, (int) r.getWidth() + 1);
+    p.preallocateSpace (pts * 3 + 4);
+    for (int x = 0; x < pts; ++x)
     {
-        const float v = juce::jlimit (-1.f, 1.f, buf.data[(size_t) ((start + x) & (N - 1))]);
-        const float px = r.getX() + r.getWidth() * x / (show - 1), py = r.getCentreY() - v * r.getHeight() * 0.44f;
+        const int i0 = x * (show - 1) / (pts - 1), i1 = juce::jmax (i0 + 1, (x + 1) * (show - 1) / (pts - 1));
+        float v = 0.f;   // the sample with the largest swing in this pixel keeps the peaks
+        for (int i = i0; i < i1 && i < show; ++i) { const float u = buf.data[(size_t) ((start + i) & (N - 1))]; if (std::abs (u) > std::abs (v)) v = u; }
+        v = juce::jlimit (-1.f, 1.f, v);
+        const float px = r.getX() + r.getWidth() * x / (pts - 1), py = r.getCentreY() - v * r.getHeight() * 0.44f;
         if (x == 0) p.startNewSubPath (px, py); else p.lineTo (px, py);
     }
     g.setColour (col.withAlpha (0.3f));
@@ -865,10 +872,11 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
         key << juce::String::toHexString ((juce::pointer_sized_int) s.get()) << "|" << v0 << "|" << span << "|" << W << "|" << H << "|"
             << (int) s->hasStems << "|" << juce::roundToInt (s->stemProgress.load() * 200.f) << "|" << (int) s->binColours.size() << "|" << (int) ck::daylight;
         for (float sg : stemGain) key << "|" << juce::roundToInt (sg * 1000.f);
+        const float sc = juce::jlimit (1.f, 4.f, g.getInternalContext().getPhysicalPixelScaleFactor());   // the screen's real pixel size
+        key << "|" << juce::roundToInt (sc * 1000.f);
         if (key != barsKey || ! barsImg.isValid())
         {
             barsKey = key;
-            const float sc = 2.f;   // sharp on retina screens
             const int iw = juce::jmax (1, (int) std::ceil (r.getWidth() * sc)), ih = juce::jmax (1, (int) std::ceil (r.getHeight() * sc));
             if (barsImg.getWidth() == iw && barsImg.getHeight() == ih) barsImg.clear (barsImg.getBounds());
             else barsImg = juce::Image (juce::Image::ARGB, iw, ih, true);
@@ -876,7 +884,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
             ig.addTransform (juce::AffineTransform::translation (-r.getX(), -r.getY()).scaled (sc));
             drawBars (ig);
         }
-        g.drawImage (barsImg, r.withWidth (barsImg.getWidth() / 2.f).withHeight (barsImg.getHeight() / 2.f), juce::RectanglePlacement::stretchToFit);
+        drawPixelAligned (g, *this, barsImg, sc, r.getTopLeft());   // made at screen pixel size: a straight copy
     }
     g.setColour (juce::Colours::white.withAlpha (0.2f));
     g.drawHorizontalLine ((int) base, r.getX(), r.getRight());
@@ -3352,7 +3360,11 @@ void EqScreen::timerCallback()
 {
     if (! isShowing() || mode == 2) return;
     takeOut.setVisible (mode == 1 && ! bare);
-    if (mode == 1) { repaint(); return; }
+    if (mode == 1)
+    {
+        if (proc.uiRecState.load() != 0 || drawnSig != uiSig || uiMouseMoved || uiSigTick % 15 == 0) { drawnSig = uiSig; repaint(); }
+        return;
+    }
     // spectrum of the loop audio: 2048-point FFT (Hann), 64 log bands from 20 Hz to 20 kHz, fast up / slow down
     auto& sb = proc.getDeck (deck).loopScope;
     const int w = sb.write.load();
@@ -3377,7 +3389,14 @@ void EqScreen::timerCallback()
         bars[(size_t) b] = lv > bars[(size_t) b] ? lv : bars[(size_t) b] * 0.86f + lv * 0.14f;
         peaks[(size_t) b] = juce::jmax (bars[(size_t) b], peaks[(size_t) b] - 0.012f);
     }
-    repaint();
+    // redraw only while the spectrum moves (bars rise or fall) or a setting / the mouse changed
+    float moved = 0.f;
+    for (size_t b = 0; b < bars.size(); ++b) moved = juce::jmax (moved, std::abs (bars[b] - drawnBars[b]), std::abs (peaks[b] - drawnPeaks[b]));
+    if (moved > 0.002f || drawnSig != uiSig || uiMouseMoved)
+    {
+        drawnBars = bars; drawnPeaks = peaks; drawnSig = uiSig;
+        repaint();
+    }
 }
 
 bool EqScreen::hitTest (int x, int y)
@@ -4530,16 +4549,35 @@ void DeckStrip::refresh()
                 b->setTooltip (hasStems ? juce::String (Params::stemNames[st2]) + ": click to turn the stem off (dark key), click again to turn it on (lit key)" : why);
     }
     mixKnobs[4]->setAlpha (proc.apvts.getRawParameterValue (Params::d (deck, "sync"))->load() > 0.5f ? 0.35f : 1.f);   // Rate only matters with Sync off
-    if (focus == pgSeq) seqGrid->repaint();
-    if (focus == pgKit && ! collapsed) kitPage->tick();
-    else seqStrip->tick();
     for (auto* m : stemMutes) { m->setAlpha (hasStems ? 1.f : 0.35f); m->setEnabled (hasStems); }
     for (auto* ss : stemSlides) { ss->setAlpha (hasStems ? 1.f : 0.35f); ss->setEnabled (hasStems); }
 
-    wave.repaint();
-    art.repaint();
-    scope.repaint();
-    bpm.repaint();
+    // redraw the screens only while something changes: playing, sound (kit, hits, tails), a setting, the position, the
+    // stems, or the mouse over this deck. A slow pass every 0.5 s catches anything else.
+    const double pos = d.uiPos.load();
+    const float stemP = s != nullptr ? s->stemProgress.load() : -1.f;
+    const bool live = d.uiPlaying.load() || d.uiPending.load() || d.uiPeak.load() > 1.0e-4f
+                      || proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f
+                      || drawnSig != uiSig || pos != drawnPos || s.get() != drawnSample || stemP != drawnStem
+                      || (uiMouseMoved && isMouseOver (true));
+    quietTicks = live ? 0 : quietTicks + 1;
+    drawnSig = uiSig; drawnPos = pos; drawnSample = s.get(); drawnStem = stemP;
+    if (quietTicks < 15 || quietTicks % 15 == 0)   // keep drawing 0.5 s after the last change (fades, decays)
+    {
+        if (focus == pgSeq) seqGrid->repaint();
+        if (focus == pgKit && ! collapsed) kitPage->tick();
+        else seqStrip->tick();
+        wave.repaint();
+        scope.repaint();
+    }
+    {
+        // the art and the BPM readout change only with the track, a setting, the tempo or MIDI learn
+        juce::uint64 k = uiSig ^ (juce::uint64) (juce::pointer_sized_uint) s.get();
+        k = k * 31 + (juce::uint64) juce::roundToInt (proc.uiBpm.load() * 100.0);
+        k = k * 31 + (proc.learnMode.load() ? 1u : 0u) + (d.beatMapActive() ? 2u : 0u);
+        if (k != bpmKey) { bpmKey = k; bpm.repaint(); art.repaint(); }
+        else if (uiMouseMoved && art.isMouseOver (true)) art.repaint();
+    }
     for (auto* p : pads) p->tick();
 }
 
@@ -5646,7 +5684,7 @@ void Board::paintOverChildren (juce::Graphics& g)
         }
         cacheCockpit (g.getInternalContext().getPhysicalPixelScaleFactor());
         g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);   // smooth shading: no need for smooth resampling
-        g.drawImage (ovImg, all);
+        g.drawImageTransformed (ovImg, juce::AffineTransform::scale (1.f / bgScale));   // one image pixel = one screen pixel
         g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
         drawCockpitOverlay (g, all, skin, false, true);
         if (overlay) overlay (g);
@@ -5697,21 +5735,42 @@ void Board::paintOverChildren (juce::Graphics& g)
 void Board::cacheCockpit (float pixelScale)
 {
     // made at the screen's real pixel scale, so drawing it is a straight copy (no resampling)
-    const float sc = juce::jlimit (0.5f, 4.f, std::round (pixelScale * 100.f) / 100.f);
-    const juce::int64 key = (juce::int64) getWidth() * 4 + (juce::int64) getHeight() * 100000 + (ck::daylight ? 1 : 0) + (juce::int64) (sc * 100.f) * 1000000000LL;
+    const float sc = juce::jlimit (0.5f, 4.f, pixelScale);
+    const juce::int64 key = (juce::int64) getWidth() * 4 + (juce::int64) getHeight() * 100000 + (ck::daylight ? 1 : 0) + (juce::int64) std::round (sc * 10000.f) * 1000000000LL;
     if (key == bgKey && bgImg.isValid()) return;
     bgKey = key;
     const auto all = getLocalBounds().toFloat();
-    const int iw = juce::jmax (1, juce::roundToInt (getWidth() * sc)), ih = juce::jmax (1, juce::roundToInt (getHeight() * sc));
+    const int iw = juce::jmax (1, (int) std::ceil (getWidth() * sc)), ih = juce::jmax (1, (int) std::ceil (getHeight() * sc));
+    bgScale = sc;
     bgImg = juce::Image (juce::Image::ARGB, iw, ih, true);
     ovImg = juce::Image (juce::Image::ARGB, iw, ih, true);
-    { juce::Graphics ig (bgImg); ig.addTransform (juce::AffineTransform::scale ((float) iw / getWidth(), (float) ih / getHeight())); drawCockpitBackground (ig, all, skin); }
-    { juce::Graphics ig (ovImg); ig.addTransform (juce::AffineTransform::scale ((float) iw / getWidth(), (float) ih / getHeight())); drawCockpitOverlay (ig, all, skin, true, false); }
+    { juce::Graphics ig (bgImg); ig.addTransform (juce::AffineTransform::scale (sc)); drawCockpitBackground (ig, all, skin); }
+    { juce::Graphics ig (ovImg); ig.addTransform (juce::AffineTransform::scale (sc)); drawCockpitOverlay (ig, all, skin, true, false); }
 }
 
 void Board::paint (juce::Graphics& g)
 {
-    if (skin.skin == cockpit) { cacheCockpit (g.getInternalContext().getPhysicalPixelScaleFactor()); g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality); g.drawImage (bgImg, getLocalBounds().toFloat()); return; }
+    // dev profiling: SIIQ_PAINTLOG=1 prints the repainted area (in boards per second) and the busiest rects every 2 s
+    static const bool plog = juce::SystemStats::getEnvironmentVariable ("SIIQ_PAINTLOG", {}).isNotEmpty();
+    if (plog)
+    {
+        static double t0 = juce::Time::getMillisecondCounterHiRes(); static double area = 0; static std::map<juce::String, int> rs;
+        const auto cb = g.getClipBounds(); area += (double) cb.getWidth() * cb.getHeight();
+        rs[cb.toString()]++;
+        const double t = juce::Time::getMillisecondCounterHiRes();
+        if (t - t0 > 2000.0)
+        {
+            juce::String o; o << "AREA/s " << juce::String (area / ((t - t0) / 1000.0) / (getWidth() * (double) getHeight()), 2) << " boards\n";
+            std::vector<std::pair<int, juce::String>> v; for (auto& kv : rs) v.push_back ({ kv.second, kv.first });
+            std::sort (v.rbegin(), v.rend());
+            for (size_t i = 0; i < std::min<size_t> (40, v.size()); ++i) { auto r = juce::Rectangle<int>::fromString (v[i].second); juce::String nm;
+              for (auto* c = getComponentAt (r.getCentre()); c != nullptr && c != this; c = c->getParentComponent())
+              { if (c->getBounds().getWidth() * c->getBounds().getHeight() >= r.getWidth() * r.getHeight() * 0.8) { nm = typeid (*c).name(); break; } }
+              o << v[i].first << "  " << v[i].second << "  " << nm << "\n"; }
+            std::fprintf (stderr, "%s\n", o.toRawUTF8()); t0 = t; area = 0; rs.clear();
+        }
+    }
+    if (skin.skin == cockpit) { cacheCockpit (g.getInternalContext().getPhysicalPixelScaleFactor()); g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality); g.drawImageTransformed (bgImg, juce::AffineTransform::scale (1.f / bgScale)); return; }
     if (skin.skin == rainbro) { drawRainbroBackground (g, getLocalBounds().toFloat(), skin); return; }
     if (skin.skin == sewerpunx) { drawSewerBackground (g, getLocalBounds().toFloat(), 0); return; }
     if (skin.skin == gonzo) { drawGonzoBackground (g, getLocalBounds().toFloat(), skin); return; }
@@ -5813,8 +5872,9 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     board.overlay = [this] (juce::Graphics& g) { drawCables (g); };
 
     topPlate.addAndMakeVisible (masterDrag);
-    masterDrag.setTooltip ("Drag the master from the last TAKE into your DAW (record a TAKE first; armed decks come as their own files)");
-    masterDrag.ready = [this] { return proc.lastTakeFile (0).existsAsFile(); };
+    masterDrag.setTooltip ("Drag the newest recording into your DAW or Finder: the last TAKE master (armed decks come as their own files), or the last REC if it is newer");
+    masterDrag.ready = [this] { return ! masterDragSources().isEmpty(); };
+    masterDrag.onNotReady = [this] { status.setText ("Nothing to drag yet: press TAKE (or REC), play, then stop", juce::dontSendNotification); };
     masterDrag.makeFiles = [this] { return masterDragFiles(); };
     topPlate.addAndMakeVisible (masterDragMenu);
     masterDragMenu.setTooltip ("MASTER drag-out: file type, and one master file or each deck as its own file");
@@ -5975,7 +6035,13 @@ void MeltdeckEditor::resized() { applyBoardTransform(); }
 void MeltdeckEditor::applyBoardTransform()
 {
     const float s = juce::jmin (getWidth() / (float) designW, getHeight() / (float) designH);
-    const float ox = (getWidth() - designW * s) * 0.5f, oy = (getHeight() - designH * s) * 0.5f;
+    float ox = (getWidth() - designW * s) * 0.5f, oy = (getHeight() - designH * s) * 0.5f;
+    {
+        // start the board on a whole screen pixel, so its cached pictures copy straight (no resampling)
+        float ds = 1.f;
+        if (auto* dp = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds())) ds = (float) dp->scale;
+        ox = std::round (ox * ds) / ds; oy = std::round (oy * ds) / ds;
+    }
     board.setTransform (juce::AffineTransform::rotation (shakeRot, designW * 0.5f, designH * 0.5f)
                             .scaled (s)
                             .translated (ox + shakeOffset.x * s, oy + shakeOffset.y * s));
@@ -6008,10 +6074,15 @@ void MeltdeckEditor::drawerTargets (juce::Rectangle<float>* out) const
         for (int k = 0; k < numDrawers; ++k) out[k] = { row.getX() + k * w, row.getY(), w, row.getHeight() };
         return;
     }
-    constexpr float spineW = 44.f;
+    // a small gap between spines, and a wider lit slot where the open drawer sits in the line-up
+    constexpr float spineW = 44.f, gap = 4.f, slotW = 14.f;
     float x = row.getX();
     for (int k = 0; k < numDrawers; ++k)
-        if (k != fxDrawer) { out[k] = { x, row.getY(), spineW, row.getHeight() }; x += spineW; }
+    {
+        if (k == fxDrawer) { x += slotW + gap; continue; }
+        out[k] = { x, row.getY(), spineW, row.getHeight() };
+        x += spineW + gap;
+    }
     out[fxDrawer] = { x, row.getY(), row.getRight() - x, row.getHeight() };
 }
 
@@ -6032,6 +6103,15 @@ void MeltdeckEditor::layoutFxRow (bool snap)
         c = { step (c.getX(), t.getX()), step (c.getY(), t.getY()), step (c.getWidth(), t.getWidth()), step (c.getHeight(), t.getHeight()) };
         drawerComp (k)->setBounds (c.getSmallestIntegerContainer().getIntersection (fxRow));
     }
+    // the lit slot marks the open drawer's place among the spines
+    if (drawerSlot.getParentComponent() == nullptr) board.addChildComponent (drawerSlot);
+    if (fxDrawer >= 0)
+    {
+        float sx = fxRow.toFloat().getX();
+        for (int k = 0; k < fxDrawer; ++k) sx += 44.f + 4.f;
+        drawerSlot.setBounds (juce::Rectangle<float> (sx, (float) fxRow.getY(), 14.f, (float) fxRow.getHeight()).getSmallestIntegerContainer());
+    }
+    drawerSlot.setVisible (fxDrawer >= 0);
     // the drawer sliding out goes over the ones it passes
     if (fxDrawer >= 0) drawerComp (fxDrawer)->toFront (false);
 }
@@ -6599,12 +6679,24 @@ private:
 };
 } // namespace
 
+juce::Array<juce::File> MeltdeckEditor::masterDragSources() const
+{
+    juce::Array<juce::File> src;
+    const auto take = proc.lastTakeFile (0);
+    const juce::File rec (proc.lastRecordedFile);
+    // the REC file wins when it is newer than the last TAKE (or there is no TAKE)
+    if (rec.existsAsFile() && (! take.existsAsFile() || rec.getLastModificationTime() > take.getLastModificationTime()))
+    { src.add (rec); return src; }
+    if (masterWhat != 2 && take.existsAsFile()) src.add (take);
+    if (masterWhat != 0) for (int s = 1; s <= Params::numDecks; ++s) if (auto f = proc.lastTakeFile (s); f.existsAsFile()) src.add (f);
+    if (src.isEmpty() && take.existsAsFile()) src.add (take);   // "each deck" with no armed decks: still give the master
+    return src;
+}
+
 juce::StringArray MeltdeckEditor::masterDragFiles()
 {
     // the last TAKE's streams (0 = master, 1-4 = armed decks), converted to the chosen type in Recordings/Exports
-    juce::Array<juce::File> src;
-    if (masterWhat != 2 && proc.lastTakeFile (0).existsAsFile()) src.add (proc.lastTakeFile (0));
-    if (masterWhat != 0) for (int s = 1; s <= Params::numDecks; ++s) if (auto f = proc.lastTakeFile (s); f.existsAsFile()) src.add (f);
+    const auto src = masterDragSources();
     juce::StringArray out;
     if (masterFmt == 0) { for (auto& f : src) out.add (f.getFullPathName()); return out; }
     auto dir = proc.getRecordingsFolder().getChildFile ("Exports");
@@ -6948,6 +7040,9 @@ void MeltdeckEditor::applySkin()
 
 void MeltdeckEditor::timerCallback()
 {
+    { static bool done = false; static const bool ap = juce::SystemStats::getEnvironmentVariable ("SIIQ_AUTOPLAY", {}).isNotEmpty();   // dev profiling: SIIQ_AUTOPLAY=<audio file> loads it on decks 1-2 and presses PLAY
+      static int n = 0; if (ap && n == 0) { juce::File f (juce::SystemStats::getEnvironmentVariable ("SIIQ_AUTOPLAY", {})); if (f.existsAsFile()) { proc.loadFile (0, f); proc.loadFile (1, f); } }
+      if (ap && ! done && ++n == 150) { done = true; proc.sendCommand (MeltdeckProcessor::CmdType::MasterToggle, 0); } }
     {
         // FX drawers slide toward their places
         bool sliding = false;
@@ -7080,6 +7175,13 @@ void MeltdeckEditor::timerCallback()
     }
     skin.shake *= std::exp (-dt / 0.07f);
     skin.sfx *= std::exp (-dt / 0.12f);
+    {
+        // the RA-MA! text lives in the top-left logo area: repaint only there, and end the fade at 0
+        // (before, sfx never reached 0, so the whole board was repainted every tick after the first sub hit)
+        const bool wasSfx = skin.sfx > 0.f;
+        if (skin.sfx < 0.02f) skin.sfx = 0.f;
+        if (wasSfx) topPlate.repaint (0, 0, 330, 110);
+    }
     if (skin.shake < 0.01f) skin.shake = 0.f;
     juce::Point<float> newOffset;
     float newRot = 0.f;
@@ -7100,9 +7202,30 @@ void MeltdeckEditor::timerCallback()
     trackActivity (dt);
     updateMeltdown (dt, now);   // looks are used by every skin (Sewerpunx slime follows Melt, Gonzo tremors, Forest warps)
 
+    {
+        // repaint gate inputs: one hash of every parameter, and whether the mouse moved lately
+        juce::uint64 h = 1469598103934665603ULL;
+        for (auto* prm : proc.getParameters())
+        {
+            const float v = prm->getValue();
+            juce::uint32 b; std::memcpy (&b, &v, 4);
+            h = (h ^ b) * 1099511628211ULL;
+        }
+        uiSig = h;
+        ++uiSigTick;
+        const auto mp = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+        if (mp != lastMousePos) { lastMousePos = mp; lastMouseMoveT = now; }
+        uiMouseMoved = now - lastMouseMoveT < 0.5;
+    }
+    bool anySound = proc.uiLevel.load() > 1.0e-4f;
+    for (int i = 0; i < Params::numDecks; ++i) anySound |= proc.getDeck (i).uiPlaying.load() || proc.getDeck (i).uiPending.load();
+    const bool masterLive = anySound || uiSig != masterSig || uiMouseMoved;
+    masterSig = uiSig;
+    masterQuiet = masterLive ? 0 : masterQuiet + 1;
+    const bool drawMaster = masterQuiet < 15 || masterQuiet % 15 == 0;
     for (auto* s : strips) s->refresh();
     for (auto* u : fxUnits) u->refresh();
-    squashUnit->repaint();
+    if (drawMaster) squashUnit->repaint();
     {
         // cables: repaint the board when a route or a socket moves
         juce::String key;
@@ -7113,11 +7236,11 @@ void MeltdeckEditor::timerCallback()
         }
         if (key != cableKey) { cableKey = key; board.repaint(); }
     }
-    masterScope.repaint();
+    if (drawMaster) masterScope.repaint();
     // skin animation repaints the whole board: at 15 Hz while only the skin moves, 30 Hz during a sub-hit shake
     // cockpit: only the plates' lamps blink, so repaint just those (plus a full pass every 2 s for the slow background drift)
     ++shimmerTick;
-    if (skin.shake > 0.f || skin.sfx > 0.f) board.repaint();
+    if (skin.shake > 0.f) board.repaint();
     else if (skin.skin == cockpit)
     {
         if (shimmerTick % 60 == 0) board.repaint();
@@ -7133,13 +7256,20 @@ void MeltdeckEditor::timerCallback()
                 }
             };
             walk (board);
-            topPlate.repaint (0, 0, 330, 100);
+            if (drawMaster) topPlate.repaint (0, 0, 330, 100);
         }
     }
     else if (skin.shimmer() && (shimmerTick & 1) == 0) board.repaint();
     else topPlate.repaint (0, 0, 330, 100);
-    masterBpm.repaint();
-    inMeter.repaint();
+    {
+        const juce::uint64 k = (uiSig * 31 + (juce::uint64) juce::roundToInt (proc.uiBpm.load() * 100.0)) * 2 + (proc.learnMode.load() ? 1u : 0u);
+        if (k != masterBpmKey) { masterBpmKey = k; masterBpm.repaint(); }
+    }
+    {
+        const float lv = proc.uiInLevel.load();
+        if (lv > 1.0e-4f || inDrawn > 1.0e-4f || uiMouseMoved) inMeter.repaint();
+        inDrawn = lv;
+    }
 
     const int rs = proc.uiRecState.load();
     juce::String rt;

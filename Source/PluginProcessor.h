@@ -165,6 +165,7 @@ public:
     // LOOP DRAG OUT: `bars` bars of the track from the bar the playhead is in, bounced with the effects
     // (fxMode as Deck::bounceFrom: -1 = as set, 0 = dry, 1..5 = Repeat / Stutter / Chop / Glitch / Time). One WAV
     juce::StringArray exportLoop (int deck, int bars, int fxMode);
+    void restoreLastRecordings();
     juce::File lastTakeFile (int stream) const;      // 0 = master, 1..4 = deck (from the last TAKE), or {}
     fx::Multiband squash;
     int routeOf (int deck) const;                    // -1 = master, else destination deck (cycles fall back to master)

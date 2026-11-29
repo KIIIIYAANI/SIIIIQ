@@ -5,6 +5,10 @@
 
 namespace ui
 {
+// Repaint gate: the editor sets these each tick. Screens redraw only when sound, a setting, or the mouse changed.
+inline juce::uint64 uiSig = 0;        // hash of every parameter value
+inline juce::uint32 uiSigTick = 0;    // counts the editor ticks
+inline bool uiMouseMoved = false;     // the mouse moved during the last half second
 // Rotary knob that shows its value inside; click (without dragging) to type a value, alt-click to reset
 // Closes a pop-up entry box when the user clicks anywhere outside it (Return and Esc still work too)
 struct ClickAwayCloser : public juce::MouseListener
@@ -318,7 +322,8 @@ public:
     std::function<juce::StringArray()> makeFiles;   // several files at once (used instead of makeFile when set)
     std::function<bool()> ready;          // greyed out while false
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override { started = false; }
+    std::function<void()> onNotReady;     // pressed while greyed: tell the user why
+    void mouseDown (const juce::MouseEvent&) override { started = false; if (ready != nullptr && ! ready() && onNotReady) onNotReady(); }
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseEnter (const juce::MouseEvent&) override { repaint(); }
     void mouseExit (const juce::MouseEvent&) override { repaint(); }
@@ -521,6 +526,7 @@ private:
     juce::dsp::FFT fft { 11 };
     std::array<float, 4096> fftBuf {};
     std::array<float, 64> bars {}, peaks {};
+    juce::uint64 drawnSig = 0; std::array<float, 64> drawnBars {}, drawnPeaks {};
     int dragBand = -1, dragTag = -1, hover = -1;
     float dragStartV = 0.f, dragStartY = 0.f;
 };
@@ -574,6 +580,7 @@ public:
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void refresh();
+    juce::uint64 drawnSig = 0; double drawnPos = -1.0; const void* drawnSample = nullptr; float drawnStem = -1.f; int quietTicks = 0; juce::uint64 bpmKey = 0;
     // The stack: one deck is open (full console), the others are slim cards. Click a card to open it.
     void setCollapsed (bool);
     bool isCollapsed() const { return collapsed; }
@@ -751,7 +758,7 @@ private:
     void cacheCockpit (float pixelScale);
     const SkinState& skin;
     juce::Image bgImg, ovImg;   // cockpit: the background and the glass shading, drawn once (they were gradients over the whole board per paint)
-    juce::int64 bgKey = -1;
+    juce::int64 bgKey = -1; float bgScale = 1.f;
 };
 } // namespace ui
 
@@ -867,10 +874,30 @@ private:
     void pullDrawer (int i);
     void layoutFxRow (bool snap);
     juce::Component* drawerComp (int i);
+    // the open drawer's place in the spine line-up: a lit slot with an arrow toward the open drawer
+    struct DrawerSlot : public juce::Component
+    {
+        DrawerSlot() { setInterceptsMouseClicks (false, false); }
+        void paint (juce::Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat();
+            const float cx = r.getCentreX();
+            g.setColour (ui::ck::lime.withAlpha (0.18f));
+            g.fillRoundedRectangle (r.reduced (2.f, 6.f), 2.f);
+            g.setColour (ui::ck::lime.withAlpha (0.85f));
+            g.fillRoundedRectangle (cx - 1.f, r.getY() + 8.f, 2.f, r.getHeight() - 16.f, 1.f);
+            juce::Path a;   // small arrow at mid height, pointing right to the open drawer
+            const float y = r.getCentreY();
+            a.addTriangle (cx + 1.f, y - 5.f, cx + 1.f, y + 5.f, r.getRight() - 1.f, y);
+            g.fillPath (a);
+        }
+    } drawerSlot;
     ui::DragOut masterDrag { juce::Colour (0xffc4ff4a), "MASTER" };
     juce::TextButton masterDragMenu { juce::CharPointer_UTF8 ("\xe2\x96\xbe") };   // file type, master / each track
     int masterFmt = 0, masterWhat = 0;   // 0 WAV, 1 AIFF, 2 MP3, 3 AAC (M4A) | 0 master, 1 master + each deck, 2 each deck
     juce::StringArray masterDragFiles();
+    juce::Point<float> lastMousePos; double lastMouseMoveT = 0.0; juce::uint64 masterSig = 0; int masterQuiet = 0; float inDrawn = 1.f; juce::uint64 masterBpmKey = 0;
+    juce::Array<juce::File> masterDragSources() const;
     // pickwhip
     void wire (bool fromFx, int index, juce::Point<int> screenPos, bool released);
     void drawCables (juce::Graphics&);
