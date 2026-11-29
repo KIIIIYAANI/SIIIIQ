@@ -177,8 +177,9 @@ private:
     // pad timing: each GUI pad hit is placed in the block at the time it came in, one block late (steady, no jitter)
     double prevBlockMs = 0.0, curBlockMs = 0.0;
     long long metroLast = LLONG_MIN;
-    // metronome voice: a small struck piano tone (4 partials, the high ones die first) plus a hammer click
-    float metroAmp[4] {}, metroPh[4] {}, metroInc[4] {}, metroDec[4] {};
+    // metronome voice: a clock escapement. A very short noise "strike" rings 3 small wooden resonators
+    // (two-pole filters); TOCK uses lower, slightly longer modes than TICK
+    float metroY1[3] {}, metroY2[3] {}, metroA1[3] {}, metroA2[3] {}, metroG[3] {};
     float metroClick = 0.f, metroLp = 0.f;
     juce::uint32 metroNoise = 22222u;
     int curBlockN = 0;

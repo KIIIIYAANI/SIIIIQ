@@ -50,7 +50,7 @@ From top to bottom:
 |---|---|
 | **SIIIIQ logo** | The four dots under it are the four decks. A lit dot = that deck plays. |
 | **BPM** | The master tempo. Drag it, or click it and type a value. |
-| **Beat lights** (4 dots under the logo) | Click them for the metronome: a short piano tick on each beat and a lower tock on the first beat of the bar. The dots sit in a lit tray while it is on. Click again to stop. You hear it only in your speakers: it is not recorded and not sent to virtual out. |
+| **Beat lights** (4 dots under the logo) | Click them for the metronome: a wooden clock tick on each beat and a lower tock on the first beat of the bar. The dots sit in a lit tray while it is on. Click again to stop. You hear it only in your speakers: it is not recorded and not sent to virtual out. |
 | **HOST TEMPO** | In a DAW: follow the DAW tempo. Set the BPM by hand and this goes off. |
 | **VOLUME** | Master volume. |
 | **MIDI LEARN / CLEAR MAP** | Map a controller. Click MIDI LEARN, click a control, move a knob or hit a pad. |
@@ -78,7 +78,7 @@ From top to bottom:
 
 ![Deck header, waveform and live scope](img/03-deck-header-waveform.png)
 
-**Header** (left to right): deck name, track title, **LOAD** and the deck menu (**▾**), **STEMS** (shows STEMS OK when the split is done), **GRID** (set the downbeat at the playhead), **M** mute, **S** solo, **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
+**Header** (left to right): a stripe in the deck colour (hover the title to see the deck number), track title, the deck menu (**▾**: load a track, fresh deck, export), **STEMS** (shows only when a split needs you: to start it by hand or to retry; stems split on their own when a track loads, and the stem controls stay grey with the reason until they are ready), **GRID** (set the downbeat at the playhead), **M** mute, **S** solo, **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
 
 **Waveform**: the whole track, coloured by frequency (red = bass, green = mids, blue = highs).
 
@@ -187,7 +187,7 @@ From top to bottom:
 2. **Step sequencer**: **SEQ** on/off, the lane (Slices, or one effect lane: Chop, Stutter, Repeat, Glitch, Rev, Mash), **CLR**, length (**1 Bar**), step size (**1/16**), **REC**, **TRACK** (play the slices over the track). Click a step to light it.
 3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. The key under it is lit (coloured glass) while the stem plays. Click it to turn the stem off (the key goes dark). Click it again to turn the stem on. (On the KIT tab the same stems are slide bars.)
 4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
-5. **Loop and mixer row**: **LOOP ON**, **LOOP LEN**, **PAN**, **PITCH**, **FILTER** (left = low-pass, right = high-pass), **RATE** (only with SYNC off), **JUMP GRID**.
+5. **Loop and mixer row**: **LOOP ON**, **LOOP LEN**, **PAN**, **PITCH**, **RATE** (only with SYNC off), **JUMP GRID**.
 
 ### DRAG LOOP
 
@@ -373,3 +373,11 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 - **MENU > Session**: New, Save, Save as, Open, Recent, Restore a backup.
 - Stems are written to `~/Music/STEM SIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**).
 - Recordings and takes: `~/Music/STEM SIIQ/Recordings/`.
+
+## Small notes
+
+- **Typing a value**: click a knob's number, type, then press Return or click anywhere else. Esc cancels.
+- **FILTER** (left = low-pass, right = high-pass) is in the **EQ** screen section, first in the knob row.
+- **Pad hits play on top of the track.** The loop or track keeps sounding while kit and slice hits play, so the loop and the kit play independently.
+- **DUCK tags** rest on the gap between two racks, where the cable crosses it.
+- **Volume** is in the left corner of every deck, open or compact.

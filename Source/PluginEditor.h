@@ -6,6 +6,23 @@
 namespace ui
 {
 // Rotary knob that shows its value inside; click (without dragging) to type a value, alt-click to reset
+// Closes a pop-up entry box when the user clicks anywhere outside it (Return and Esc still work too)
+struct ClickAwayCloser : public juce::MouseListener
+{
+    ClickAwayCloser (juce::Component& c, std::function<void()> f) : watched (&c), onAway (std::move (f))
+    { juce::Desktop::getInstance().addGlobalMouseListener (this); }
+    ~ClickAwayCloser() override { juce::Desktop::getInstance().removeGlobalMouseListener (this); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (watched == nullptr || ! watched->isVisible() || ! onAway) return;
+        if (e.eventComponent == watched.getComponent() || watched->isParentOf (e.eventComponent)) return;
+        auto f = onAway;
+        juce::MessageManager::callAsync (f);
+    }
+    juce::Component::SafePointer<juce::Component> watched;
+    std::function<void()> onAway;
+};
+
 class Knob : public juce::Slider
 {
 public:
@@ -62,6 +79,7 @@ private:
     std::unique_ptr<juce::TextButton> button;
     std::unique_ptr<juce::ComboBox> combo;
     std::unique_ptr<juce::TextEditor> typer;
+    std::unique_ptr<ClickAwayCloser> clickAway;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sa;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> ba;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> ca;
@@ -157,6 +175,7 @@ private:
     double dragStartValue = 0.0;
     bool dragged = false, gesture = false;
     std::unique_ptr<juce::TextEditor> typer;
+    std::unique_ptr<ClickAwayCloser> clickAway;
 };
 
 class InputMeter : public juce::Component
@@ -605,6 +624,8 @@ private:
     Waveform wave;
     juce::OwnedArray<CuePad> pads;
     juce::OwnedArray<ParamControl> stemKnobs, stemMutes;
+    juce::String stemWhy { "-" };
+    juce::Rectangle<int> deckStripe;
     std::unique_ptr<juce::FileChooser> chooser;
     bool dragOver = false;
     bool collapsed = false;

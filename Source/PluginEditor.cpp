@@ -354,6 +354,7 @@ void ParamControl::startTyping()
     typer->onReturnKey = [safe] { if (safe) safe->finishTyping (true); };
     typer->onEscapeKey = [safe] { if (safe) safe->finishTyping (false); };
     typer->onFocusLost = [safe] { if (safe) safe->finishTyping (true); };
+    clickAway = std::make_unique<ClickAwayCloser> (*typer, [safe] { if (safe) safe->finishTyping (true); });
     typer->grabKeyboardFocus();
 }
 
@@ -363,7 +364,7 @@ void ParamControl::finishTyping (bool commit)
     if (commit && typer->getText().trim().isNotEmpty())
         slider->setValue (slider->getValueFromText (typer->getText()), juce::sendNotificationSync);
     juce::Component::SafePointer<ParamControl> safe (this);
-    juce::MessageManager::callAsync ([safe] { if (safe) safe->typer.reset(); }); // don't delete it inside its own callback
+    juce::MessageManager::callAsync ([safe] { if (safe) { safe->clickAway.reset(); safe->typer.reset(); } }); // don't delete it inside its own callback
     typer->setVisible (false);
 }
 
@@ -555,27 +556,7 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
         const int duckMode = (int) proc.apvts.getRawParameterValue (Params::d (deck, "lkDuck"))->load();
         ditherOver (g, r, (nowMs - enterMs[0]) / 700.0, duckMode == 2 ? juce::jlimit (0.f, 1.f, proc.uiLkDuck[deck].load()) : 0.f);
     }
-    // the red laser along the division: a soft glow, a hot core, and a bright streak that runs across once a beat
-    {
-        const juce::Colour laser (0xffff2a2a);
-        for (int k = 4; k >= 1; --k)
-        {
-            g.setColour (laser.withAlpha (0.07f * (float) (5 - k)));
-            g.fillRect (r.getX(), mid - (float) k * 1.5f, r.getWidth(), (float) k * 3.f);
-        }
-        g.setColour (laser);
-        g.fillRect (r.getX(), mid - 0.75f, r.getWidth(), 1.5f);
-        g.setColour (juce::Colour (0xffffd0c8).withAlpha (0.8f));
-        g.fillRect (r.getX(), mid - 0.25f, r.getWidth(), 0.5f);
-        const double beat = proc.uiBeat.load();
-        const float sx = r.getX() + (float) (beat - std::floor (beat)) * r.getWidth() * 1.3f - r.getWidth() * 0.15f;
-        juce::ColourGradient streak (laser.withAlpha (0.f), sx - 90.f, mid, juce::Colours::white.withAlpha (0.95f), sx, mid, false);
-        streak.addColour (0.7, laser.brighter (0.6f).withAlpha (0.7f));
-        g.setGradientFill (streak);
-        g.fillRect (sx - 90.f, mid - 1.5f, 90.f, 3.f);
-        g.setColour (juce::Colours::white.withAlpha (0.35f));
-        g.fillEllipse (sx - 4.f, mid - 4.f, 8.f, 8.f);
-    }
+    // (no divider line between the loop and kit waves: removed on request)
     g.setColour (deckCol[deck]);
     g.fillRect (r.getRight() - 2.f, r.getY(), 2.f, r.getHeight());
     g.setFont (bold (9.f));
@@ -1234,11 +1215,12 @@ void BigBpm::startTyping()
         const double v = safe->typer->getText().retainCharacters ("0123456789.").getDoubleValue();
         if (commit && v > 0.0) { auto* p = safe->param(); p->setValueNotifyingHost (p->convertTo0to1 ((float) v)); }
         safe->typer->setVisible (false);
-        juce::MessageManager::callAsync ([safe] { if (safe) safe->typer.reset(); });
+        juce::MessageManager::callAsync ([safe] { if (safe) { safe->clickAway.reset(); safe->typer.reset(); } });
     };
     typer->onReturnKey = [finish] { finish (true); };
     typer->onEscapeKey = [finish] { finish (false); };
     typer->onFocusLost = [finish] { finish (true); };
+    clickAway = std::make_unique<ClickAwayCloser> (*typer, [finish] { finish (true); });
     typer->grabKeyboardFocus();
 }
 
@@ -3914,7 +3896,8 @@ void DeckStrip::setFocus (int pg)
         if (p < pgRepeat || p > pgTime)
             for (auto* c : pageCtrls[p]) c->setVisible (p == focus && ! collapsed);
     for (int k = 0; k < vTabs.size(); ++k) vTabs[k]->setToggleState ((k == 0 && focus == pgKit) || (k == 1 && focus == pgLoop) || (k == 2 && focus == pgMore), juce::dontSendNotification);
-    for (int k = 1; k < mixKnobs.size(); ++k) mixKnobs[k]->setVisible (focus == pgLoop && ! collapsed);   // pan .. jump grid: on the LOOP page
+    for (int k = 1; k < mixKnobs.size(); ++k)
+        if (k != 3) mixKnobs[k]->setVisible (focus == pgLoop && ! collapsed);   // pan .. jump grid: on the LOOP page (Filter lives in the EQ section)
     seqGrid->setVisible (focus == pgSeq && ! collapsed);
     seqClear.setVisible (focus == pgSeq && ! collapsed);
     kitPage->setVisible (focus == pgKit && ! collapsed);
@@ -3986,6 +3969,14 @@ void DeckStrip::mouseDown (const juce::MouseEvent& e)
 void DeckStrip::paint (juce::Graphics& g)
 {
     Plate::paint (g);
+    if (! deckStripe.isEmpty())
+    {
+        // the deck's colour in place of a "DECK n" tag (hover the track name for the deck number)
+        g.setColour (deckCol[deck].withAlpha (0.95f));
+        g.fillRoundedRectangle (deckStripe.toFloat(), 2.f);
+        g.setColour (deckCol[deck].withAlpha (0.25f));
+        g.fillRoundedRectangle (deckStripe.toFloat().expanded (2.f, 1.f), 3.f);
+    }
     if (! collapsed && eq.mode == 2)
     {
         const char* en[] { "", "REPEAT", "STUTTER", "CHOP", "GLITCH", "TIME" };
@@ -4009,11 +4000,14 @@ void DeckStrip::paint (juce::Graphics& g)
     drawScreenBezel (g, wave.getBounds().toFloat(), collapsed ? 3.f : 5.f);
     drawScreenBezel (g, art.getBounds().toFloat(), collapsed ? 3.f : 4.f);
     // name tag: black stencil plate behind the title, like the map labels
-    auto t = title.getBounds().toFloat().reduced (1.f, 2.f);
-    juce::Path tag;
-    tag.addQuadrilateral (t.getX() + 6.f, t.getY(), t.getRight(), t.getY(), t.getRight() - 6.f, t.getBottom(), t.getX(), t.getBottom());
-    g.setColour (ck::inkC); g.fillPath (tag);
-    g.setColour (col.withAlpha (0.6f)); g.strokePath (tag, juce::PathStrokeType (1.f));
+    if (! title.getBounds().isEmpty())
+    {
+        auto t = title.getBounds().toFloat().reduced (1.f, 2.f);
+        juce::Path tag;
+        tag.addQuadrilateral (t.getX() + 6.f, t.getY(), t.getRight(), t.getY(), t.getRight() - 6.f, t.getBottom(), t.getX(), t.getBottom());
+        g.setColour (ck::inkC); g.fillPath (tag);
+        g.setColour (col.withAlpha (0.6f)); g.strokePath (tag, juce::PathStrokeType (1.f));
+    }
     if (collapsed)
     {
         // stacked-card edges peeking out under the card
@@ -4080,12 +4074,15 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     // PLAY / STOP first, in the same column as the open deck's PLAY / STOP, so every transport sits on one line down the window
     {
         auto tc = r.removeFromLeft (122).withTrimmedLeft (2);
+        // deck VOLUME in the left corner, like the open deck (every deck's volume sits on the left side)
+        mixKnobs[0]->setBounds (tc.removeFromLeft (48).withSizeKeepingCentre (48, juce::jmin (h, 52)));
         const int ph = juce::jmax (20, h * 11 / 20);
-        playBtn.setBounds (tc.removeFromTop (ph).withSizeKeepingCentre (104, ph - 2));
-        stopBtn.setBounds (tc.withSizeKeepingCentre (104, juce::jmax (16, tc.getHeight() - 2)));
+        playBtn.setBounds (tc.removeFromTop (ph).withSizeKeepingCentre (tc.getWidth() - 4, ph - 2));
+        stopBtn.setBounds (tc.withSizeKeepingCentre (tc.getWidth() - 4, juce::jmax (16, tc.getHeight() - 2)));
     }
     r.removeFromLeft (10);
     title.setBounds ({});
+    deckStripe = {};
     auto infoCol = r.removeFromLeft (150);
     auto row1 = infoCol.removeFromTop (h / 2 + 2);
     muteBtn->setBounds (row1.removeFromLeft (30).reduced (1));
@@ -4106,8 +4103,6 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     r.removeFromRight (6);
     outJack.setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, 24));
     r.removeFromRight (6);
-    mixKnobs[0]->setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, juce::jmin (h, 52)));   // deck volume
-    r.removeFromRight (8);
     auto padRow = r.removeFromRight (Params::numCues * 40).withSizeKeepingCentre (Params::numCues * 40, juce::jmin (32, h));
     for (auto* p : pads) p->setBounds (padRow.removeFromLeft (40));
     r.removeFromRight (10);
@@ -4119,7 +4114,8 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
 {
     // header: name tag, track, transport, mute / solo / arm ... stretch + key / rev / quant, file info
     auto row1 = r.removeFromTop (26);
-    title.setBounds (row1.removeFromLeft (84));
+    title.setBounds ({});   // no "DECK n" tag: the deck colour (stripe by the title, waveform, pads) says which deck it is
+    deckStripe = row1.removeFromLeft (6).reduced (0, 3);
     row1.removeFromLeft (8);
     info.setBounds (row1.removeFromRight (74));
     auto sideArea = row1.removeFromRight (3 * 54 + 64);
@@ -4135,13 +4131,10 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     muteBtn->setBounds (row1.removeFromRight (30).reduced (1));
     row1.removeFromRight (8);
     gridBtn.setBounds (row1.removeFromRight (54).reduced (1));
+    // stems are on by default: the STEMS key shows only when a split needs you (start it by hand, or retry)
     stemsBtn.setBounds (row1.removeFromRight (92).reduced (1));
-    loadBtn.setBounds (row1.removeFromRight (54).reduced (1));
-    {
-        auto lb = loadBtn.getBounds();
-        loadBtn.setBounds (lb.withWidth (lb.getWidth() - 22));
-        deckMenuBtn.setBounds (lb.withX (lb.getRight() - 22).withWidth (22));
-    }
+    loadBtn.setBounds ({});   // load is in the deck menu (and drag and drop)
+    deckMenuBtn.setBounds (row1.removeFromRight (26).reduced (1));
     row1.removeFromRight (8);
     trackTitle.setBounds (row1.removeFromLeft (row1.getWidth() * 2 / 3));
     trackArtist.setBounds (row1);
@@ -4253,7 +4246,7 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
         auto row = r.withSizeKeepingCentre (r.getWidth(), juce::jmin (r.getHeight(), 96));
         juce::Array<ParamControl*> cs;
         for (auto* c : pageCtrls[pgLoop]) cs.add (c);
-        for (int k = 1; k < mixKnobs.size(); ++k) cs.add (mixKnobs[k]);
+        for (int k = 1; k < mixKnobs.size(); ++k) if (k != 3) cs.add (mixKnobs[k]);
         const int cw = juce::jmin (92, row.getWidth() / juce::jmax (1, cs.size()));
         for (auto* c : cs)
         {
@@ -4286,6 +4279,7 @@ void DeckStrip::setScreenMode (int m)
     for (int k = 0; k < 3; ++k) { scrTabs[k].setToggleState (k == m, juce::dontSendNotification); scrTabs[k].setVisible (open); }
     for (int k = 0; k < 2; ++k) { fxGroupTabs[k].setToggleState (k == fxGroup, juce::dontSendNotification); fxGroupTabs[k].setVisible (open && m == 2); }
     for (auto* c : eqCtrls) c->setVisible (open && m == 0);
+    mixKnobs[3]->setVisible (open && m == 0);   // FILTER sits with the EQ knobs
     for (auto* c : eqBandBtns) c->setVisible (open && m == 0);
     for (auto* c : smpCtrls) c->setVisible (open && m == 1);
     smpWav.setVisible (open && m == 1);
@@ -4318,7 +4312,9 @@ void DeckStrip::layoutScreenControls()
         for (auto* b : eqBandBtns) b->setBounds (bands.removeFromLeft (bw).reduced (2, 0));
         r.removeFromTop (6);
         auto knobs = r.removeFromTop (juce::jmin (76, r.getHeight()));
-        for (int k = 4; k < eqCtrls.size(); ++k) eqCtrls[k]->setBounds (knobs.removeFromLeft (r.getWidth() / 4));
+        const int kw = r.getWidth() / 5;
+        mixKnobs[3]->setBounds (knobs.removeFromLeft (kw));   // FILTER first, then EQ Out, Loop Vol, Kit Vol, Duck Amt
+        for (int k = 4; k < eqCtrls.size(); ++k) eqCtrls[k]->setBounds (knobs.removeFromLeft (kw));
     }
     else if (m == 1)
     {
@@ -4369,7 +4365,7 @@ void DeckStrip::refresh()
     // "Artist – Title" on the main line; album on the dim line beside it
     trackTitle.setText (s ? (s->info.artist.isNotEmpty() ? s->info.artist + juce::String (juce::CharPointer_UTF8 (" \xe2\x80\x93 ")) : juce::String())
                               + s->info.title : juce::String(), juce::dontSendNotification);
-    trackTitle.setTooltip (trackTitle.getText());
+    trackTitle.setTooltip ("Deck " + juce::String (deck + 1) + ": " + trackTitle.getText());
     trackArtist.setText (s ? s->info.album : juce::String(), juce::dontSendNotification);
     playBtn.setToggleState (d.uiPlaying.load(), juce::dontSendNotification);
     for (int t = 0; t < tabs.size(); ++t)
@@ -4392,19 +4388,35 @@ void DeckStrip::refresh()
     else if (st == StemSeparator::running) { btn = "SPLIT " + juce::String (juce::roundToInt (sep.getProgress (deck) * 100.f)) + "%"; stat = "Separating on device"; }
     else if (st == StemSeparator::building) { btn = "BUILDING"; stat = "Crossover @230 Hz"; }
     else if (st == StemSeparator::failed) { btn = "RETRY"; stat = sep.getMessage (deck); }
-    else stat = s != nullptr ? "Press STEMS to split" : "";
+    else stat = s != nullptr ? "Stems not split yet: press STEMS" : "Load a track: stems split on their own";
     stemsBtn.setButtonText (btn);
+    {
+        // stems are the default: the key only shows while you need it (split by hand, retry) and never says "OK"
+        const bool needsYou = ! collapsed && s != nullptr && ! s->hasStems
+                              && st != StemSeparator::running && st != StemSeparator::building && st != StemSeparator::queued;
+        if (stemsBtn.isVisible() != needsYou) stemsBtn.setVisible (needsYou);
+    }
     stemsBtn.setToggleState (s != nullptr && s->hasStems, juce::dontSendNotification);
     stemsBtn.setEnabled (s != nullptr && ! s->hasStems && st != StemSeparator::running && st != StemSeparator::building);
     stemStatus.setText (stat, juce::dontSendNotification);
     stemStatus.setTooltip (stat);
     const bool hasStems = s != nullptr && s->hasStems;
-    for (auto* k : stemKnobs) k->setAlpha (hasStems ? 1.f : 0.45f);
+    // stem controls are grey until the stems are ready; hover says why
+    const juce::String why = hasStems ? juce::String() : (s == nullptr ? juce::String ("Stems: no track loaded") : "Stems not ready: " + stat);
+    for (auto* k : stemKnobs) { k->setAlpha (hasStems ? 1.f : 0.35f); k->setEnabled (hasStems); }
+    if (why != stemWhy)
+    {
+        stemWhy = why;
+        for (int st2 = 0; st2 < stemMutes.size(); ++st2)
+            if (auto* b = stemMutes[st2]->getButton())
+                b->setTooltip (hasStems ? juce::String (Params::stemNames[st2]) + ": click to turn the stem off (dark key), click again to turn it on (lit key)" : why);
+    }
     mixKnobs[4]->setAlpha (proc.apvts.getRawParameterValue (Params::d (deck, "sync"))->load() > 0.5f ? 0.35f : 1.f);   // Rate only matters with Sync off
     if (focus == pgSeq) seqGrid->repaint();
     if (focus == pgKit && ! collapsed) kitPage->tick();
     else seqStrip->tick();
-    for (auto* m : stemMutes) m->setAlpha (hasStems ? 1.f : 0.45f);
+    for (auto* m : stemMutes) { m->setAlpha (hasStems ? 1.f : 0.35f); m->setEnabled (hasStems); }
+    for (auto* ss : stemSlides) { ss->setAlpha (hasStems ? 1.f : 0.35f); ss->setEnabled (hasStems); }
 
     wave.repaint();
     art.repaint();
@@ -5874,7 +5886,34 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
             {
                 const float k = juce::jlimit (0.f, 1.f, gr / 12.f);
                 const float reach = juce::jlimit (40.f, 160.f, std::abs (b.y - a.y) * 0.45f + 30.f);
-                const juce::Point<float> mid ((a.x + b.x) * 0.5f + reach * 0.75f, (a.y + b.y) * 0.5f);
+                juce::Point<float> mid ((a.x + b.x) * 0.5f + reach * 0.75f, (a.y + b.y) * 0.5f);
+                {
+                    // rest the tag on a seam between two racks (the gap between deck plates) where the cable crosses it,
+                    // so it never covers a title or a control
+                    const juce::Point<float> c1 (a.x + reach, a.y + 18.f), c2 (b.x + reach, b.y - 18.f);
+                    auto bez = [&] (float t)
+                    {
+                        const float u = 1.f - t;
+                        return a * (u * u * u) + c1 * (3.f * u * u * t) + c2 * (3.f * u * t * t) + b * (t * t * t);
+                    };
+                    float bestY = -1.f, bestD = 1.0e9f;
+                    for (int k = 0; k + 1 < strips.size(); ++k)
+                    {
+                        const auto r1 = board.getLocalArea (strips[k], strips[k]->getLocalBounds()).toFloat();
+                        const auto r2 = board.getLocalArea (strips[k + 1], strips[k + 1]->getLocalBounds()).toFloat();
+                        const float sy = (r1.getBottom() + r2.getY()) * 0.5f;
+                        if (sy < juce::jmin (a.y, b.y) || sy > juce::jmax (a.y, b.y)) continue;
+                        if (const float dd = std::abs (sy - mid.y); dd < bestD) { bestD = dd; bestY = sy; }
+                    }
+                    if (bestY >= 0.f)
+                    {
+                        juce::Point<float> hit = bez (0.5f);
+                        float hd = 1.0e9f;
+                        for (int s2 = 0; s2 <= 64; ++s2)
+                            if (const auto q = bez ((float) s2 / 64.f); std::abs (q.y - bestY) < hd) { hd = std::abs (q.y - bestY); hit = q; }
+                        mid = { hit.x + 8.f, bestY };
+                    }
+                }
                 if (k > 0.02f)
                 {
                     juce::Path p; p.startNewSubPath (a);
@@ -5889,7 +5928,8 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
                 const juce::String txt = duckTags[i].dragging ? "DUCK " + juce::String (juce::roundToInt (amt * 100.f)) + "%"
                                        : "DUCK" + under + " " + (gr >= 0.5f ? "-" + juce::String (gr, 1) + "dB" : juce::String ("ready"));
                 g.setFont (bold (10.f));
-                const juce::Rectangle<float> r (mid.x - 4.f, mid.y - 8.f, juce::jmax (82.f, 16.f + 6.4f * (float) txt.length()), 16.f);
+                juce::Rectangle<float> r (mid.x - 4.f, mid.y - 8.f, juce::jmax (82.f, 16.f + 6.4f * (float) txt.length()), 16.f);
+                if (r.getRight() > (float) board.getWidth() - 4.f) r.setX ((float) board.getWidth() - 4.f - r.getWidth());
                 duckTagRect[i] = r;
                 g.setColour (ui::ck::inkC.withAlpha (0.85f)); g.fillRoundedRectangle (r, 4.f);
                 g.setColour (ui::deckCol[i].withAlpha (0.6f + 0.4f * k)); g.drawRoundedRectangle (r, 4.f, 1.f);

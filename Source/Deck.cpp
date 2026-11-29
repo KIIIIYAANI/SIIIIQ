@@ -1000,11 +1000,10 @@ void Deck::renderHits (float* L, float* R, int n, double speed, double adv, floa
             if (! v.releasing) holding = true;
             if (v.age >= shownAge) { shownAge = v.age; shownPos = v.pos; }
         }
-        // a playing deck is muted while hits sound and keeps running underneath (slip)
-        hitDuck += ((holding ? 0.f : 1.f) - hitDuck) * duckCoef;
-        if (! holding && hitDuck > 0.9995f) hitDuck = 1.f;
-        L[i] = L[i] * hitDuck + hl * gl;
-        R[i] = R[i] * hitDuck + hr * gr;
+        // hits play on top of the track: the loop / track and the kit play independently (no slip mute)
+        juce::ignoreUnused (holding, duckCoef);
+        L[i] += hl * gl;
+        R[i] += hr * gr;
     }
     uiHitPos = shownPos;
 }

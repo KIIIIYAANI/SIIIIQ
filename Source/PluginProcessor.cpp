@@ -1147,7 +1147,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         const bool on = apvts.getRawParameterValue ("metro")->load() > 0.5f;
         float* L = buffer.getWritePointer (0);
         float* R = buffer.getWritePointer (juce::jmin (1, buffer.getNumChannels() - 1));
-        const float clickDecay = (float) std::exp (-1.0 / (0.0025 * sr));
+        const float clickDecay = (float) std::exp (-1.0 / (0.0008 * sr));
         for (int i = 0; i < n; ++i)
         {
             const long long u = (long long) std::floor ((uiBeat.load() + i * (uiBpm.load() / 60.0 / sr)) / unit + 1.0e-9);
@@ -1156,41 +1156,41 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 metroLast = u;
                 if (on)
                 {
-                    // TOCK on the first beat of the bar (a low C, longer), TICK on the others (a G above, short)
+                    // a clock: TOCK on the first beat of the bar (lower, woodier body), TICK on the others (small and dry)
                     const bool accent = (((u % Params::timeSigUnits[sig]) + Params::timeSigUnits[sig]) % Params::timeSigUnits[sig]) == 0;
-                    const double f0 = accent ? 523.25 : 783.99;
-                    const double tau = accent ? 0.32 : 0.14;
-                    const float level = accent ? 0.30f : 0.18f;
-                    for (int k = 0; k < 4; ++k)
+                    static constexpr double tockF[3] { 1180.0, 1910.0, 3050.0 }, tickF[3] { 2350.0, 3720.0, 5480.0 };
+                    static constexpr double tockT[3] { 0.026, 0.016, 0.009 }, tickT[3] { 0.014, 0.009, 0.006 };
+                    static constexpr float  modeG[3] { 1.0f, 0.55f, 0.3f };
+                    for (int k = 0; k < 3; ++k)
                     {
-                        const double nn = k + 1.0;
-                        const double fk = f0 * nn * std::sqrt (1.0 + 0.0006 * nn * nn);   // a piano string's slight stretch
-                        metroInc[k] = (float) (juce::MathConstants<double>::twoPi * juce::jmin (fk, sr * 0.45) / sr);
-                        metroPh[k] = 0.f;
-                        metroAmp[k] = level / (float) std::pow (nn, 1.3);
-                        metroDec[k] = (float) std::exp (-1.0 / (tau / std::pow (nn, 0.8) * sr));
+                        const double f = juce::jmin (accent ? tockF[k] : tickF[k], sr * 0.45);
+                        const double rr = std::exp (-1.0 / ((accent ? tockT[k] : tickT[k]) * sr));
+                        metroA1[k] = (float) (2.0 * rr * std::cos (juce::MathConstants<double>::twoPi * f / sr));
+                        metroA2[k] = (float) (-rr * rr);
+                        metroG[k] = modeG[k] * (float) (1.0 - rr);   // keeps each mode's loudness about the same at any rate
                     }
-                    metroClick = accent ? 0.22f : 0.15f;
+                    metroClick = accent ? 1.0f : 0.75f;
                 }
             }
-            float x = 0.f;
-            for (int k = 0; k < 4; ++k)
-                if (metroAmp[k] > 1.0e-5f)
-                {
-                    x += std::sin (metroPh[k]) * metroAmp[k];
-                    metroPh[k] += metroInc[k];
-                    if (metroPh[k] > juce::MathConstants<float>::twoPi) metroPh[k] -= juce::MathConstants<float>::twoPi;
-                    metroAmp[k] *= metroDec[k];
-                }
+            // the strike: about 1 ms of soft noise
+            float ex = 0.f;
             if (metroClick > 1.0e-4f)
             {
-                // the hammer: a short burst of soft noise
                 metroNoise = metroNoise * 1664525u + 1013904223u;
                 const float w = (float) (metroNoise >> 8) / 8388608.f - 1.f;
-                metroLp += 0.35f * (w - metroLp);
-                x += metroLp * metroClick;
+                metroLp += 0.5f * (w - metroLp);
+                ex = metroLp * metroClick;
                 metroClick *= clickDecay;
             }
+            float x = 0.f;
+            for (int k = 0; k < 3; ++k)
+            {
+                const float y = metroA1[k] * metroY1[k] + metroA2[k] * metroY2[k] + ex * metroG[k];
+                metroY2[k] = metroY1[k]; metroY1[k] = y;
+                x += y;
+            }
+            x = juce::jlimit (-1.f, 1.f, x * 14.f);
+            if (std::abs (x) < 1.0e-7f) x = 0.f;
             if (x != 0.f)
             {
                 L[i] += x;
