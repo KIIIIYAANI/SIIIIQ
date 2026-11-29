@@ -184,12 +184,16 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        const float scale = 2.f;
+        // the plate picture is made at the screen's real pixel scale, so drawing it is a straight copy (no smoothing)
+        const float scale = skin.skin == cockpit
+                          ? juce::jlimit (1.f, 4.f, std::round (g.getInternalContext().getPhysicalPixelScaleFactor() * 8.f) / 8.f) : 2.f;
         if (cache.getWidth() != (int) (getWidth() * scale) || cache.getHeight() != (int) (getHeight() * scale) || cachedSkin != skin.skin + (ck::daylight ? 100 : 0))
             renderCache (scale);
         if (skin.skin == cockpit)
         {
+            g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
             g.drawImage (cache, getLocalBounds().toFloat());
+            g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
             ck::drawLongShadows (g, *this);
             drawCockpitLamps (g, body(), look, skin);
             return;
@@ -465,6 +469,37 @@ public:
         setColour (juce::CaretComponent::caretColourId, learn);
     }
 
+    // The cockpit knob (glow arc, shaded cap, pointer, value) drawn once into an image at the screen's pixel scale and
+    // reused while nothing about it changes. Drawing the knob live was most of the app's paint time (100+ knobs).
+    static void drawCockpitKnobCached (juce::Graphics& g, juce::Point<float> c, float ar, float a0, float a1, float ang,
+                                       juce::Colour accent, const juce::String& val)
+    {
+        const float sc = juce::jlimit (1.f, 3.f, std::round (g.getInternalContext().getPhysicalPixelScaleFactor() * 4.f) / 4.f);
+        const float half = ar + 9.f;
+        const float qa = std::round (ang * 300.f) / 300.f;   // ~0.2 degree steps
+        juce::String key;
+        key << juce::roundToInt (ar * 4.f) << '|' << juce::roundToInt (qa * 300.f) << '|' << juce::roundToInt (a0 * 100.f) << '|'
+            << juce::roundToInt (a1 * 100.f) << '|' << (juce::int64) accent.getARGB() << '|' << val << '|' << (ck::daylight ? 1 : 0)
+            << '|' << juce::roundToInt (sc * 4.f);
+        static juce::HashMap<juce::String, juce::Image> cache;
+        juce::Image im = cache[key];
+        if (! im.isValid())
+        {
+            if (cache.size() > 4000) cache.clear();
+            const int side = juce::roundToInt (half * 2.f * sc);
+            im = juce::Image (juce::Image::ARGB, side, side, true);
+            {
+                juce::Graphics ig (im);
+                ig.addTransform (juce::AffineTransform::scale (sc));
+                drawCockpitKnob (ig, { half, half }, ar, a0, a1, qa, accent, val);
+            }
+            cache.set (key, im);
+        }
+        juce::Graphics::ScopedSaveState ss (g);
+        g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+        g.drawImageTransformed (im, juce::AffineTransform::scale (1.f / sc).translated (c.x - half, c.y - half));
+    }
+
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s) override
     {
         auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2.f);
@@ -494,7 +529,7 @@ public:
         const float ar = rad - 5.f;
         if (skinPtr != nullptr && skinPtr->skin == cockpit)
         {
-            drawCockpitKnob (g, c, ar, a0, a1, ang, accent, s.getTextFromValue (s.getValue()));
+            drawCockpitKnobCached (g, c, ar, a0, a1, ang, accent, s.getTextFromValue (s.getValue()));
             return;
         }
         if (skinPtr != nullptr && skinPtr->skin == gonzo)
