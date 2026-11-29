@@ -69,12 +69,14 @@ public:
     juce::TextButton* getButton() { return button.get(); }
     juce::ComboBox* getCombo() { return combo.get(); }
     void setLabelVisible (bool v) { label.setVisible (v); resized(); }
+    void setLabelSize (float px) { if (std::abs (px - labelPx) < 0.01f) return; labelPx = px; label.setFont (bold (px)); resized(); }
 
 private:
     void startTyping();
     void finishTyping (bool commit);
     MeltdeckProcessor& proc;
     juce::Label label;
+    float labelPx = 9.f;
     std::unique_ptr<Knob> slider;
     std::unique_ptr<juce::TextButton> button;
     std::unique_ptr<juce::ComboBox> combo;
@@ -664,7 +666,16 @@ public:
     void resized() override;
     void paintOverChildren (juce::Graphics&) override;
     void refresh();
+    // Drawer: closed = a slim front (name / on key, where it runs, the pickwhip); open = the full rack, big and clear
+    void setDrawerOpen (bool o);
+    bool isDrawerOpen() const { return drawerOpen; }
+    std::function<void()> onPull;              // click the front (closed) or the pull tab (open)
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
 private:
+    bool drawerOpen = true;
+    juce::Rectangle<float> pullTab, lampArea;
     MeltdeckProcessor& proc;
     int unit;
     juce::OwnedArray<ParamControl> controls, targets;
@@ -687,7 +698,12 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
+    void setDrawerOpen (bool o);
+    bool isDrawerOpen() const { return drawerOpen; }
+    std::function<void()> onPull;
 private:
+    bool drawerOpen = true;
+    juce::Rectangle<float> pullTab;
     // the band screen: frequency left to right (log), crossovers you can drag, each band's level, threshold and squash
     float xOf (float hz) const;
     float hzOf (float x) const;
@@ -828,6 +844,15 @@ private:
     juce::OwnedArray<ui::DeckStrip> strips;
     juce::OwnedArray<ui::FxUnit> fxUnits;
     std::unique_ptr<ui::SquashUnit> squashUnit;
+    // FX drawers: units 0-6 and SQUASH (7). One is open at a time (or none: the row tucks down to the fronts).
+    static constexpr int numDrawers = 8;
+    int fxDrawer = -1;
+    float drawerW[numDrawers] {};
+    bool drawersPlaced = false;
+    juce::Rectangle<int> fxRow;
+    void pullDrawer (int i);
+    void layoutFxRow (bool snap);
+    juce::Component* drawerComp (int i);
     ui::DragOut masterDrag { juce::Colour (0xffc4ff4a), "MASTER" };
     juce::TextButton masterDragMenu { juce::CharPointer_UTF8 ("\xe2\x96\xbe") };   // file type, master / each track
     int masterFmt = 0, masterWhat = 0;   // 0 WAV, 1 AIFF, 2 MP3, 3 AAC (M4A) | 0 master, 1 master + each deck, 2 each deck

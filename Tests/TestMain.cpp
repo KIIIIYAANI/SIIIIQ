@@ -1813,8 +1813,11 @@ int main (int argc, char** argv)
             proc.apvts.state.setProperty ("daylight", false, nullptr);
             ui::ck::setDaylight (false);
         };
+        proc.apvts.state.setProperty ("fxDrawer", 3, nullptr);    // the MELT drawer pulled out
         shot ("_loop.png", 0, 2, false);
+        proc.apvts.state.setProperty ("fxDrawer", 7, nullptr);    // the SQUASH drawer pulled out
         shot ("_more.png", 9, 1, false);
+        proc.apvts.state.setProperty ("fxDrawer", -1, nullptr);   // all tucked away
         shot ("_loop_cream.png", 0, 0, true);
         shot ("_kit_cream_eq.png", 8, 0, true);
         proc.apvts.state.setProperty ("focus0", 8, nullptr);

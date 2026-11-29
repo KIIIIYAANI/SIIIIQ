@@ -306,6 +306,13 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 
 Seven units: **PITCH DIST**, **DISTORT**, **GATE**, **MELT**, **FREEZE**, **PINGPONG**, **REVERB**.
 
+**Drawers.** Each unit (and SQUASH) is a drawer. Only one drawer is open at a time.
+
+- **Open a drawer:** click its front (or the **▲** tab). The open drawer slides closed and the new one slides out, wide and easy to read.
+- **Close it:** click **▼** on the open drawer. When all drawers are closed, the row shrinks to a slim line of fronts and the decks get the space.
+- **Closed front:** the on key with the name, lamps for where it runs (M, 1-4), the pickwhip socket and, when the row is tall, the unit's live screen.
+- The app remembers which drawer was open.
+
 - The keys **M 1 2 3 4** on each unit: **M** = on the master; **1 to 4** = an insert on those decks.
 - **SEQ**: the unit is gated by a 16-step lane at the FX STEP rate (top bar).
 - **SQUASH**: a 3-band compressor and clipper on the master. AMOUNT, LOW, MID, HIGH, CLIP. Drag the two lines on its screen to move the crossovers.
