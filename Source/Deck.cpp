@@ -470,13 +470,13 @@ void Deck::replaceSampleKeepState (std::shared_ptr<SampleData> newSample)
     guiSample = std::move (newSample);
 }
 
-void Deck::seek (double fraction, const BeatContext& ctxIn)
+void Deck::seek (double fraction, const BeatContext& ctxIn, bool exact)
 {
     const BeatContext ctx = stretched (ctxIn);
     const juce::SpinLock::ScopedTryLockType sl (lock);
     if (! sl.isLocked() || sample == nullptr) return;
     const double target = juce::jlimit (0.0, 1.0, fraction) * (sample->length() - 1);
-    jumpTo (playing ? quantizeJump (target, ctx) : target);
+    jumpTo (playing && ! exact ? quantizeJump (target, ctx) : target);
 }
 
 void Deck::jumpTo (double pos)
@@ -1020,7 +1020,8 @@ void Deck::pauseDeck()
 {
     pendingPlay = false;
     playing = false;
-    if (pauseToStart && sample != nullptr) { main.pos = startPos(); over.active = false; markJump(); }
+    // back to the start: where the running loop begins (LOOP on), else the START marker
+    if (pauseToStart && sample != nullptr) { main.pos = (loopWasOn && loopLen > 0.0) ? loopStart : startPos(); over.active = false; markJump(); }
 }
 
 void Deck::launchAt (double masterBeat, const BeatContext& ctxIn)
@@ -1049,7 +1050,26 @@ void Deck::togglePlay (const BeatContext& ctxIn)
         // launch magnet: start from START on the next boundary of the launch grid (master clock)
         const double nowBeat = ctxIn.beatPos + (pKeylock->load() > 0.5f ? klLatency * ctxIn.beatsPerSample : 0.0);
         const double next = std::ceil (nowBeat / launchBeats - 1.0e-6) * launchBeats;
-        if (pauseToStart || main.pos >= sample->length() - 1 || main.pos < 0) main.pos = startPos();
+        if (pauseToStart || main.pos >= sample->length() - 1 || main.pos < 0) main.pos = (loopWasOn && loopLen > 0.0) ? loopStart : startPos();
+        markJump();
+        if (next - nowBeat > 1.0e-3)
+        {
+            const double f = Params::stretchFactor[juce::jlimit (0, 6, (int) pStretch->load())];
+            pendingPlay = true;
+            pendingPlayBeat = next * f;
+            return;
+        }
+        playing = true;
+        seqAnchor = true; lastSeqStepAbs = LLONG_MIN;
+        return;
+    }
+    if (pauseToStart && pSync->load() > 0.5f)
+    {
+        // start from the start marker exactly: a synced deck waits for the next master beat (at most one beat), so the
+        // marker lands on the beat (moving the playhead to the master's phase would start it somewhere else)
+        const double nowBeat = ctxIn.beatPos;
+        const double next = std::ceil (nowBeat - 1.0e-6);
+        if (pauseToStart || main.pos >= sample->length() - 1 || main.pos < 0) main.pos = (loopWasOn && loopLen > 0.0) ? loopStart : startPos();
         markJump();
         if (next - nowBeat > 1.0e-3)
         {

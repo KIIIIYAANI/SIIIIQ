@@ -120,7 +120,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // Master
     fl ("bpm", "Master BPM", 60.f, 200.f, 120.f);
     bl ("hostSync", "Follow Host Tempo", true);
-    fl ("mgain", "Master Gain", 0.f, 1.5f, 0.9f);
+    fl ("mgain", "Master Gain", 0.f, 2.f, 1.f, 0.7f);
 
     // Recorder
     ch ("recTarget", "Record Target Deck", StringArray { "Deck 1", "Deck 2", "Deck 3", "Deck 4" }, 0);
@@ -142,7 +142,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     for (int i = 0; i < numDecks; ++i)
     {
         String p = "Deck " + String (i + 1) + " ";
-        fl (d (i, "gain"),  p + "Gain", 0.f, 1.5f, 0.8f);
+        fl (d (i, "gain"),  p + "Gain", 0.f, 2.f, 1.f, 0.7f);
         fl (d (i, "pan"),   p + "Pan", -1.f, 1.f, 0.f);
         fl (d (i, "pitch"), p + "Pitch", -24.f, 24.f, 0.f);
         fl (d (i, "rate"),  p + "Rate", 0.25f, 4.f, 1.f, 1.f);
@@ -206,8 +206,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         ch (d (i, "route"), p + "Output To", routeNames, 0);
         // LOOP VOL: the loop's own level. KIT VOL: the kit's own level. TRACK EQ: 8 bands on all of the deck's output.
         // FX > LOOP / FX > KIT: the deck's FX rack inserts run on the loop, the kit, or both
-        fl (d (i, "loopVol"), p + "Loop Volume", 0.f, 1.5f, 1.f);
-        fl (d (i, "kitVol"), p + "Kit Volume", 0.f, 1.5f, 1.f);
+        fl (d (i, "loopVol"), p + "Loop Volume", 0.f, 2.f, 1.f);
+        fl (d (i, "kitVol"), p + "Kit Volume", 0.f, 2.f, 1.f);
         bl (d (i, "eqOn"), p + "Track EQ On", true);
         fl (d (i, "eqOut"), p + "Track EQ Output", -12.f, 12.f, 0.f);
         for (int b = 0; b < numEqBands; ++b)

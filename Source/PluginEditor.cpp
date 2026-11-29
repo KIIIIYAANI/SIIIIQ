@@ -177,10 +177,47 @@ double Knob::snapValue (double v, DragMode)
     return v;
 }
 
+void Knob::ValueTip::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (3.f);
+    g.setColour (juce::Colours::black.withAlpha (0.3f)); g.fillRoundedRectangle (r.translated (2.f * ck::sx(), 2.f), 4.f);
+    g.setColour (ck::daylight ? juce::Colour (0xfffbf5e8) : juce::Colour (0xf20a0d12)); g.fillRoundedRectangle (r, 4.f);
+    g.setColour (ck::daylight ? ck::inkC : ck::lime.withAlpha (0.85f)); g.drawRoundedRectangle (r, 4.f, 1.2f);
+    g.setFont (ck::mono (11.5f));
+    g.setColour (ck::daylight ? ck::inkC : ck::phos);
+    g.drawText (text, r.reduced (6.f, 0.f), juce::Justification::centred);
+}
+
+void Knob::showTip()
+{
+    auto* top = getTopLevelComponent();
+    if (top == nullptr || top == this) return;
+    if (tip == nullptr) tip = std::make_unique<ValueTip>();
+    if (tip->getParentComponent() != top) top->addChildComponent (*tip);
+    tip->text = (popupName.isNotEmpty() ? popupName + "  " : juce::String()) + getTextFromValue (getValue());
+    const int w = juce::jlimit (60, 320, (int) (tip->text.length() * 7.2f) + 22), h = 24;
+    auto kb = top->getLocalArea (this, getLocalBounds());
+    auto b = juce::Rectangle<int> (w, h).withCentre ({ kb.getCentreX(), kb.getY() - h / 2 - 2 });
+    b = b.constrainedWithin (top->getLocalBounds());
+    tip->setBounds (b);
+    tip->setVisible (true);
+    tip->toFront (false);
+    tip->repaint();
+}
+
+void Knob::valueChanged()
+{
+    juce::Slider::valueChanged();
+    if (turning) showTip();
+}
+
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
     dragged = false;
     resetClick = e.mods.isAltDown();
+    turning = true;
+    showTip();
+    if (tip != nullptr) tip->stayUp();
     if (resetClick) { setValue (defaultValue, juce::sendNotificationSync); return; }
     juce::Slider::mouseDown (e);
 }
@@ -194,12 +231,57 @@ void Knob::mouseDrag (const juce::MouseEvent& e)
 
 void Knob::mouseUp (const juce::MouseEvent& e)
 {
+    turning = false;
+    if (tip != nullptr) tip->hideSoon();
     if (resetClick) { resetClick = false; return; }
     juce::Slider::mouseUp (e);
     if (! dragged && onClickToType && ! (learnActive && learnActive())) onClickToType();
 }
 
 //==============================================================================
+// Hover help for a knob: what it does (the knob shows its value; click the number to type one, Alt-click resets)
+static juce::String describeParam (const juce::String& id, const juce::String& name)
+{
+    auto key = id;
+    if (key.length() > 3 && key[0] == 'd' && juce::CharacterFunctions::isDigit (key[1]) && key[2] == '_') key = key.substring (3);
+    static const std::pair<const char*, const char*> help[] {
+        { "gain", "Deck volume." }, { "pan", "Left / right position of the deck." },
+        { "pitch", "Pitch in semitones. With KEY on the tempo stays; with KEY off it also changes speed." },
+        { "rate", "Playback speed when SYNC is off (greyed while synced)." },
+        { "filter", "One-knob filter: left of centre cuts highs (low-pass), right cuts lows (high-pass), centre = off." },
+        { "jumpQ", "Jump grid: the step that cues, clicks on the waveform and slices snap to (with QUANT on)." },
+        { "loopLen", "Loop length: how much LOOP repeats from the grid point at the playhead." },
+        { "repLen", "Repeat length: the slice REPEAT loops while the track runs on underneath." },
+        { "chopRate", "Chop step: the size of each random chop." }, { "chopLen", "Chop length: how far back (or ahead) the chops are taken from." },
+        { "chopPos", "Chop position: where the chop window sits (behind, around or ahead of the playhead)." },
+        { "stutRate", "Stutter rate: the length of the slice that retriggers." }, { "stutRoll", "Stutter roll: speeds the retrigger up while held." },
+        { "stutDecay", "Stutter decay: each retrigger is quieter than the last." },
+        { "glitchAmt", "Glitch chance: how often a step glitches." }, { "glitchGrid", "Glitch step: the grid the glitches land on." },
+        { "glitchLen", "Glitch length: how far from the playhead a glitch grabs sound." }, { "glitchPos", "Glitch position: where the glitch window sits." },
+        { "glitchSize", "Glitch size: how long each glitch hit is." }, { "mash", "Data mash: smear, bit damage, byte swap, decimate." },
+        { "tdDepth", "Time distort depth: how strong the tape stop / wobble / warp is." },
+        { "loopVol", "Loop volume: the track's own level under the kit." }, { "kitVol", "Kit volume: the breakdown kit's level." },
+        { "eqOut", "Track EQ output gain (after the 8 bands)." },
+        { "lkDuckAmt", "Loop / kit duck depth: how far the ducked part dips (pick which part in the DUCK box)." },
+        { "duck", "How hard this deck dips under the deck its cable goes into." },
+        { "sliceRange", "Slice range: how far from cue 1 the slices are taken." }, { "sliceGrid", "Slice space: how far apart the slices are." },
+        { "slices", "Track cuts: how many slices for Slice By: Track." }, { "seqFill", "Scatter fill: how many steps DICE fills." },
+        { "bpm", "Master tempo. Drag, or click to type." }, { "mgain", "Master volume." }, { "inMon", "Input monitor: hear what you record." },
+        { "pd_semi", "Pitch distort: pitch shift in semitones." }, { "pd_jit", "Pitch distort: random pitch wobble." }, { "pd_mix", "Pitch distort: wet / dry." },
+        { "ds_drive", "Distort: drive." }, { "ds_crush", "Distort: bit / sample-rate crush." }, { "ds_mix", "Distort: wet / dry." },
+        { "gt_depth", "Gate: how far the gate closes." }, { "ml_amt", "Melt: amount." }, { "ml_wob", "Melt: wobble." }, { "ml_mix", "Melt: wet / dry." },
+        { "fz_size", "Freeze: grain size." }, { "fz_jit", "Freeze: grain jitter." }, { "fz_mix", "Freeze: wet / dry." },
+        { "pp_fb", "Ping-pong delay: feedback (how many echoes)." }, { "pp_mix", "Ping-pong delay: wet / dry." },
+        { "rv_size", "Reverb: room size." }, { "rv_damp", "Reverb: damping (darker tail)." }, { "rv_mix", "Reverb: wet / dry." },
+        { "mb_amt", "Squash: compression amount." }, { "mb_low", "Squash: low band level." }, { "mb_mid", "Squash: mid band level." },
+        { "mb_high", "Squash: high band level." }, { "mb_clip", "Squash: soft-clip drive." },
+    };
+    for (auto& [k, t] : help) if (key == k) return t;
+    if (key.startsWith ("eq") || key.contains ("Eq")) return name + " (track EQ).";
+    if (key.startsWith ("stemVol") || key.startsWith ("sv")) return name + ": this stem's volume.";
+    return name + ".";
+}
+
 ParamControl::ParamControl (MeltdeckProcessor& p, const juce::String& id, const juce::String& text_, juce::Colour accent) : proc (p)
 {
     target = proc.targetForParam (id);
@@ -251,7 +333,8 @@ ParamControl::ParamControl (MeltdeckProcessor& p, const juce::String& id, const 
         slider->textFromValueFunction = [fmt] (double v) { return toText (fmt, v); };
         slider->valueFromTextFunction = [fmt] (const juce::String& t) { return fromText (fmt, t); };
         makeDetents (fmt, fp->getNormalisableRange().start, fp->getNormalisableRange().end, slider->detents, slider->majorDetent);
-        slider->setTooltip ("Drag (slow = fine). Click the number to type, e.g. 128, 1/4, 2 bars, 50%. Alt-click resets. Shift-drag ignores magnets.");
+        slider->setTooltip (describeParam (id, prm->getName (64)));
+        slider->popupName = text_.toUpperCase();
         slider->defaultValue = fp->convertFrom0to1 (fp->getDefaultValue());
     }
 }
@@ -428,14 +511,15 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
             g.drawVerticalLine ((int) (r.getRight() - (float) (back / chunks) * r.getWidth()), r.getY(), r.getBottom());
         }
     }
-    for (int part = 0; part < 2; ++part)   // 0 = KIT (top, grows up), 1 = LOOP (bottom, grows down)
     {
-        const auto& lv = part == 0 ? dk.liveKit : dk.liveLoop;
+        // the kit's live sound, whole: peaks up, troughs down, centred on the laser line
+        const int part = 0;
+        const auto& lv = dk.liveKit;
         const double rate = juce::jmax (8000.0, (double) lv.rate.load());
         const double spanSec = spanBeats[juce::jlimit (0, 5, liveZoom)] * 60.0 / bpm;
         const int chunks = juce::jlimit (8, LiveScope::size - 2, (int) (spanSec * rate / LiveScope::chunk));
         const int w = lv.write.load();
-        // did the part just come in? (sound now, after at least 0.3 s of silence)
+        // did the kit just come in? (sound now, after at least 0.3 s of silence)
         {
             float recent = 0.f;
             for (int c = 1; c <= 6; ++c)
@@ -460,44 +544,16 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
                 mn = juce::jmin (mn, lv.mn[idx]); mx = juce::jmax (mx, lv.mx[idx]);
                 l = juce::jmax (l, lv.lo[idx]); m = juce::jmax (m, lv.md[idx]); h = juce::jmax (h, lv.hi[idx]);
             }
-            const float amp = juce::jmin (1.f, part == 0 ? mx : -mn);
-            if (amp < 1.0e-4f) continue;
+            if (juce::jmax (mx, -mn) < 1.0e-4f) continue;
             const float mxv = juce::jmax (1.0e-6f, l, m, h);
             const auto col = juce::Colour::fromFloatRGBA (0.15f + 0.85f * l / mxv, 0.15f + 0.85f * m / mxv, 0.2f + 0.8f * h / mxv, 1.f);
             const float age = (float) px / (float) W;   // older sound (left) fades a little
             g.setColour (col.withAlpha (0.45f + 0.55f * age));
-            const float len = juce::jmax (1.f, amp * half);
-            if (part == 0) g.drawVerticalLine ((int) r.getX() + px, mid - len, mid);
-            else g.drawVerticalLine ((int) r.getX() + px, mid, mid + len);
+            g.drawVerticalLine ((int) r.getX() + px, mid - juce::jmax (0.5f, juce::jmin (1.f, mx) * half), mid + juce::jmax (0.5f, juce::jmin (1.f, -mn) * half));
         }
-        // dithered fade-in: an ordered (4 x 4 Bayer) dither of the background colour covers the half, and a gradient
-        // from the right edge (where the sound enters) clears it over 0.7 s. It also plays when the part starts a new
-        // cycle (the loop wraps, the kit pattern goes back to step 1). LOOP / KIT DUCK: the ducked half is dithered
-        // over, as dense as the duck is deep
-        const double t = (nowMs - enterMs[part]) / 700.0;
+        // dither: fades in when the kit comes in or its pattern starts again; covers the kit when it is ducked under the loop
         const int duckMode = (int) proc.apvts.getRawParameterValue (Params::d (deck, "lkDuck"))->load();
-        const float duck = (duckMode == 1 && part == 1) || (duckMode == 2 && part == 0) ? juce::jlimit (0.f, 1.f, proc.uiLkDuck[deck].load()) : 0.f;
-        if ((t >= 0.0 && t < 1.0) || duck > 0.02f)
-        {
-            static constexpr int bayer[16] { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
-            const float cell = 3.f;
-            const float y0 = part == 0 ? r.getY() : mid, y1 = part == 0 ? mid : r.getBottom();
-            const bool fading = t >= 0.0 && t < 1.0;
-            g.setColour (ink);
-            int cy = 0;
-            for (float y = y0; y < y1; y += cell, ++cy)
-            {
-                int cx = 0;
-                for (float x = r.getX(); x < r.getRight(); x += cell, ++cx)
-                {
-                    const float fromRight = (r.getRight() - x) / r.getWidth();      // 0 at the right edge
-                    const float reveal = fading ? (float) t * 1.6f - fromRight * 0.6f : 1.f;   // the right side clears first
-                    const float cover = juce::jmax (1.f - reveal, duck * 0.8f);    // 0 = clear, 1 = all dither
-                    if ((float) bayer[(cy & 3) * 4 + (cx & 3)] / 16.f < cover)
-                        g.fillRect (x, y, cell, cell);
-                }
-            }
-        }
+        ditherOver (g, r, (nowMs - enterMs[0]) / 700.0, duckMode == 2 ? juce::jlimit (0.f, 1.f, proc.uiLkDuck[deck].load()) : 0.f);
     }
     // the red laser along the division: a soft glow, a hot core, and a bright streak that runs across once a beat
     {
@@ -527,7 +583,37 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
     const double sb = spanBeats[juce::jlimit (0, 5, liveZoom)];
     g.drawText ("KIT    LIVE  " + (sb >= 4.0 ? juce::String ((int) (sb / 4.0)) + (sb >= 8.0 ? " BARS" : " BAR") : juce::String (sb, 1) + " BEAT" + (sb == 1.0 ? "" : "S")),
                 r.reduced (6.f, 3.f), juce::Justification::topLeft);
-    g.drawText ("LOOP", r.reduced (6.f, 3.f), juce::Justification::bottomLeft);
+}
+
+// an ordered (4 x 4 Bayer) dither of the background over r: t = 0..1 of a fade-in (clears from the right edge, where
+// sound enters; outside 0..1 = no fade), duck = 0..1 (as dense as the duck is deep)
+void Waveform::ditherOver (juce::Graphics& g, juce::Rectangle<float> r, double t, float duck)
+{
+    const bool fading = t >= 0.0 && t < 1.0;
+    if (! fading && duck <= 0.02f) return;
+    static constexpr int bayer[16] { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+    const float cell = 3.f;
+    g.setColour (ink);
+    int cy = 0;
+    for (float y = r.getY(); y < r.getBottom(); y += cell, ++cy)
+    {
+        int cx = 0;
+        for (float x = r.getX(); x < r.getRight(); x += cell, ++cx)
+        {
+            const float fromRight = (r.getRight() - x) / r.getWidth();
+            const float reveal = fading ? (float) t * 1.6f - fromRight * 0.6f : 1.f;
+            const float cover = juce::jmax (1.f - reveal, duck * 0.8f);
+            if ((float) bayer[(cy & 3) * 4 + (cx & 3)] / 16.f < cover) g.fillRect (x, y, cell, cell);
+        }
+    }
+}
+
+int Waveform::kitScreen() const
+{
+    // KIT tab: 0 = the kit's live scope only, 1 = split (track waveform over the scope), 2 = ghost (grey track behind the scope).
+    // LOOP / MORE tabs: always split
+    if (! kitTab) return 1;
+    return juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("kitScr" + juce::String (deck), 0));
 }
 
 void Waveform::paint (juce::Graphics& g)
@@ -537,12 +623,22 @@ void Waveform::paint (juce::Graphics& g)
     g.fillRoundedRectangle (r, 5.f);
     auto& d = proc.getDeck (deck);
     const bool kitNow = proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f;
-    if (kitNow && ! wasKit) enterMs[0] = enterMs[1] = juce::Time::getMillisecondCounterHiRes();   // the split scope fades in
+    if (kitNow && ! wasKit) enterMs[0] = juce::Time::getMillisecondCounterHiRes();   // the kit scope fades in
     if (kitNow && d.uiPlaying.load())
     {
         // a new cycle: the track jumps back (the loop wraps), or the kit pattern goes back to step 1
+        // (only a real new cycle: back to the loop's start, or back to the START marker; chop / glitch jumps don't count)
         const double pos = d.uiPos.load();
-        if (lastPos >= 0.0 && pos < lastPos - 0.25 * (d.getSampleForGui() != nullptr ? d.getSampleForGui()->sampleRate : 44100.0)) enterMs[1] = juce::Time::getMillisecondCounterHiRes();
+        const double ssr = d.getSampleForGui() != nullptr ? d.getSampleForGui()->sampleRate : 44100.0;
+        const double ls = d.uiLoopStart.load(), ll = d.uiLoopLen.load();
+        const double sp = d.startPoint.load() >= 0.0 ? d.startPoint.load() : d.gridAnchor.load();
+        const bool loopOn = proc.apvts.getRawParameterValue (Params::d (deck, "loop"))->load() > 0.5f && ll > 0.0;
+        if (lastPos >= 0.0 && pos < lastPos - 0.02 * ssr
+            && ((loopOn && std::abs (pos - ls) < 0.08 * ssr) || std::abs (pos - sp) < 0.08 * ssr || pos < 0.08 * ssr))
+        {
+            enterMs[1] = juce::Time::getMillisecondCounterHiRes();
+            fadeMs = loopOn ? juce::jlimit (60.0, 700.0, 500.0 * ll / ssr) : 700.0;   // short loops: a short fade
+        }
         lastPos = pos;
         const int st = proc.getKit (deck).uiStep.load();
         if (st == 0 && lastKitStep > 0) enterMs[0] = juce::Time::getMillisecondCounterHiRes();
@@ -552,7 +648,32 @@ void Waveform::paint (juce::Graphics& g)
     wasKit = kitNow;
     if (kitNow)
     {
-        // KIT ON: the whole track on top (ZOOM zooms it, click to jump), the live kit / loop scope under it (close up)
+        const int mode = kitScreen();
+        if (mode == 0 || mode == 2)
+        {
+            if (mode == 2 && r.getWidth() >= 2.f && r.getHeight() >= 2.f)
+            {
+                // GHOST: the track waveform in grey behind the kit's scope
+                juce::Image img (juce::Image::ARGB, (int) r.getWidth(), (int) r.getHeight(), true);
+                {
+                    juce::Graphics ig (img);
+                    paintTrack (ig, img.getBounds().toFloat());
+                }
+                img.desaturate();
+                g.setOpacity (0.38f);
+                g.drawImageAt (img, (int) r.getX(), (int) r.getY());
+                g.setOpacity (1.f);
+            }
+            {
+                juce::Graphics::ScopedSaveState ss (g);
+                g.reduceClipRegion (r.toNearestInt());
+                paintLive (g, r);
+            }
+            g.setColour (juce::Colour (0xff3a3f4a));
+            g.drawRoundedRectangle (r, 5.f, 1.f);
+            return;
+        }
+        // SPLIT: the whole track on top (ZOOM zooms it, click to jump), the kit's live scope under it (close up)
         auto lr = r.withTrimmedTop (std::floor (r.getHeight() * trackShare()));
         {
             juce::Graphics::ScopedSaveState ss (g);
@@ -562,8 +683,24 @@ void Waveform::paint (juce::Graphics& g)
         g.setColour (juce::Colour (0xff3a3f4a));
         g.drawRoundedRectangle (r, 5.f, 1.f);
         g.drawHorizontalLine ((int) lr.getY(), r.getX(), r.getRight());
-        r = r.withBottom (lr.getY() - 1.f);
+        auto tr = r.withBottom (lr.getY() - 1.f);
+        {
+            juce::Graphics::ScopedSaveState ss (g);
+            g.reduceClipRegion (tr.toNearestInt());
+            paintTrack (g, tr);
+            // the track dithers in when the loop wraps, and is dithered over while it is ducked under the kit
+            const int duckMode = (int) proc.apvts.getRawParameterValue (Params::d (deck, "lkDuck"))->load();
+            ditherOver (g, tr, (juce::Time::getMillisecondCounterHiRes() - enterMs[1]) / fadeMs,
+                        duckMode == 1 ? juce::jlimit (0.f, 1.f, proc.uiLkDuck[deck].load()) : 0.f);
+        }
+        return;
     }
+    paintTrack (g, r);
+}
+
+void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    auto& d = proc.getDeck (deck);
     auto s = d.getSampleForGui();
     double v0 = 0, v1 = 1;
     if (s == nullptr || s->peaks.empty() || ! getView (v0, v1))
@@ -806,18 +943,40 @@ void Waveform::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r, 5.f, 1.f);
 }
 
-void Waveform::seekTo (float x)
+void Waveform::seekTo (float x, bool exact)
 {
     double v0 = 0, v1 = 1;
     auto s = proc.getDeck (deck).getSampleForGui();
     if (proc.learnMode.load() || getWidth() <= 0 || s == nullptr || ! getView (v0, v1)) return;
     const double pos = v0 + (v1 - v0) * x / getWidth();
-    proc.sendCommand (MeltdeckProcessor::CmdType::Seek, deck, 0, juce::jlimit (0.0, 1.0, pos / s->length()));
+    proc.sendCommand (MeltdeckProcessor::CmdType::Seek, deck, exact ? 1 : 0, juce::jlimit (0.0, 1.0, pos / s->length()));
 }
 void Waveform::mouseDown (const juce::MouseEvent& e)
 {
-    ignoreClick = kitOn() && e.y > getHeight() * trackShare();   // KIT ON: the scope under the track is not for seeking
+    if (e.mods.isPopupMenu() && kitOn() && kitTab)
+    {
+        // right-click (KIT tab): what the screen shows
+        const int cur = kitScreen();
+        juce::PopupMenu m;
+        m.addSectionHeader ("KIT SCREEN");
+        m.addItem (1, "Kit scope only", true, cur == 0);
+        m.addItem (2, "Split: track waveform over the kit scope", true, cur == 1);
+        m.addItem (3, "Ghost: grey track waveform behind the kit scope", true, cur == 2);
+        juce::Component::SafePointer<Waveform> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int res)
+        {
+            if (safe == nullptr || res <= 0) return;
+            safe->proc.apvts.state.setProperty ("kitScr" + juce::String (safe->deck), res - 1, nullptr);
+            safe->repaint();
+        });
+        ignoreClick = true;
+        return;
+    }
+    // KIT ON: the scope is not for seeking (kit scope only: none of it; split: the lower part)
+    const int mode = kitOn() ? kitScreen() : -1;
+    ignoreClick = mode == 0 || (mode == 1 && e.y > getHeight() * trackShare());
     if (ignoreClick) return;
+    scrubFrom = proc.getDeck (deck).uiPos.load();
     // a press inside a running loop grabs the loop (drag slides it); a click without dragging still seeks
     loopDrag = false; loopMoved = 0.0;
     auto& d = proc.getDeck (deck);
@@ -837,7 +996,7 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    seekTo ((float) e.x);
+    seekTo ((float) e.x, e.mods.isShiftDown());   // Shift-click: exactly there (no jump-grid snap)
 }
 void Waveform::mouseDrag (const juce::MouseEvent& e)
 {
@@ -859,12 +1018,18 @@ void Waveform::mouseDrag (const juce::MouseEvent& e)
         }
         return;
     }
-    if (zoom == 0) seekTo ((float) e.x);   // zoomed view scrolls with the playhead, so drag-seek only when unzoomed
+    if (zoom == 0) { seekTo ((float) e.x, true); return; }   // whole track: drag to scrub to the mouse
+    // zoomed in: grab the track and drag it under the playhead (like moving a record), exact, no grid snap
+    double v0 = 0, v1 = 1;
+    auto s = proc.getDeck (deck).getSampleForGui();
+    if (s == nullptr || ! getView (v0, v1) || getWidth() <= 0) return;
+    const double pos = scrubFrom - (v1 - v0) * e.getDistanceFromDragStartX() / getWidth();
+    proc.sendCommand (MeltdeckProcessor::CmdType::Seek, deck, 1, juce::jlimit (0.0, 1.0, pos / s->length()));
 }
 void Waveform::mouseUp (const juce::MouseEvent& e)
 {
     if (ignoreClick) { ignoreClick = false; return; }
-    if (loopDrag && ! e.mouseWasDraggedSinceMouseDown()) seekTo ((float) e.x);
+    if (loopDrag && ! e.mouseWasDraggedSinceMouseDown()) seekTo ((float) e.x, e.mods.isShiftDown());
     loopDrag = false;
     repaint();
 }
@@ -1958,6 +2123,29 @@ void KitPage::patternMenu (int p)
                      });
 }
 
+juce::Path KitPage::whipPath (juce::Point<float> a, juce::Point<float> b)
+{
+    juce::Path p;
+    const float bulge = juce::jlimit (6.f, 11.f, std::abs (b.y - a.y) * 0.12f + 5.f);
+    p.startNewSubPath (a);
+    p.cubicTo (a.x - bulge, a.y, b.x - bulge, b.y, b.x, b.y);
+    return p;
+}
+
+int KitPage::whipAt (juce::Point<float> pt) const
+{
+    // the ducked rank whose whip runs within a few pixels of pt (-1 = none)
+    auto& kit = proc.getKit (deck);
+    for (int r = 0; r < bd::numRows; ++r)
+        if (const int ds = kit.rs[r].duckSrc.load(); ds >= 0 && ds < bd::numRows && ds != r)
+        {
+            juce::Point<float> near;
+            whipPath (whipEnd (r), whipEnd (ds)).getNearestPoint (pt, near);
+            if (near.getDistanceFrom (pt) < 5.f && pt.getDistanceFrom (whipEnd (r)) > 6.f) return r;
+        }
+    return -1;
+}
+
 juce::Point<float> KitPage::whipEnd (int r) const
 {
     auto c = cols();
@@ -2426,29 +2614,26 @@ void KitPage::paint (juce::Graphics& g)
         const bool linked = ds >= 0 && ds < bd::numRows && ds != r;
         const float dv = juce::jlimit (0.f, 1.f, kit.uiDuck[r].load());
         auto knob = juce::Rectangle<float> (9.f, 9.f).withCentre (a);
-        if (linked) ck::glowRect (g, knob.expanded (2.f), kitRowCol[ds], 0.15f + 0.8f * dv);
-        g.setColour (linked ? kitRowCol[ds] : ck::slateHi.withAlpha (0.6f));
+        if (linked) ck::glowRect (g, knob.expanded (2.f), kitRowCol[r], 0.15f + 0.8f * dv);
+        g.setColour (linked ? kitRowCol[r] : ck::slateHi.withAlpha (0.6f));
         if (linked) g.fillEllipse (knob); else g.drawEllipse (knob.reduced (0.5f), 1.2f);
         g.setColour (ck::inkC); g.fillEllipse (juce::Rectangle<float> (3.f, 3.f).withCentre (a));
     }
     auto cable = [&] (juce::Point<float> a, juce::Point<float> b, juce::Colour cc, float w)
     {
-        juce::Path p;
-        const float bulge = juce::jlimit (6.f, 11.f, std::abs (b.y - a.y) * 0.12f + 5.f);
-        p.startNewSubPath (a);
-        p.cubicTo (a.x - bulge, a.y, b.x - bulge, b.y, b.x, b.y);
+        const auto p = whipPath (a, b);
         g.setColour (ck::inkC.withAlpha (0.8f)); g.strokePath (p, juce::PathStrokeType (w + 2.f));
         g.setColour (cc); g.strokePath (p, juce::PathStrokeType (w));
     };
     for (int r = 0; r < bd::numRows; ++r)
         if (const int ds = kit.rs[r].duckSrc.load(); ds >= 0 && ds < bd::numRows && ds != r && ! (drag == Drag::whip && dragRow == r))
-            cable (whipEnd (r), whipEnd (ds), kitRowCol[ds].withAlpha (0.85f), 1.6f);
+            cable (whipEnd (r), whipEnd (ds), kitRowCol[r].withAlpha (0.85f), 1.6f);   // the colour of the rank it comes from
     if (drag == Drag::whip && dragRow >= 0)
     {
         const int tr = (int) ((whipPos.y - headH) / rowH);
         const bool ok = tr >= 0 && tr < bd::numRows && tr != dragRow && whipPos.y >= headH;
         auto end = ok ? whipEnd (tr) : whipPos;
-        cable (whipEnd (dragRow), end, ok ? kitRowCol[tr] : ck::stencil, 2.f);
+        cable (whipEnd (dragRow), end, ok ? kitRowCol[dragRow] : ck::stencil, 2.f);
         juce::String t = ok ? juce::String (bd::rowNames[dragRow]) + " DUCKS UNDER " + bd::rowNames[tr] : juce::String ("DROP ON A RANK (OFF HERE)");
         g.setFont (ck::mono (9.5f));
         auto tip = juce::Rectangle<float> (juce::jmax (4.f, end.x - 230.f), end.y - 8.f, 200.f, 16.f);
@@ -2585,6 +2770,8 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
             return;
         }
     if (p.y < headH) return;
+    if (e.mods.isPopupMenu())
+        if (const int wr = whipAt (p); wr >= 0) { kit.rs[wr].duckSrc.store (-1); repaint(); return; }   // right-click a whip: unhook it
     auto c = cols();
     if (padView && p.x >= c.grid && p.x < c.grid + c.gridW)
     {
@@ -3589,11 +3776,11 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     {
         add (stemKnobs, Params::stemVolIDs[st], Params::stemShort[st], stemCol[st])->setLabelVisible (false);
         auto* m = add (stemMutes, Params::stemMuteIDs[st], Params::stemShort[st], panel2);
-        // lit in the stem colour while audible, dark when muted
-        m->getButton()->setColour (juce::TextButton::buttonColourId, stemCol[st]);
-        m->getButton()->setColour (juce::TextButton::textColourOffId, ink);
-        m->getButton()->setColour (juce::TextButton::textColourOnId, dim);
-        m->getButton()->setTooltip (juce::String (Params::stemNames[st]) + ": click to mute");
+        // dark until engaged (muted); then it lights up as liquid glass in the stem's colour
+        m->getButton()->getProperties().set ("glass", (juce::int64) stemCol[st].getARGB());
+        m->getButton()->setColour (juce::TextButton::textColourOffId, stemCol[st].withAlpha (0.8f));
+        m->getButton()->setColour (juce::TextButton::textColourOnId, juce::Colour (0xff0a0c12));
+        m->getButton()->setTooltip (juce::String (Params::stemNames[st]) + ": click to mute (the key lights up while the stem is muted)");
     }
     // stems: slide buttons in the row under the sequencer (click = mute, drag = volume)
     for (int st = 0; st < Params::numStems; ++st)
@@ -3681,6 +3868,8 @@ void DeckStrip::setFocus (int pg)
     seqGrid->setVisible (focus == pgSeq && ! collapsed);
     seqClear.setVisible (focus == pgSeq && ! collapsed);
     kitPage->setVisible (focus == pgKit && ! collapsed);
+    wave.kitTab = focus == pgKit && ! collapsed;
+    wave.repaint();
     seqStrip->setVisible (focus != pgKit && ! collapsed);
     for (auto* pd : pads) pd->setVisible (collapsed || focus != pgKit);
     // stem volume: slide bars with the KIT in view, knobs (and mute keys) under the LOOP / MORE tabs
@@ -3838,22 +4027,29 @@ void DeckStrip::showDeckMenu()
 void DeckStrip::layoutCard (juce::Rectangle<int> r)
 {
     const int h = r.getHeight();
+    // PLAY / STOP first, in the same column as the open deck's PLAY / STOP, so every transport sits on one line down the window
+    {
+        auto tc = r.removeFromLeft (122).withTrimmedLeft (2);
+        const int ph = juce::jmax (20, h * 11 / 20);
+        playBtn.setBounds (tc.removeFromTop (ph).withSizeKeepingCentre (104, ph - 2));
+        stopBtn.setBounds (tc.withSizeKeepingCentre (104, juce::jmax (16, tc.getHeight() - 2)));
+    }
+    r.removeFromLeft (10);
+    title.setBounds ({});
+    auto infoCol = r.removeFromLeft (150);
+    auto row1 = infoCol.removeFromTop (h / 2 + 2);
+    muteBtn->setBounds (row1.removeFromLeft (30).reduced (1));
+    soloBtn->setBounds (row1.removeFromLeft (30).reduced (1));
+    row1.removeFromLeft (6);
+    expandBtn.setBounds (row1.removeFromLeft (60).reduced (1));
+    trackTitle.setBounds (infoCol);
+    r.removeFromLeft (8);
+    // art and tempo sit right beside the waveform
     auto artBox = r.removeFromLeft (h).reduced (2);
     art.setBounds (artBox);
     scope.setBounds (artBox.reduced (3, 0).removeFromBottom (14).translated (0, -3));
-    r.removeFromLeft (10);
-    // the BPM tile sits where the DECK label was (the deck number is on the art)
+    r.removeFromLeft (6);
     bpm.setBounds (r.removeFromLeft (100).reduced (0, 1));
-    r.removeFromLeft (8);
-    title.setBounds ({});
-    auto infoCol = r.removeFromLeft (230);
-    auto row1 = infoCol.removeFromTop (h / 2 + 2);
-    expandBtn.setBounds (row1.removeFromRight (54).reduced (1));
-    playBtn.setBounds (row1.removeFromLeft (60).reduced (1));
-    stopBtn.setBounds (row1.removeFromLeft (50).reduced (1));
-    muteBtn->setBounds (row1.removeFromLeft (26).reduced (1));
-    soloBtn->setBounds (row1.removeFromLeft (26).reduced (1));
-    trackTitle.setBounds (infoCol);
     r.removeFromLeft (10);
     vis.setBounds (r.removeFromRight (150).expanded (0, 4));
     eq.setVisible (false);
@@ -5442,7 +5638,7 @@ void MeltdeckEditor::layoutBoard()
     rowB.removeFromLeft (6);
     place (rowB, allPlayBtn, 70, true);         // master PLAY / PAUSE
     place (rowB, *topControls[13], 64);         // launch grid
-    topControls[14]->setVisible (false);         // TO START: always on (no button)
+    place (rowB, *topControls[14], 70, true);   // TO START: on by default (PLAY starts from the START marker / loop start)
     masterScope.setBounds (rowB.reduced (4, 2));
 
     r.removeFromTop (6);
@@ -5572,7 +5768,12 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
         if (const int d = proc.routeOf (i); d >= 0)
         {
             const auto a = socket (strips[i]->outJack), b = socket (strips[d]->outJack);
-            cable (a, b, ui::deckCol[i], false);
+            cable (a, b, ui::deckCol[i], false);   // the colour of the deck it comes from
+            {
+                const float reach = juce::jlimit (40.f, 160.f, std::abs (b.y - a.y) * 0.45f + 30.f);
+                cablePath[i].clear(); cablePath[i].startNewSubPath (a);
+                cablePath[i].cubicTo (a.x + reach, a.y + 18.f, b.x + reach, b.y - 18.f, b.x, b.y);
+            }
             // duck signal: the source is pressed under the target. The cable flares with the gain reduction.
             const float gr = -proc.uiDuckDb[i].load();
             const bool duckOn = proc.apvts.getRawParameterValue (Params::d (i, "duck"))->load() > 0.001f;
@@ -5586,27 +5787,63 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
                 {
                     juce::Path p; p.startNewSubPath (a);
                     p.cubicTo (a.x + reach, a.y + 18.f, b.x + reach, b.y - 18.f, b.x, b.y);
-                    ui::ck::glowStroke (g, p, ui::deckCol[d], 1.f + 4.f * k, 0.25f + 0.6f * k);
+                    ui::ck::glowStroke (g, p, ui::deckCol[i], 1.f + 4.f * k, 0.25f + 0.6f * k);
                 }
                 // the tag: drag up / down for the amount (while dragging it shows the amount)
                 const float amt = proc.apvts.getRawParameterValue (Params::d (i, "duck"))->load();
+                const uint32_t rm = proc.duckRowMask[i].load();
+                const juce::String under = rm == 0 ? juce::String() : (juce::isPowerOfTwo (rm) ? juce::String (" ") + bd::rowNames[juce::findHighestSetBit (rm)]
+                                                                                              : " " + juce::String (juce::countNumberOfBits (rm)) + " ROWS");
                 const juce::String txt = duckTags[i].dragging ? "DUCK " + juce::String (juce::roundToInt (amt * 100.f)) + "%"
-                                       : "DUCK " + (gr >= 0.5f ? "-" + juce::String (gr, 1) + "dB" : juce::String ("ready"));
+                                       : "DUCK" + under + " " + (gr >= 0.5f ? "-" + juce::String (gr, 1) + "dB" : juce::String ("ready"));
                 g.setFont (bold (10.f));
-                const juce::Rectangle<float> r (mid.x - 4.f, mid.y - 8.f, 82.f, 16.f);
+                const juce::Rectangle<float> r (mid.x - 4.f, mid.y - 8.f, juce::jmax (82.f, 16.f + 6.4f * (float) txt.length()), 16.f);
                 duckTagRect[i] = r;
                 g.setColour (ui::ck::inkC.withAlpha (0.85f)); g.fillRoundedRectangle (r, 4.f);
-                g.setColour (ui::deckCol[d].withAlpha (0.6f + 0.4f * k)); g.drawRoundedRectangle (r, 4.f, 1.f);
+                g.setColour (ui::deckCol[i].withAlpha (0.6f + 0.4f * k)); g.drawRoundedRectangle (r, 4.f, 1.f);
                 g.drawText (txt, r, juce::Justification::centred);
             }
         }
     for (int i = 0; i < Params::numDecks; ++i)
-        if (proc.routeOf (i) < 0) duckTagRect[i] = {};
+        if (proc.routeOf (i) < 0) { duckTagRect[i] = {}; cablePath[i].clear(); }
     if (wireLive && wireSrc >= 0)
     {
         auto& j = wireFx ? fxUnits[wireSrc]->outJack : strips[wireSrc]->outJack;
         cable (socket (j), wireEnd, j.col, true);
     }
+}
+
+// right-click the DUCK tag: duck under the whole target deck, or only some of its kit rows
+void MeltdeckEditor::duckRowsMenu (int i)
+{
+    const int d = proc.routeOf (i);
+    if (d < 0) return;
+    const uint32_t m = proc.duckRowMask[i].load();
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Deck " + juce::String (i + 1) + " ducks under deck " + juce::String (d + 1) + ":");
+    menu.addItem (1, "The whole track (loop + kit)", true, m == 0);
+    menu.addSeparator();
+    menu.addSectionHeader ("...or only these kit rows (tick one or more)");
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        juce::PopupMenu::Item it (bd::rowNames[r]);
+        it.itemID = 100 + r; it.isTicked = ((m >> r) & 1u) != 0; it.colour = kitRowCol[r];
+        menu.addItem (it);
+    }
+    menu.addSeparator();
+    menu.addItem (2, "Drums (kick, snare, clap, perc, hat, cymbal)");
+    menu.addItem (3, "Low end (sub bass, kick, mid bass, bassline)");
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, i] (int res)
+    {
+        if (res <= 0) return;
+        uint32_t mm = proc.duckRowMask[i].load();
+        if (res == 1) mm = 0;
+        else if (res == 2) mm = (1u << bd::kick) | (1u << bd::snare) | (1u << bd::clap) | (1u << bd::perc) | (1u << bd::hat) | (1u << bd::cym);
+        else if (res == 3) mm = (1u << bd::sub) | (1u << bd::kick) | (1u << bd::midb) | (1u << bd::bass);
+        else if (res >= 100) mm ^= 1u << (res - 100);
+        proc.setDuckRows (i, mm);
+        board.repaint();
+    });
 }
 
 void MeltdeckEditor::mouseMove (const juce::MouseEvent& e)
@@ -6232,12 +6469,45 @@ void MeltdeckEditor::timerCallback()
     for (int i = 0; i < Params::numDecks; ++i)
     {
         auto& t = duckTags[i];
-        if (t.proc == nullptr) { t.proc = &proc; t.deck = i; board.addChildComponent (t); }
+        if (t.proc == nullptr) { t.proc = &proc; t.deck = i; t.onMenu = [this] (int dk) { duckRowsMenu (dk); }; board.addChildComponent (t); }
         if (! t.dragging)
         {
             t.setVisible (! duckTagRect[i].isEmpty());
             if (t.isVisible()) { t.setBounds (duckTagRect[i].toNearestInt()); t.toFront (false); }
         }
+    }
+    if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+        if (auto* w = findParentComponentOfClass<juce::DocumentWindow>(); w != nullptr && w->getName() != "SIIIIQ: Looper - Sequencer - Resampler")
+            w->setName ("SIIIIQ: Looper - Sequencer - Resampler");   // the standalone window's title bar (beside Options)
+    if (cableHit.at == nullptr)
+    {
+        cableHit.at = [this] (juce::Point<float> p)
+        {
+            for (int i = 0; i < Params::numDecks; ++i)
+                if (! cablePath[i].isEmpty())
+                {
+                    juce::Point<float> near;
+                    cablePath[i].getNearestPoint (p, near);
+                    if (near.getDistanceFrom (p) < 7.f) return i;
+                }
+            return -1;
+        };
+        cableHit.cut = [this] (int i)
+        {
+            if (auto* prm = proc.apvts.getParameter (Params::d (i, "route"))) prm->setValueNotifyingHost (prm->convertTo0to1 (0.f));
+            status.setText ("Deck " + juce::String (i + 1) + " unplugged: it goes to the master again", juce::dontSendNotification);
+            board.repaint();
+        };
+        board.addAndMakeVisible (cableHit);
+    }
+    if (cableHit.getBounds() != board.getLocalBounds()) cableHit.setBounds (board.getLocalBounds());
+    cableHit.toFront (false);
+    for (auto& t : duckTags) if (t.isVisible()) t.toFront (false);
+    {
+        // hover help goes away after 7 s
+        const double tnow = juce::Time::getMillisecondCounterHiRes() * 0.001;
+        if (tooltips.isVisible()) { if (tipShownAt < 0.0) tipShownAt = tnow; else if (tnow - tipShownAt > 7.0) tooltips.hideTip(); }
+        else tipShownAt = -1.0;
     }
     proc.updateComputerCapture();   // the COMPUTER AUDIO tap runs only while that record source is picked
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;

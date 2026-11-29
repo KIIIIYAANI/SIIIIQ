@@ -7,6 +7,8 @@ static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoop
 static double sinePhase = 0.0;
 static bool feedSine = false;
 
+static float lastPeak = 0.f;
+static float lastBlockPeak (MeltdeckProcessor&) { return lastPeak; }
 static double rms (MeltdeckProcessor& p, int blocks)
 {
     juce::AudioBuffer<float> buf (2, 512);
@@ -23,6 +25,7 @@ static double rms (MeltdeckProcessor& p, int blocks)
                 buf.setSample (0, i, v); buf.setSample (1, i, v);
             }
         p.processBlock (buf, midi);
+        lastPeak = juce::jmax (buf.getMagnitude (0, 0, 512), buf.getMagnitude (1, 0, 512));
         for (int c = 0; c < 2; ++c)
             for (int i = 0; i < 512; ++i) { const float v = buf.getSample (c, i); if (! std::isfinite (v)) bad = true; sum += v * v; ++n; }
     }
@@ -289,6 +292,7 @@ int main (int argc, char** argv)
 
     // ---- Filters ----
     {
+        setParam (proc, "mgain", 0.4f);   // under the master limiter, so the levels compare the filter alone
         proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);
         const double dry = rms (proc, 100);
         setParam (proc, Params::d (0, "filter"), 0.95f);    // high pass, near the top
@@ -298,6 +302,7 @@ int main (int argc, char** argv)
         rms (proc, 20);
         const double lp = rms (proc, 100);
         setParam (proc, Params::d (0, "filter"), 0.f);
+        setParam (proc, "mgain", 1.f);
         check (hp < dry * 0.6 && lp < dry * 0.95, "DJ filter: HP / LP cut level (" + juce::String (hp, 4) + " / " + juce::String (lp, 4) + " vs " + juce::String (dry, 4) + ")");
     }
 
@@ -1814,6 +1819,14 @@ int main (int argc, char** argv)
         shot ("_kit_cream_eq.png", 8, 0, true);
         proc.apvts.state.setProperty ("focus0", 8, nullptr);
         proc.apvts.state.setProperty ("scr0", 0, nullptr);
+    }
+    // ---- master limiter: full volume stays under the ceiling and is louder than before (no squash at 0.9) ----
+    {
+        setParam (proc, "mgain", 2.f);
+        float pk = 0.f;
+        for (int b = 0; b < 60; ++b) { rms (proc, 1); pk = juce::jmax (pk, lastBlockPeak (proc)); }
+        check (pk <= 0.967f, "master limiter: peaks stay under -0.3 dBFS at full volume (" + juce::String (pk, 3) + ")");
+        setParam (proc, "mgain", 1.f);
     }
     // ---- LOOP DRAG OUT: a bounce of the loop, dry and with an effect printed on it ----
     {

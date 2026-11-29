@@ -1039,7 +1039,7 @@ void KitPlayer::prepare (double sampleRate, int maxBlock)
     outRate = sampleRate;
     scratchL.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     scratchR.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
-    for (auto* v : { &duckL, &duckR, &duckG }) v->assign ((size_t) juce::jmax (1, maxBlock), 0.f);
+    for (auto* v : { &duckL, &duckR, &duckG, &keyL, &keyR }) v->assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     for (int r = 0; r < numRows; ++r) { trigAt[r].reserve (64); trigHit[r].reserve (64); rows[r].prepareFx (sampleRate, maxBlock); }
 }
 
@@ -1400,9 +1400,14 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
     const float gl = gain * std::sqrt (0.5f * (1.f - pan)) * 1.41421356f, gr = gain * std::sqrt (0.5f * (1.f + pan)) * 1.41421356f;
     float* L = out.getWritePointer (0);
     float* R = out.getWritePointer (1);
+    const uint32_t km = keyMask.load();
+    keyN = juce::jmin (n, (int) keyL.size());
+    std::fill (keyL.begin(), keyL.begin() + keyN, 0.f);
+    std::fill (keyR.begin(), keyR.begin() + keyN, 0.f);
     for (int r = 0; r < numRows; ++r)
     {
         const float rg = rowGain (r, anySolo);
+        const bool keyRow = ((km >> r) & 1u) != 0 && n <= (int) duckL.size();
         rows[r].bandOn = bands.load();
         rows[r].beat0 = ctx.beatPos; rows[r].bps = ctx.beatsPerSample;
         const int ds = rs[r].duckSrc.load();
@@ -1415,8 +1420,26 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             std::fill (duckL.begin(), duckL.begin() + n, 0.f);
             std::fill (duckR.begin(), duckR.begin() + n, 0.f);
             rows[r].render (*kit, r, rs[r], duckL.data(), duckR.data(), n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
-            for (int i = 0; i < n; ++i) { L[i] += duckL[(size_t) i] * duckG[(size_t) i]; R[i] += duckR[(size_t) i] * duckG[(size_t) i]; }
+            for (int i = 0; i < n; ++i)
+            {
+                const float l = duckL[(size_t) i] * duckG[(size_t) i], rr = duckR[(size_t) i] * duckG[(size_t) i];
+                L[i] += l; R[i] += rr;
+                if (keyRow) { keyL[(size_t) i] += l; keyR[(size_t) i] += rr; }
+            }
             uiDuck[r].store (1.f - duckG[(size_t) (n - 1)]);
+        }
+        else if (keyRow)
+        {
+            // a DUCK KEY row: render it on its own, so it also goes to the key
+            duckEnv[r] = 0.f; duckAtk[r] = 0; uiDuck[r].store (0.f);
+            std::fill (duckL.begin(), duckL.begin() + n, 0.f);
+            std::fill (duckR.begin(), duckR.begin() + n, 0.f);
+            rows[r].render (*kit, r, rs[r], duckL.data(), duckR.data(), n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
+            for (int i = 0; i < n; ++i)
+            {
+                L[i] += duckL[(size_t) i]; R[i] += duckR[(size_t) i];
+                keyL[(size_t) i] += duckL[(size_t) i]; keyR[(size_t) i] += duckR[(size_t) i];
+            }
         }
         else
         {

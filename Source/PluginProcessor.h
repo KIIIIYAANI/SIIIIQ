@@ -95,6 +95,12 @@ public:
     // Metering / status
     std::atomic<double> uiBpm { 120.0 }, uiBeat { 0.0 };
     std::atomic<float> uiKitBpm[Params::numDecks] {};   // the tempo each kit runs at now (its track's)
+    std::atomic<float> uiLimitDb { 0.f };   // master limiter gain reduction now (dB, <= 0)
+    float limG = 1.f;
+    // DUCK UNDER ROWS: a deck routed into another deck ducks under these kit rows of that deck (bit = row; 0 = the
+    // whole deck, as before). Saved as state property "duckRows<deck>"
+    std::atomic<uint32_t> duckRowMask[Params::numDecks] {};
+    void setDuckRows (int deck, uint32_t mask);
     std::atomic<float> uiLkDuck[Params::numDecks] {};   // how far the ducked part is down now (0..1)
     std::atomic<float> uiLevel { 0.f };
     std::atomic<int> uiRecState { 0 };     // 0 idle, 1 waiting, 2 recording, 3 stopping, 4 done
@@ -227,7 +233,7 @@ private:
     std::atomic<float> *pLoopVol[Params::numDecks] {}, *pKitVol[Params::numDecks] {}, *pEq[Params::numDecks][2 + Params::numEqBands * 4] {}, *pLoopFx[Params::numDecks] {}, *pKitFx[Params::numDecks] {};
     // pickwhip duck: a deck routed into another is compressed under it, band by band (low < 200 Hz, mid, high > 2.5 kHz),
     // keyed by the target deck's own sound (before anything is routed into it)
-    std::array<juce::AudioBuffer<float>, Params::numDecks> keyBufs;
+    std::array<juce::AudioBuffer<float>, Params::numDecks> keyBufs, rowKeyBuf;
     struct DuckState { bd::Biquad lpS, hpS, lpK, hpK; float envK[3] {}, gr[3] { 1.f, 1.f, 1.f }; };
     std::array<DuckState, Params::numDecks> duckSt;
     void duckUnder (int src, juce::AudioBuffer<float>& b, const juce::AudioBuffer<float>& key, int n);

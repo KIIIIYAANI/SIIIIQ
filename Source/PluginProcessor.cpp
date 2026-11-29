@@ -275,6 +275,7 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     for (auto& dq : loopEq) for (auto& b : dq) b.reset();
     for (auto& kq : loopEqKey) for (auto& v : kq) v = -999.f;
     for (auto& b : keyBufs) b.setSize (2, block);
+    for (auto& b : rowKeyBuf) b.setSize (2, block);
     for (auto& ds : duckSt)
     {
         ds = {};
@@ -369,7 +370,7 @@ void MeltdeckProcessor::handleCommands (const BeatContext& ctx)
             }
             case CmdType::Stop:       d.stop(); break;
             case CmdType::Slice:      d.triggerSlice (c.idx, ctx); break;
-            case CmdType::Seek:       d.seek (c.value, ctx); break;
+            case CmdType::Seek:       d.seek (c.value, ctx, c.idx == 1); break;   // idx 1 = exact (no jump-grid snap)
             case CmdType::SetGrid:    d.setGridAnchorHere(); break;
             case CmdType::MoveLoop:   d.moveLoop (c.value); break;
             case CmdType::KitHit:     kits[(size_t) c.deck].audition (c.idx / 256, c.idx % 256); break;
@@ -554,6 +555,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         for (auto& b : kitOnly) b.setSize (2, n, false, false, true);
         fxByp.setSize (2, n, false, false, true);
         for (auto& b : keyBufs) b.setSize (2, n, false, false, true);
+        for (auto& b : rowKeyBuf) b.setSize (2, n, false, false, true);
         for (auto& kt : kitTaps) kt.tmp.setSize (2, n, false, false, true);
         fxDry.setSize (2, n, false, false, true);
         for (auto* b : { &fxBus, &dryBus, &inBuf, &extInBuf, &sysInBuf }) b->setSize (2, n, false, false, true);
@@ -675,6 +677,12 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     for (int i = 0; i < Params::numDecks; ++i) anySolo |= pSolo[i]->load() > 0.5f;
     // render every deck (+ its breakdown kit) first, then run inserts in routing order: a deck that feeds another
     // deck is finished (inserts, mute) before it's mixed into that deck, which then runs its own inserts
+    {
+        uint32_t want[Params::numDecks] {};
+        for (int i = 0; i < Params::numDecks; ++i)
+            if (const int d = routeOf (i); d >= 0) want[d] |= duckRowMask[i].load();
+        for (int i = 0; i < Params::numDecks; ++i) kits[(size_t) i].keyMask.store (want[i]);
+    }
     for (int i = 0; i < Params::numDecks; ++i)
     {
         auto& db = deckBufs[(size_t) i];
@@ -903,7 +911,20 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         decks[(size_t) i]->uiPeak.store (juce::jmax (db.getMagnitude (0, 0, n), db.getMagnitude (1, 0, n)));
         decks[(size_t) i]->scope.push (db.getReadPointer (0), db.getReadPointer (1), n);   // all of the deck: track, kit, routed-in decks, inserts
         decks[(size_t) i]->live.push (db.getReadPointer (0), db.getReadPointer (1), n, sr);
-        if (routeOf (i) >= 0) duckUnder (i, db, keyBufs[(size_t) routeOf (i)], n);
+        if (const int rt = routeOf (i); rt >= 0)
+        {
+            if (duckRowMask[i].load() != 0)
+            {
+                // duck under only the chosen kit rows of the target deck
+                auto& kk = kits[(size_t) rt];
+                auto& kb = rowKeyBuf[(size_t) i];
+                kb.clear (0, n);
+                const int m = juce::jmin (n, kk.keyN);
+                if (m > 0) { kb.copyFrom (0, 0, kk.keyL.data(), m); kb.copyFrom (1, 0, kk.keyR.data(), m); }
+                duckUnder (i, db, kb, n);
+            }
+            else duckUnder (i, db, keyBufs[(size_t) rt], n);
+        }
         else uiDuckDb[i].store (0.f);
         auto& dest = routeOf (i) >= 0 ? deckBufs[(size_t) routeOf (i)] : fxBus;
         dest.addFrom (0, 0, db, 0, 0, n);
@@ -938,9 +959,26 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     {
         buffer.addFrom (c, 0, fxBus, c, 0, n, mg);
         buffer.addFrom (c, 0, dryBus, c, 0, n, mg);
-        // safety soft-limit so FX feedback never explodes the output
-        auto* d = buffer.getWritePointer (c);
-        for (int i = 0; i < n; ++i) if (std::abs (d[i]) > 0.9f) d[i] = std::copysign (0.9f + 0.1f * std::tanh ((std::abs (d[i]) - 0.9f) * 10.f), d[i]);
+    }
+    {
+        // master limiter: the peaks are held under -0.3 dBFS by a gain that drops at once and comes back over ~120 ms
+        // (both channels together, so the image stays put). Clean up to the ceiling, so the volume can go up to full
+        // without the old soft clip squashing everything over 90%. A hard clip at the ceiling is only a last guard.
+        const float ceil = 0.966f, rel = (float) (1.0 - std::exp (-1.0 / (0.12 * sr)));
+        const int nc = juce::jmin (2, buffer.getNumChannels());
+        float* L = buffer.getWritePointer (0);
+        float* R = buffer.getWritePointer (nc - 1);
+        float gmin = 1.f;
+        for (int i = 0; i < n; ++i)
+        {
+            const float pk = juce::jmax (std::abs (L[i]), std::abs (R[i]));
+            const float want = pk * limG > ceil ? ceil / juce::jmax (1.0e-9f, pk) : 1.f;
+            limG = want < limG ? want : limG + (want - limG) * rel;
+            gmin = juce::jmin (gmin, limG);
+            L[i] = juce::jlimit (-ceil, ceil, L[i] * limG);
+            if (nc > 1) R[i] = juce::jlimit (-ceil, ceil, R[i] * limG);
+        }
+        uiLimitDb.store (juce::Decibels::gainToDecibels (gmin, -40.f));
     }
     uiLevel = buffer.getMagnitude (0, n);
     masterScope.push (buffer.getReadPointer (0), buffer.getReadPointer (juce::jmin (1, buffer.getNumChannels() - 1)), n);
@@ -1614,6 +1652,8 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
     }
 
     if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    for (int i = 0; i < Params::numDecks; ++i)
+        duckRowMask[i].store ((uint32_t) (int) apvts.state.getProperty ("duckRows" + juce::String (i), 0));
 
     // Open clean: the playhead effects are performance switches, so a session never reopens with one held on
     // (Loop / Repeat / Stutter / Chop / Glitch / Time). The standalone app also opens with the FX rack units off;
@@ -1833,6 +1873,13 @@ void MeltdeckProcessor::duckUnder (int src, juce::AudioBuffer<float>& b, const j
         R[i] = lo[1] * ds.gr[0] + mid[1] * ds.gr[1] + hi[1] * ds.gr[2];
     }
     uiDuckDb[src].store (juce::Decibels::gainToDecibels (minG, -60.f));
+}
+
+void MeltdeckProcessor::setDuckRows (int deck, uint32_t mask)
+{
+    mask &= (1u << bd::numRows) - 1u;
+    duckRowMask[deck].store (mask);
+    apvts.state.setProperty ("duckRows" + juce::String (deck), (int) mask, nullptr);
 }
 
 int MeltdeckProcessor::routeOf (int deck) const

@@ -529,6 +529,34 @@ public:
         auto r = b.getLocalBounds().toFloat().reduced (1.f).withTrimmedRight (2.f).withTrimmedBottom (2.f);
         const bool on = b.getToggleState();
         auto c = on ? b.findColour (juce::TextButton::buttonOnColourId) : base;
+        if (b.getProperties().contains ("glass"))
+        {
+            // liquid-glass key (stem keys): a plain dark cap when off; on, a lit glass bead in its own colour
+            const auto gc = juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["glass"]);
+            auto k = b.getLocalBounds().toFloat().reduced (2.f, 2.f);
+            const float rr = juce::jmin (k.getHeight() * 0.5f, 7.f);
+            if (! on)
+            {
+                g.setColour (ck::daylight ? juce::Colour (0xffe9dfcc) : juce::Colour (0xff1a1e26)); g.fillRoundedRectangle (k, rr);
+                g.setColour ((ck::daylight ? ck::inkC : juce::Colours::black).withAlpha (0.45f)); g.drawRoundedRectangle (k, rr, 1.f);
+                g.setColour (gc.withAlpha (over ? 0.55f : 0.3f)); g.drawRoundedRectangle (k.reduced (1.5f), rr - 1.f, 1.f);
+                return;
+            }
+            for (int i = 4; i >= 1; --i) { g.setColour (gc.withAlpha (0.08f)); g.fillRoundedRectangle (k.expanded (i * 1.7f), rr + i * 1.7f); }   // light spills out
+            juce::ColourGradient body (gc.brighter (0.5f).withAlpha (0.95f), k.getX(), k.getY(), gc.darker (0.35f).withAlpha (0.95f), k.getX(), k.getBottom(), false);
+            body.addColour (0.55, gc.withAlpha (0.85f));
+            g.setGradientFill (body); g.fillRoundedRectangle (k, rr);
+            // the glass: a bright meniscus on top, a caustic glow at the bottom, a thin rim
+            auto top = k.reduced (3.f, 1.5f).withHeight (k.getHeight() * 0.42f);
+            g.setGradientFill (juce::ColourGradient (juce::Colours::white.withAlpha (0.75f), top.getX(), top.getY(), juce::Colours::white.withAlpha (0.05f), top.getX(), top.getBottom(), false));
+            g.fillRoundedRectangle (top, rr * 0.8f);
+            auto low = k.reduced (k.getWidth() * 0.2f, 0.f).withTrimmedTop (k.getHeight() * 0.62f);
+            g.setGradientFill (juce::ColourGradient (gc.brighter (0.9f).withAlpha (0.f), low.getCentreX(), low.getY(), gc.brighter (0.9f).withAlpha (0.6f), low.getCentreX(), low.getBottom(), false));
+            g.fillEllipse (low);
+            g.setColour (juce::Colours::white.withAlpha (0.55f)); g.drawRoundedRectangle (k.reduced (0.5f), rr, 0.8f);
+            g.setColour (gc.darker (0.7f).withAlpha (0.8f)); g.drawRoundedRectangle (k.expanded (0.5f), rr, 1.f);
+            return;
+        }
         if (skinPtr != nullptr && skinPtr->skin == cockpit)
         {
             drawCockpitKey (g, b.getLocalBounds().toFloat().reduced (1.f).withTrimmedRight (2.f).withTrimmedBottom (2.f),
@@ -578,6 +606,17 @@ public:
         g.setColour (c.darker (0.8f).withAlpha (0.9f));
         g.drawRoundedRectangle (r, cr, 1.f);
     }
+
+    // the pop-up while a knob turns: an ink tag with a phosphor readout (cream with ink text in daylight)
+    void drawBubble (juce::Graphics& g, juce::BubbleComponent&, const juce::Point<float>&, const juce::Rectangle<float>& body) override
+    {
+        auto r = body.reduced (1.f);
+        g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (r.translated (2.f * ck::sx(), 2.f), 4.f);
+        g.setColour (ck::daylight ? juce::Colour (0xfffbf5e8) : juce::Colour (0xf00a0d12)); g.fillRoundedRectangle (r, 4.f);
+        g.setColour (ck::daylight ? ck::inkC : ck::lime.withAlpha (0.8f)); g.drawRoundedRectangle (r, 4.f, 1.2f);
+    }
+    juce::Font getSliderPopupFont (juce::Slider&) override { return ck::mono (12.f); }
+    int getSliderPopupPlacement (juce::Slider&) override { return juce::BubbleComponent::above; }
 
     const SkinState* skinPtr = nullptr;   // set by the editor so knobs/buttons can follow the skin
 

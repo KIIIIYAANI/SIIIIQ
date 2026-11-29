@@ -265,6 +265,13 @@ private:
     void nextPattern (long long a);
     std::vector<int> trigAt[numRows], trigHit[numRows];
     std::vector<float> scratchL, scratchR, duckL, duckR, duckG;
+public:
+    // DUCK KEY: the rows in keyMask are also summed into keyL / keyR each block (audio thread), so a deck routed into
+    // this one can duck under just those rows (0 = none)
+    std::atomic<uint32_t> keyMask { 0 };
+    std::vector<float> keyL, keyR;
+    int keyN = 0;
+private:
     float duckEnv[numRows] {};
     int duckAtk[numRows] {};
 public:

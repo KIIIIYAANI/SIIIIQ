@@ -169,7 +169,7 @@ public:
     std::atomic<double> uiHitPos { -1.0 };     // where the sounding hit is reading (-1 = none)
     std::atomic<int> uiHitCount { 0 };         // bumps on every hit
     void togglePlay (const BeatContext& ctx);
-    void seek (double fraction, const BeatContext& ctx);
+    void seek (double fraction, const BeatContext& ctx, bool exact = false);
     void setGridAnchorHere();
 
     // Beat grid: downbeat anchor (in source samples) + sample BPM. Saved with the session.

@@ -64,6 +64,7 @@ From top to bottom:
 | **1/16 (FX STEP)** | The step rate of the SEQ lanes in the effects rack. |
 | **KEYS, Keys L, Keys R** | Play pads from the laptop keyboard. Keys L and Keys R pick the deck for each hand. |
 | **ALL** | Master transport: start or stop all loaded decks together. |
+| **TO START** | On (the default): PLAY always starts from the start: the START marker, or the loop start when LOOP is on (the kit from its first step). Off: PLAY carries on from where you paused. |
 | **LAUNCH** | The launch grid. PLAY waits for the next bar (or beat, or 2 / 4 bars). Set it to **Off** to start at once. |
 
 > **Why does PLAY not start at once?** The launch grid (LAUNCH, top right) is set to 1 bar by default.
@@ -84,10 +85,13 @@ From top to bottom:
 - The **ZOOM** knob (left column) zooms it: ALL (the whole track), 32, 16, 8, 4 or 1 bar.
 - At ALL you can drag along the track to scrub. Zoomed in, the view follows the playhead.
 
-**With KIT ON** the screen is split in two:
+- **Precise jumps**: Shift-click jumps to exactly that point (no jump-grid snap). Zoomed in, drag the waveform left / right to move the track under the playhead, like moving a record.
 
-- **Top**: the track waveform, as above. ZOOM still works and you can still click to jump.
-- **Bottom**: the live scope (close up, 2 beats). See [section 11](#11-loop-and-kit-together).
+**With KIT ON**:
+
+- On the **LOOP** and **MORE** tabs the screen is split: the track waveform on top (ZOOM works, click to jump), the kit's live scope under it (close up, 2 beats).
+- On the **KIT** tab, right-click the screen to pick what it shows: **Kit scope only** (the default), **Split** (track waveform over the kit scope) or **Ghost** (the track waveform in grey behind the kit scope; click to jump).
+- See [section 11](#11-loop-and-kit-together).
 
 ![The split live scope: kit above the red laser line, loop below](img/15-split-scope.png)
 
@@ -180,7 +184,7 @@ From top to bottom:
 
 1. **Cue pads 1 to 8**: click an empty pad to set a cue, click a set pad to play from it. Shift-click or right-click clears it.
 2. **Step sequencer**: **SEQ** on/off, the lane (Slices, or one effect lane: Chop, Stutter, Repeat, Glitch, Rev, Mash), **CLR**, length (**1 Bar**), step size (**1/16**), **REC**, **TRACK** (play the slices over the track). Click a step to light it.
-3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. Click the key under it to mute the stem. (On the KIT tab the same stems are slide bars.)
+3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. Click the key under it to mute the stem: the key lights up as coloured glass while the stem is muted. (On the KIT tab the same stems are slide bars.)
 4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
 5. **Loop and mixer row**: **LOOP ON**, **LOOP LEN**, **PAN**, **PITCH**, **FILTER** (left = low-pass, right = high-pass), **RATE** (only with SYNC off), **JUMP GRID**.
 
@@ -264,6 +268,8 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 
 **Start.** The kit starts on its first step the moment the track starts (after the launch grid, if LAUNCH is on).
 
+**Deck under kit rows.** A deck routed into another deck (a cable) can dip under that deck's whole sound, or under only some of its kit rows. Right-click the **DUCK** tag on the cable and pick **The whole track**, or tick the rows (for example KICK only, or the Drums / Low end sets). Drag the tag up / down for how hard it ducks.
+
 **Loop / kit duck.** One part dips under the other, like a sidechain.
 
 1. Open the **EQ** screen (right panel).
@@ -272,10 +278,9 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 
 **Split scope.** With KIT ON, the lower half of the waveform screen is a live scope:
 
-- the kit on the top half, the loop on the bottom half, cut at their centres, which meet at a red laser line;
-- a bright streak runs along the laser once a beat;
+- the kit's whole waveform (peaks up, troughs down) along a red laser line, with a bright streak that crosses once a beat;
 - colour = energy (red = bass, green = mids, blue = highs);
-- **dither**: a part fades in through a pixel dither when it comes in after silence, when the loop wraps, or when the kit pattern starts again. The half that is being ducked is covered in dither, as dense as the duck is deep.
+- **dither**: the kit fades in through a pixel dither when it comes in after silence or when its pattern starts again; the track waveform dithers in when the loop starts over. The part that is ducked is covered in dither, as dense as the duck is deep.
 
 ---
 
@@ -283,11 +288,16 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 
 ![Compact decks with a routing cable](img/13-compact-decks.png)
 
-- Each card has the deck number, tempo, **PLAY**, **STOP**, **M**, **S**, **OPEN**, the waveform, 8 pads, volume and a small screen.
-- **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable glows when the target deck ducks the source (**DUCK** tag).
+- Each card has **PLAY** and **STOP** on the far left, in the same column as the open deck's PLAY / STOP, so every transport is in one line down the window. Then **M**, **S**, **OPEN**, the art and tempo, the waveform, 8 pads, volume and a small screen.
+- **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). **Right-click anywhere on a cable to unplug it.**
+- Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip to unhook it.
 - Drop a track on a card to load it. Click a card to open it.
 
 ---
+
+**Volume**: deck and master volume go up to 200% (+6 dB). A clean master limiter keeps the peaks under -0.3 dBFS, so turning up gets louder without the old squash at 90%.
+
+**Knobs**: hold the mouse over a knob for what it does (the help goes away after 7 s). While you turn a knob, a tag over it shows its name and value.
 
 ## 13. Master effects rack and SQUASH
 

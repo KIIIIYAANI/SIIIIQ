@@ -20,8 +20,22 @@ public:
     std::vector<double> detents;      // values the knob clings to
     std::vector<bool> majorDetent;
     double snapValue (double attemptedValue, DragMode) override;
+    juce::String popupName;           // shown with the value in the pop-up while the knob turns
+    void valueChanged() override;
 private:
-    bool dragged = false, resetClick = false;
+    bool dragged = false, resetClick = false, turning = false;
+    // the pop-up over a knob while it turns: its name and value, in the skin's look
+    struct ValueTip : public juce::Component, private juce::Timer
+    {
+        juce::String text;
+        ValueTip() { setInterceptsMouseClicks (false, false); setAlwaysOnTop (true); }
+        void paint (juce::Graphics&) override;
+        void timerCallback() override { stopTimer(); setVisible (false); }
+        void hideSoon() { startTimer (900); }
+        void stayUp() { stopTimer(); }
+    };
+    std::unique_ptr<ValueTip> tip;
+    void showTip();
 };
 
 // A labelled control bound to one parameter; picks knob / toggle / menu from the parameter type.
@@ -90,17 +104,23 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     int zoom = 0;   // 0 = whole track ... 5 = 1 bar
+    bool kitTab = false;   // the deck shows its KIT tab (the screen modes apply there)
     static constexpr double zoomBeats[] { 0.0, 128.0, 64.0, 32.0, 16.0, 4.0 };
 private:
     bool getView (double& v0, double& v1) const;
-    void paintLive (juce::Graphics&, juce::Rectangle<float>);   // KIT ON: live scrolling scope
+    void paintLive (juce::Graphics&, juce::Rectangle<float>);   // KIT ON: the kit's live scrolling scope
+    void paintTrack (juce::Graphics&, juce::Rectangle<float>);  // the track waveform (zoom, grid, loop, cues, playhead)
+    void ditherOver (juce::Graphics&, juce::Rectangle<float>, double fadeT, float duck);
+    int kitScreen() const;      // KIT ON: 0 = kit scope, 1 = split, 2 = ghost
+    double scrubFrom = 0.0;
+    double fadeMs = 700.0;      // the loop-cycle dither fade (shorter for short loops)
     int liveZoom = 3;            // the kit scope's span (2 beats): close up, to see the hits
     bool ignoreClick = false;
     double lastPos = -1.0;       // KIT ON: to see the loop wrap (a new cycle dithers in)
     int lastKitStep = -1;
     bool kitOn() const { return proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f; }
     static float trackShare() { return 0.5f; }   // KIT ON: the track waveform's share of the height (top)
-    void seekTo (float x);
+    void seekTo (float x, bool exact = false);
     MeltdeckProcessor& proc;
     int deck;
     const SkinState& skin;
@@ -409,6 +429,8 @@ private:
     enum class Drag { none, paint, cell, marquee, pad, slice, whip, rankName };
     juce::Point<float> whipPos;
     juce::Point<float> whipEnd (int r) const;   // a rank's DUCK whip handle
+    static juce::Path whipPath (juce::Point<float> from, juce::Point<float> to);
+    int whipAt (juce::Point<float>) const;      // the rank whose whip line is under the mouse (-1 = none)
     void duckMenu (int r);
     Drag drag = Drag::none;
     int dragRow = -1, dragVal = 0, lastStep = -1;
@@ -725,8 +747,10 @@ private:
         float startV = 0.f;
         bool dragging = false;
         DuckTag() { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setRepaintsOnMouseActivity (false); }
-        void mouseDown (const juce::MouseEvent&) override
+        std::function<void (int)> onMenu;   // right-click: what it ducks under (whole track or kit rows)
+        void mouseDown (const juce::MouseEvent& e) override
         {
+            if (e.mods.isPopupMenu()) { if (onMenu) onMenu (deck); return; }
             dragging = true;
             if (auto* p = proc->apvts.getParameter (Params::d (deck, "duck"))) { startV = p->getValue(); p->beginChangeGesture(); }
         }
@@ -738,6 +762,7 @@ private:
         }
         void mouseUp (const juce::MouseEvent&) override
         {
+            if (! dragging) return;
             dragging = false;
             if (auto* p = proc->apvts.getParameter (Params::d (deck, "duck"))) p->endChangeGesture();
         }
@@ -747,6 +772,20 @@ private:
         }
     };
     DuckTag duckTags[Params::numDecks];
+    // right-click on a routing cable (anywhere along it) unplugs it. Only takes the mouse for right-clicks near a cable
+    struct CableHit : public juce::Component
+    {
+        std::function<int (juce::Point<float>)> at;   // the source deck of the cable under the point (-1 = none)
+        std::function<void (int)> cut;
+        bool hitTest (int x, int y) override
+        {
+            return juce::ModifierKeys::currentModifiers.isPopupMenu() && at != nullptr && at ({ (float) x, (float) y }) >= 0;
+        }
+        void mouseDown (const juce::MouseEvent& e) override { if (const int i = at (e.position); i >= 0 && cut != nullptr) cut (i); }
+    };
+    CableHit cableHit;
+    juce::Path cablePath[Params::numDecks];
+    void duckRowsMenu (int deck);
     juce::Rectangle<float> duckTagRect[Params::numDecks];
     ui::TopPlate topPlate { skin, proc };
     juce::OwnedArray<ui::DeckStrip> strips;
@@ -773,6 +812,7 @@ private:
     ui::BigBpm masterBpm;
     ui::InputMeter inMeter;
     juce::TooltipWindow tooltips { this, 700 };   // shows the hover help on knobs and buttons
+    double tipShownAt = -1.0;
     int lastLearned = -1, lastHit = 0;
     juce::Point<float> shakeOffset;
     float shakeRot = 0.f;
