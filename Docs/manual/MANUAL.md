@@ -50,6 +50,7 @@ From top to bottom:
 |---|---|
 | **SIIIIQ logo** | The four dots under it are the four decks. A lit dot = that deck plays. |
 | **BPM** | The master tempo. Drag it, or click it and type a value. |
+| **Beat lights** (4 dots under the logo) | Click them for the metronome: a short piano tick on each beat and a lower tock on the first beat of the bar. The dots sit in a lit tray while it is on. Click again to stop. You hear it only in your speakers: it is not recorded and not sent to virtual out. |
 | **HOST TEMPO** | In a DAW: follow the DAW tempo. Set the BPM by hand and this goes off. |
 | **VOLUME** | Master volume. |
 | **MIDI LEARN / CLEAR MAP** | Map a controller. Click MIDI LEARN, click a control, move a knob or hit a pad. |
@@ -184,7 +185,7 @@ From top to bottom:
 
 1. **Cue pads 1 to 8**: click an empty pad to set a cue, click a set pad to play from it. Shift-click or right-click clears it.
 2. **Step sequencer**: **SEQ** on/off, the lane (Slices, or one effect lane: Chop, Stutter, Repeat, Glitch, Rev, Mash), **CLR**, length (**1 Bar**), step size (**1/16**), **REC**, **TRACK** (play the slices over the track). Click a step to light it.
-3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. Click the key under it to mute the stem: the key lights up as coloured glass while the stem is muted. (On the KIT tab the same stems are slide bars.)
+3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. The key under it is lit (coloured glass) while the stem plays. Click it to turn the stem off (the key goes dark). Click it again to turn the stem on. (On the KIT tab the same stems are slide bars.)
 4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
 5. **Loop and mixer row**: **LOOP ON**, **LOOP LEN**, **PAN**, **PITCH**, **FILTER** (left = low-pass, right = high-pass), **RATE** (only with SYNC off), **JUMP GRID**.
 

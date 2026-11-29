@@ -162,14 +162,23 @@ inline float hash (int a, int b)
     return (float) ((h ^ (h >> 16)) & 0xffffff) / (float) 0xffffff;
 }
 
-inline juce::Font mono (float size, bool b = true)
+// Fonts are cached by size and style: making a new juce::Font each paint call costs a typeface lookup and
+// font-fallback checks every time (this was the biggest message-thread cost). Message thread only.
+inline juce::Font cachedFont (int kind, float size, bool b)
 {
-    return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), size, b ? juce::Font::bold : juce::Font::plain));
+    static std::map<std::tuple<int, int, bool>, juce::Font> cache;
+    const auto key = std::make_tuple (kind, juce::roundToInt (size * 8.f), b);
+    auto it = cache.find (key);
+    if (it != cache.end()) return it->second;
+    const juce::String name = kind == 1 ? juce::Font::getDefaultMonospacedFontName()
+                            : kind == 2 ? juce::Font::getDefaultSerifFontName() : juce::String();
+    juce::Font f (name.isEmpty() ? juce::FontOptions (size, b ? juce::Font::bold : juce::Font::plain)
+                                 : juce::FontOptions (name, size, b ? juce::Font::bold : juce::Font::plain));
+    f.getTypefacePtr();   // resolve the typeface once
+    return cache.emplace (key, f).first->second;
 }
-inline juce::Font serif (float size)
-{
-    return juce::Font (juce::FontOptions (juce::Font::getDefaultSerifFontName(), size, juce::Font::bold));
-}
+inline juce::Font mono (float size, bool b = true) { return cachedFont (1, size, b); }
+inline juce::Font serif (float size) { return cachedFont (2, size, true); }
 
 // outline with the top-left and bottom-right corners cut at 45 degrees
 inline juce::Path shape (juce::Rectangle<float> r, float cut = 12.f)
@@ -804,25 +813,30 @@ inline void drawCockpitBackground (juce::Graphics& g, juce::Rectangle<float> r, 
 }
 
 // Over everything: soft haze from above, vignette, and a glowing target reticle on whatever you just moved
-inline void drawCockpitOverlay (juce::Graphics& g, juce::Rectangle<float> r, const SkinState& s)
+inline void drawCockpitOverlay (juce::Graphics& g, juce::Rectangle<float> r, const SkinState& s, bool shade = true, bool pings = true)
 {
     using namespace ck;
+    if (shade) {
+    // fill only the part being painted: the gradients keep their geometry from r, but CoreGraphics shades every pixel it is asked to
+    const auto fr = r.getIntersection (g.getClipBounds().toFloat());
     if (daylight)
     {
         // warm morning haze from the sun corner, a light warm vignette on the far (bottom-left) corner
         g.setGradientFill (juce::ColourGradient (juce::Colour (0xffffefc8).withAlpha (0.10f), r.getRight(), r.getY(), juce::Colours::transparentWhite,
                                                  r.getRight() - r.getWidth() * 0.6f, r.getY() + r.getHeight() * 0.6f, true));
-        g.fillRect (r);
+        g.fillRect (fr);
         juce::ColourGradient vg (juce::Colours::transparentBlack, r.getRight(), r.getY(), juce::Colour (0xff5a3d22).withAlpha (0.10f), r.getX(), r.getBottom(), true);
-        g.setGradientFill (vg); g.fillRect (r);
+        g.setGradientFill (vg); g.fillRect (fr);
     }
     else
     {
     g.setGradientFill (juce::ColourGradient (juce::Colour (0xffbfe8ff).withAlpha (0.06f), r.getCentreX(), r.getY(), juce::Colours::transparentWhite, r.getCentreX(), r.getY() + r.getHeight() * 0.45f, false));
-    g.fillRect (r);
+    g.fillRect (fr);
     juce::ColourGradient vg (juce::Colours::transparentBlack, r.getCentreX(), r.getCentreY(), juce::Colours::black.withAlpha (0.3f), r.getX(), r.getY(), true);
-    g.setGradientFill (vg); g.fillRect (r);
+    g.setGradientFill (vg); g.fillRect (fr);
     }
+    }
+    if (pings)
     for (auto& pg : s.pings)
     {
         const float life = 1.f - pg.age / 0.9f;

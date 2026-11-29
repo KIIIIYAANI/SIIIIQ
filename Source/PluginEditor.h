@@ -127,6 +127,10 @@ private:
     bool loopDrag = false;
     double dragBeat0 = 0.0, loopMoved = 0.0;
     double enterMs[2] { -1.0e9, -1.0e9 }, quietSince[2] { 0.0, 0.0 };
+    juce::Image ghostImg;                 // KIT ghost mode: cached grey track
+    juce::Image barsImg;                  // the waveform bars, made again only when the view / stems / volumes change
+    juce::String barsKey;
+    juce::uint32 ghostAt = 0;
     bool wasKit = false;   // split scope: when KIT / LOOP came in
 };
 
@@ -172,10 +176,13 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void tick();
 private:
     MeltdeckProcessor& proc;
     int deck, cue;
     bool down = false;
+    int lastSig = -1;
+    juce::uint32 lastPaintMs = 0;
 };
 
 class ActionButton : public juce::TextButton
@@ -670,11 +677,14 @@ private:
     int dragLine = -1;
 };
 
-class TopPlate : public Plate
+class TopPlate : public Plate, public juce::SettableTooltipClient
 {
 public:
     TopPlate (const SkinState& s, MeltdeckProcessor& p) : Plate (s, learn, 99), proc (p) {}
     void paintOverChildren (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;          // click the beat lights: metronome on / off
+    void mouseMove (const juce::MouseEvent&) override;
+    static juce::Rectangle<float> beatLights() { return { 28.f, 62.f, 78.f, 24.f }; }
 private:
     MeltdeckProcessor& proc;
 };
@@ -688,7 +698,10 @@ public:
     void paintOverChildren (juce::Graphics&) override;
     std::function<void (juce::Graphics&)> overlay;   // routing cables
 private:
+    void cacheCockpit (float pixelScale);
     const SkinState& skin;
+    juce::Image bgImg, ovImg;   // cockpit: the background and the glass shading, drawn once (they were gradients over the whole board per paint)
+    juce::int64 bgKey = -1;
 };
 } // namespace ui
 
@@ -788,6 +801,9 @@ private:
     void duckRowsMenu (int deck);
     juce::Rectangle<float> duckTagRect[Params::numDecks];
     ui::TopPlate topPlate { skin, proc };
+    unsigned shimmerTick = 0;
+    std::unique_ptr<juce::LookAndFeel> titleLnf;               // standalone title bar: skips areas it does not cover
+    juce::Component::SafePointer<juce::DocumentWindow> titleWin;
     juce::OwnedArray<ui::DeckStrip> strips;
     juce::OwnedArray<ui::FxUnit> fxUnits;
     std::unique_ptr<ui::SquashUnit> squashUnit;

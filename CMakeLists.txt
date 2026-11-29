@@ -43,7 +43,10 @@ target_compile_definitions(Meltdeck PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_USE_MP3AUDIOFORMAT=1)
+    JUCE_USE_MP3AUDIOFORMAT=1
+    # macOS: paint only the dirty areas (a Metal layer), not the box around all of them; the UI repaints
+    # many small areas (scopes, lamps, meters) that would otherwise merge into one big repaint
+    JUCE_COREGRAPHICS_RENDER_WITH_MULTIPLE_PAINT_CALLS=1)
 
 target_link_libraries(Meltdeck
     PRIVATE MeltdeckDocs

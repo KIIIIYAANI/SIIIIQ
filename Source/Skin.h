@@ -1,6 +1,8 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
+#include <map>
+#include <tuple>
 
 // Skins: Gonzo (acid blotter paper + pill knobs), Rainbro (rainbow steel + stars), Sewerpunx (rust, slime, cables),
 // Soppy Forest (bark, moss, mushrooms, reacts to the audio), Ink (plain). Everything is drawn in code (no image assets).
@@ -69,7 +71,17 @@ struct SkinState
     bool lightUi() const { return skin == gonzo; }   // dark text on light paper
 };
 
-inline juce::Font bold (float size) { return juce::Font (juce::FontOptions (size, juce::Font::bold)); }
+inline juce::Font bold (float size)
+{
+    // cached: see ck::cachedFont (a new Font per call means a typeface lookup per call)
+    static std::map<int, juce::Font> cache;
+    const int key = juce::roundToInt (size * 8.f);
+    auto it = cache.find (key);
+    if (it != cache.end()) return it->second;
+    juce::Font f (juce::FontOptions (size, juce::Font::bold));
+    f.getTypefacePtr();
+    return cache.emplace (key, f).first->second;
+}
 
 inline void drawBolt (juce::Graphics& g, juce::Point<float> c, float r, float angle, bool hexNut, bool rusty = false)
 {
@@ -206,6 +218,21 @@ public:
     juce::Colour getAccent() const { return accent; }
     int getSeed() const { return seed; }
 
+    // the parts of the plate that move on their own (cockpit: the beat / level lamps at the bottom right)
+    // (repaints only when what drawCockpitLamps would show has changed)
+    void repaintLamps()
+    {
+        FxLook none;
+        const FxLook& L = look != nullptr ? *look : none;
+        const double beat = look != nullptr ? L.beat : skin.time * 2.0;
+        const double fr = beat - std::floor (beat), q = beat / 4.0 - std::floor (beat / 4.0);
+        const int sig = (int) (std::exp (-fr * 7.0) * 10.0) + 16 * (int) (q * 3.0)
+                      + 64 * (int) std::ceil (juce::jlimit (0.f, 1.f, L.level * 1.4f + L.energy() * 0.4f) * 4.f);
+        if (sig == lampSig) return;
+        lampSig = sig;
+        auto r = body();
+        repaint (juce::Rectangle<float> (r.getRight() - 92.f, r.getBottom() - 9.f, 92.f, 9.f).getSmallestIntegerContainer());
+    }
     juce::Rectangle<float> body() const { return getLocalBounds().toFloat().withTrimmedRight (5.f).withTrimmedBottom (5.f).reduced (1.5f); }
 
 protected:
@@ -213,6 +240,7 @@ protected:
     juce::Colour accent;
     int seed;
     const FxLook* look = nullptr;
+    int lampSig = -1;
 
 private:
     void drawBolts (juce::Graphics& g)
@@ -533,16 +561,20 @@ public:
         {
             // liquid-glass key (stem keys): a plain dark cap when off; on, a lit glass bead in its own colour
             const auto gc = juce::Colour ((juce::uint32) (juce::int64) b.getProperties()["glass"]);
-            auto k = b.getLocalBounds().toFloat().reduced (2.f, 2.f);
-            const float rr = juce::jmin (k.getHeight() * 0.5f, 7.f);
-            if (! on)
+            auto k = b.getLocalBounds().toFloat().reduced (3.f, 3.f);
+            const float rr = k.getHeight() * 0.5f;   // a full pill
+            // stem keys light while the stem plays (the button's toggle is MUTE, so it is lit when the toggle is off)
+            const bool lit = b.getProperties().contains ("glassInv") ? ! on : on;
+            if (! lit)
             {
                 g.setColour (ck::daylight ? juce::Colour (0xffe9dfcc) : juce::Colour (0xff1a1e26)); g.fillRoundedRectangle (k, rr);
                 g.setColour ((ck::daylight ? ck::inkC : juce::Colours::black).withAlpha (0.45f)); g.drawRoundedRectangle (k, rr, 1.f);
                 g.setColour (gc.withAlpha (over ? 0.55f : 0.3f)); g.drawRoundedRectangle (k.reduced (1.5f), rr - 1.f, 1.f);
                 return;
             }
-            for (int i = 4; i >= 1; --i) { g.setColour (gc.withAlpha (0.08f)); g.fillRoundedRectangle (k.expanded (i * 1.7f), rr + i * 1.7f); }   // light spills out
+            // a tinted plate behind the bead, then the light spills out
+            g.setColour (gc.darker (0.8f).withAlpha (0.45f)); g.fillRoundedRectangle (k.expanded (2.5f, 2.5f), 2.f);
+            for (int i = 3; i >= 1; --i) { g.setColour (gc.withAlpha (over ? 0.12f : 0.08f)); g.fillRoundedRectangle (k.expanded (i * 1.2f), rr + i * 1.2f); }
             juce::ColourGradient body (gc.brighter (0.5f).withAlpha (0.95f), k.getX(), k.getY(), gc.darker (0.35f).withAlpha (0.95f), k.getX(), k.getBottom(), false);
             body.addColour (0.55, gc.withAlpha (0.85f));
             g.setGradientFill (body); g.fillRoundedRectangle (k, rr);

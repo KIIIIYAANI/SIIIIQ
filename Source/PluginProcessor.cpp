@@ -1147,7 +1147,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         const bool on = apvts.getRawParameterValue ("metro")->load() > 0.5f;
         float* L = buffer.getWritePointer (0);
         float* R = buffer.getWritePointer (juce::jmin (1, buffer.getNumChannels() - 1));
-        const float decay = (float) std::exp (-1.0 / (0.018 * sr));
+        const float clickDecay = (float) std::exp (-1.0 / (0.0025 * sr));
         for (int i = 0; i < n; ++i)
         {
             const long long u = (long long) std::floor ((uiBeat.load() + i * (uiBpm.load() / 60.0 / sr)) / unit + 1.0e-9);
@@ -1156,17 +1156,43 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 metroLast = u;
                 if (on)
                 {
+                    // TOCK on the first beat of the bar (a low C, longer), TICK on the others (a G above, short)
                     const bool accent = (((u % Params::timeSigUnits[sig]) + Params::timeSigUnits[sig]) % Params::timeSigUnits[sig]) == 0;
-                    metroEnv = accent ? 0.42f : 0.24f;
-                    metroInc = (float) (juce::MathConstants<double>::twoPi * (accent ? 1760.0 : 1175.0) / sr);
-                    metroPh = 0.f;
+                    const double f0 = accent ? 523.25 : 783.99;
+                    const double tau = accent ? 0.32 : 0.14;
+                    const float level = accent ? 0.30f : 0.18f;
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const double nn = k + 1.0;
+                        const double fk = f0 * nn * std::sqrt (1.0 + 0.0006 * nn * nn);   // a piano string's slight stretch
+                        metroInc[k] = (float) (juce::MathConstants<double>::twoPi * juce::jmin (fk, sr * 0.45) / sr);
+                        metroPh[k] = 0.f;
+                        metroAmp[k] = level / (float) std::pow (nn, 1.3);
+                        metroDec[k] = (float) std::exp (-1.0 / (tau / std::pow (nn, 0.8) * sr));
+                    }
+                    metroClick = accent ? 0.22f : 0.15f;
                 }
             }
-            if (metroEnv > 1.0e-4f)
+            float x = 0.f;
+            for (int k = 0; k < 4; ++k)
+                if (metroAmp[k] > 1.0e-5f)
+                {
+                    x += std::sin (metroPh[k]) * metroAmp[k];
+                    metroPh[k] += metroInc[k];
+                    if (metroPh[k] > juce::MathConstants<float>::twoPi) metroPh[k] -= juce::MathConstants<float>::twoPi;
+                    metroAmp[k] *= metroDec[k];
+                }
+            if (metroClick > 1.0e-4f)
             {
-                const float x = std::sin (metroPh) * metroEnv;
-                metroPh += metroInc;
-                metroEnv *= decay;
+                // the hammer: a short burst of soft noise
+                metroNoise = metroNoise * 1664525u + 1013904223u;
+                const float w = (float) (metroNoise >> 8) / 8388608.f - 1.f;
+                metroLp += 0.35f * (w - metroLp);
+                x += metroLp * metroClick;
+                metroClick *= clickDecay;
+            }
+            if (x != 0.f)
+            {
                 L[i] += x;
                 if (R != L) R[i] += x;
             }

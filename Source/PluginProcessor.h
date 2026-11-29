@@ -177,7 +177,10 @@ private:
     // pad timing: each GUI pad hit is placed in the block at the time it came in, one block late (steady, no jitter)
     double prevBlockMs = 0.0, curBlockMs = 0.0;
     long long metroLast = LLONG_MIN;
-    float metroEnv = 0.f, metroPh = 0.f, metroInc = 0.f;
+    // metronome voice: a small struck piano tone (4 partials, the high ones die first) plus a hammer click
+    float metroAmp[4] {}, metroPh[4] {}, metroInc[4] {}, metroDec[4] {};
+    float metroClick = 0.f, metroLp = 0.f;
+    juce::uint32 metroNoise = 22222u;
     int curBlockN = 0;
     void finishRecording (const juce::File& f, juce::int64 samples);
     void finishTake (const juce::File& folder, const juce::Array<juce::File>& files);
