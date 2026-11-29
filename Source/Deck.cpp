@@ -572,6 +572,7 @@ void Deck::setSample (std::shared_ptr<SampleData> newSample)
         hitDuck = 1.f;
         tdSpeed = 1.0;
         for (auto& c : cues) c.store (-1.0);
+        sliceManual.store (0);
         if (sample != nullptr) cues[0].store (0.0);
         gridAnchor.store (0.0);
     }
@@ -639,11 +640,13 @@ void Deck::cueDown (int cue, const BeatContext& ctxIn)
     }
     // Grid lock (quantize on): launch on the next beat so the deck stays in time and starts right on the marker.
     // That applies when playing, and when stopped on a synced deck (it starts on the beat). Otherwise: instantly.
-    if (pQuant->load() > 0.5f && (playing || pSync->load() > 0.5f))
+    // HIT QUANT (when set) is the deck's one quantize: hot cues wait for its next step too (1/64 ... 4 bars)
+    const double hq = Params::hitQuantBeats[juce::jlimit (0, Params::hitQuants.size() - 1, (int) pHitQ->load())];
+    if ((hq > 0.0 || pQuant->load() > 0.5f) && (playing || pSync->load() > 0.5f))
     {
         // the engine runs ahead by the keylock latency, so measure "next beat" in engine time
         const double nowBeat = ctx.beatPos + (pKeylock->load() > 0.5f ? klLatency * ctx.beatsPerSample : 0.0);
-        const double q = juce::jmin (1.0, juce::jmax (1.0 / 8.0, (double) pJumpQ->load()));
+        const double q = hq > 0.0 ? hq : juce::jmin (1.0, juce::jmax (1.0 / 8.0, (double) pJumpQ->load()));
         const double next = std::ceil (nowBeat / q - 1.0e-6) * q;
         if (next - nowBeat > 1.0e-3)
         {
@@ -705,6 +708,7 @@ int Deck::sliceCountFor (const SampleData& s) const
 {
     const int mode = juce::jlimit (0, 3, (int) pSliceMode->load());
     if (mode == 3) return Params::numCues;
+    if (const int m = sliceManual.load(); m > 0) return m;
     if (mode == 2) return Params::sliceN[juce::jlimit (0, 3, (int) pSlices->load())];
     const double space = juce::jmax (1.0 / 64.0, (double) pSliceGrid->load());
     const double range = juce::jmax (space, (double) pSliceRange->load());
@@ -717,6 +721,11 @@ double Deck::slicePos (const SampleData& s, int k) const
     const double len = (double) s.length();
     const int mode = juce::jlimit (0, 3, (int) pSliceMode->load());
     if (k < 0) return -1.0;
+    if (const int m = sliceManual.load(); m > 0 && mode != 3)
+    {
+        const double v = sliceAt[k % m].load();
+        return v >= 0.0 && v < len - 64.0 ? v : -1.0;
+    }
     if (mode == 3) return cues[k % Params::numCues].load();                  // Hot Cues
     if (mode == 1)
     {
@@ -790,6 +799,12 @@ double Deck::sliceEnd (const SampleData& s, int k) const
     if (p < 0.0) return -1.0;
     const int mode = juce::jlimit (0, 3, (int) pSliceMode->load());
     const int n = sliceCountFor (s);
+    if (sliceManual.load() > 0 && mode != 3)   // moved slices: up to the next line after this one
+    {
+        double e = len;
+        for (int j = 0; j < n; ++j) { const double v = sliceAt[j].load(); if (v > p + 1.0 && v < e) e = v; }
+        return e;
+    }
     if (mode == 3)   // next hot cue after this one
     {
         double e = len;
@@ -812,6 +827,11 @@ void Deck::getSlicesForGui (std::vector<double>& out) const
 {
     out.clear();
     if (guiSample == nullptr) return;
+    if (const int m = sliceManual.load(); m > 0 && (int) pSliceMode->load() != 3)
+    {
+        for (int k = 0; k < m; ++k) out.push_back (sliceAt[k].load());
+        return;
+    }
     if ((int) pSliceMode->load() == 1)
     {
         double t[Params::maxSlices];
@@ -821,6 +841,44 @@ void Deck::getSlicesForGui (std::vector<double>& out) const
     }
     const int n = sliceCountFor (*guiSample);
     for (int k = 0; k < n; ++k) out.push_back (slicePos (*guiSample, k));
+}
+
+void Deck::freezeSlices()
+{
+    if (sliceManual.load() > 0 || guiSample == nullptr) return;
+    std::vector<double> v;
+    getSlicesForGui (v);
+    int n = 0;
+    for (auto x : v) if (x >= 0.0 && n < Params::maxSlices) sliceAt[n++].store (x);
+    sliceManual.store (n);
+}
+
+void Deck::moveSlice (int k, double pos)
+{
+    freezeSlices();
+    const int m = sliceManual.load();
+    if (guiSample == nullptr || k < 0 || k >= m) return;
+    const double len = (double) guiSample->length();
+    const double lo = k > 0 ? sliceAt[k - 1].load() + 64.0 : 0.0;
+    const double hi = k + 1 < m ? sliceAt[k + 1].load() - 64.0 : len - 128.0;
+    sliceAt[k].store (juce::jlimit (lo, juce::jmax (lo, hi), pos));
+}
+
+void Deck::shiftSlices (double delta)
+{
+    freezeSlices();
+    const int m = sliceManual.load();
+    if (guiSample == nullptr || m <= 0) return;
+    const double len = (double) guiSample->length();
+    // the set moves as a block and stays inside the track
+    delta = juce::jlimit (-sliceAt[0].load(), juce::jmax (0.0, len - 128.0 - sliceAt[m - 1].load()), delta);
+    for (int k = 0; k < m; ++k) sliceAt[k].store (sliceAt[k].load() + delta);
+}
+
+void Deck::sliceHere (double pos)
+{
+    freezeSlices();
+    if (sliceManual.load() > 0) shiftSlices (pos - sliceAt[0].load());
 }
 
 void Deck::hitDown (int slice, float velocity, const BeatContext& ctxIn)
@@ -835,7 +893,7 @@ void Deck::hitDown (int slice, float velocity, const BeatContext& ctxIn)
 
     // optional timing quantize: the hit waits for the next grid step (measured on the host clock: hits bypass keylock)
     double delay = 0.0;
-    const double q = Params::hitQuantBeats[juce::jlimit (0, 4, (int) pHitQ->load())];
+    const double q = Params::hitQuantBeats[juce::jlimit (0, Params::hitQuants.size() - 1, (int) pHitQ->load())];
     if (q > 0.0 && ctx.beatsPerSample > 0.0)
     {
         const double next = std::ceil (ctx.beatPos / q - 1.0e-6) * q;

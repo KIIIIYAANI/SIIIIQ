@@ -115,7 +115,7 @@ private:
 
 // One-sided waveform: bars rise from the baseline, coloured by frequency or stacked by stem;
 // beat grid, chop window, loop, cues; six zoom levels from the whole track down to 1 bar.
-class Waveform : public juce::Component
+class Waveform : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     Waveform (MeltdeckProcessor& p, int deck, const SkinState& s) : proc (p), deck (deck), skin (s) {}
@@ -123,6 +123,11 @@ public:
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    int sliceLineAt (float x, float y) const;   // the slice line under the mouse (-1 = none)
+    int sliceDrag = -1;                          // dragging this slice line (Shift: the whole set)
+    bool sliceDragAll = false;
+    double sliceLast = 0.0;
     int zoom = 0;   // 0 = whole track ... 5 = 1 bar
     bool kitTab = false;   // the deck shows its KIT tab (the screen modes apply there)
     static constexpr double zoomBeats[] { 0.0, 128.0, 64.0, 32.0, 16.0, 4.0 };
@@ -600,6 +605,10 @@ private:
     juce::Rectangle<int> pageArea;
     juce::Rectangle<int> fxTabArea;      // the EFFECTS group of tabs (Repeat, Stutter, Chop, Glitch, Time), apart from LOOP / KIT
     juce::OwnedArray<ParamControl> sideToggles, mixKnobs;
+    // LOOP tab slice group: Slices On, Slice By, Cuts, Hit Quant (line 1), Snap + SLICE HERE / RESET (line 2), Range / Space knobs
+    juce::OwnedArray<ParamControl> sliceCtrls;
+    juce::TextButton sliceHereBtn { "SLICE HERE" }, sliceResetBtn { "RESET" };
+    juce::Rectangle<int> sliceArea;   // painted: a "SLICES" tag over the group
     juce::OwnedArray<juce::TextButton> tabs;     // view only: lit while that effect is on, underlined while shown
     std::atomic<float>* tabParam[numPages] {};
     juce::TextButton moreTab { "MORE" };

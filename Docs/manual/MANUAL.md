@@ -212,23 +212,34 @@ The stem knobs and mutes are in the bounce too, so you can drag (for example) on
 
 ![MORE tab](img/09-more-tab.png)
 
-MORE holds the settings for the cue pads and for **slice finger-drumming**. With **SLICES ON**, the pads, the laptop keys and MIDI channels 2 to 5 play short slices of the track as drum hits, not cue jumps.
+MORE holds the settings for how cue pads and slice hits play. The slice controls are on the **LOOP** tab (see below).
 
 | Control | What it does |
 |---|---|
 | **CUE MODE** | Trigger (a cue plays on) or Gate (plays only while you hold the pad). |
 | **WRAP** | The track loops back to the start at the end. |
 | **VELOCITY** | Hits follow how hard you play. |
-| **SLICES ON** | Pads play slices, not cues. |
-| **SLICE BY** | Grid (equal steps from cue 1), Transients (detected hits), Track (the whole track in equal parts) or Hot Cues. |
-| **RANGE** | How far from cue 1 the slices go (up to 32 bars). |
-| **SPACE** | How far apart the slices are. |
-| **TRACK CUTS** | How many slices for Slice By: Track. |
 | **LENGTH** | How long a hit plays: To Next (one slice), a note value, or Hold. |
 | **TRIGGER** | One-Shot (plays the full length) or Gate (stops when you let go). |
-| **HIT QUANT** | Off (plays at once) or a note value (a hit waits for the next step). |
 | **VOICES** | Mono (each hit cuts the last) or Poly (hits ring over each other). |
+
+### Slices (LOOP tab, right side)
+
+With **SLICES ON**, the pads, the laptop keys and MIDI channels 2 to 5 play short slices of the track as drum hits, not cue jumps. Hits play on top of the track: the track keeps going.
+
+| Control | What it does |
+|---|---|
+| **SLICES ON** | Pads play slices, not cues. |
+| **SLICE BY** | Grid (equal steps from cue 1), Transients (detected hits), Track (the whole track in equal parts) or Hot Cues. |
+| **CUTS** | How many slices for Slice By: Track. |
+| **HIT QUANT** | The deck's one quantize, for hot cues and slice hits: Off (at once), or wait for the next 1/64, 1/32, 1/16, 1/8, 1/4, 1/2, 1 bar, 2 bars or 4 bars. When it is Off, hot cues follow QUANT and JUMP GRID. |
 | **SNAP** | Transient slices start on the nearest 1/16. |
+| **RANGE** | How far from the start the slices go (up to 32 bars). |
+| **SPACE** | How far apart the slices are. |
+| **SLICE HERE** | Moves the whole slice set so slice 1 starts at the playhead. Use it to slice any part of a long track. |
+| **RESET** | Back to the slices from SLICE BY (drops the lines you moved). |
+
+**Move slices on the waveform** (SLICES ON): point at a slice line (the numbered tags along the bottom). Drag it to move that slice (it snaps to 1/16; hold Alt for exact). Shift-drag moves all slices together. Right-click a line for SLICE HERE and RESET. Moved slices are saved with the session.
 
 ---
 

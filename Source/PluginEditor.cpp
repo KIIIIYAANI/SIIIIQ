@@ -973,8 +973,65 @@ void Waveform::seekTo (float x, bool exact)
     const double pos = v0 + (v1 - v0) * x / getWidth();
     proc.sendCommand (MeltdeckProcessor::CmdType::Seek, deck, exact ? 1 : 0, juce::jlimit (0.0, 1.0, pos / s->length()));
 }
+int Waveform::sliceLineAt (float x, float y) const
+{
+    auto& d = proc.getDeck (deck);
+    double v0 = 0, v1 = 1;
+    if (! d.slicePadsOn() || y < getHeight() * 0.45f || ! getView (v0, v1) || getWidth() <= 0) return -1;
+    if (kitOn() && kitScreen() == 0) return -1;
+    std::vector<double> sl;
+    d.getSlicesForGui (sl);
+    int best = -1; float bd = 6.f;
+    for (int k = 0; k < (int) sl.size(); ++k)
+    {
+        if (sl[(size_t) k] < 0.0) continue;
+        const float sx = (float) ((sl[(size_t) k] - v0) / (v1 - v0) * getWidth());
+        if (std::abs (sx - x) < bd || (x >= sx && x <= sx + 13.f && y > getHeight() - 12.f)) { bd = std::abs (sx - x); best = k; }
+    }
+    return best;
+}
+
+void Waveform::mouseMove (const juce::MouseEvent& e)
+{
+    const int k = proc.learnMode.load() ? -1 : sliceLineAt ((float) e.x, (float) e.y);
+    setMouseCursor (k >= 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    setTooltip (k >= 0 ? "Slice " + juce::String (k + 1) + ": drag to move it (snaps to 1/16; Alt = exact). Shift-drag moves all slices. Right-click: slice menu."
+                       : juce::String());
+}
+
 void Waveform::mouseDown (const juce::MouseEvent& e)
 {
+    sliceDrag = -1;
+    if (! proc.learnMode.load())
+        if (const int k = sliceLineAt ((float) e.x, (float) e.y); k >= 0)
+        {
+            auto& d = proc.getDeck (deck);
+            if (e.mods.isPopupMenu())
+            {
+                juce::PopupMenu m;
+                m.addSectionHeader ("SLICE " + juce::String (k + 1));
+                m.addItem (1, "Move all slices to the playhead (SLICE HERE)");
+                m.addItem (2, "Reset slices (back to Slice By)", d.sliceManual.load() > 0);
+                juce::Component::SafePointer<Waveform> safe (this);
+                m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int res)
+                {
+                    if (safe == nullptr) return;
+                    auto& dd = safe->proc.getDeck (safe->deck);
+                    if (res == 1) dd.sliceHere (dd.uiPos.load());
+                    if (res == 2) dd.resetSlices();
+                    safe->repaint();
+                });
+                ignoreClick = true;
+                return;
+            }
+            sliceDrag = k;
+            sliceDragAll = e.mods.isShiftDown();
+            double v0 = 0, v1 = 1;
+            getView (v0, v1);
+            sliceLast = v0 + (v1 - v0) * e.x / juce::jmax (1, getWidth());
+            d.freezeSlices();
+            return;
+        }
     if (e.mods.isPopupMenu() && kitOn() && kitTab)
     {
         // right-click (KIT tab): what the screen shows
@@ -1023,6 +1080,22 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
 void Waveform::mouseDrag (const juce::MouseEvent& e)
 {
     if (ignoreClick) return;
+    if (sliceDrag >= 0)
+    {
+        auto& d = proc.getDeck (deck);
+        double v0 = 0, v1 = 1;
+        if (! getView (v0, v1)) return;
+        double pos = v0 + (v1 - v0) * e.x / juce::jmax (1, getWidth());
+        if (! e.mods.isAltDown()) pos = d.gridPosAt (std::round (d.gridBeatAt (pos) * 4.0) / 4.0);   // 1/16 steps
+        if (sliceDragAll)
+        {
+            const double cur = d.sliceAt[sliceDrag].load();
+            d.shiftSlices (pos - cur);
+        }
+        else d.moveSlice (sliceDrag, pos);
+        repaint();
+        return;
+    }
     if (loopDrag)
     {
         auto& d = proc.getDeck (deck);
@@ -1051,6 +1124,7 @@ void Waveform::mouseDrag (const juce::MouseEvent& e)
 void Waveform::mouseUp (const juce::MouseEvent& e)
 {
     if (ignoreClick) { ignoreClick = false; return; }
+    if (sliceDrag >= 0) { sliceDrag = -1; repaint(); return; }
     if (loopDrag && ! e.mouseWasDraggedSinceMouseDown()) seekTo ((float) e.x, e.mods.isShiftDown());
     loopDrag = false;
     repaint();
@@ -3744,11 +3818,22 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     pageHelp[pgSeq] = "";   // the SEQ page shows the six effect lanes; the sequencer itself is under the waveform
     page (pgMore, "cueMode", "Cue Mode"); page (pgMore, "wrap", "Wrap"); page (pgMore, "hitVel", "Velocity");
     // slice pads (MIDI ch 2-5 and KEYS) live here now: the PADS tab is gone
-    page (pgMore, "pads", "Slices On");
-    page (pgMore, "sliceMode", "Slice By"); page (pgMore, "sliceRange", "Range"); page (pgMore, "sliceGrid", "Space"); page (pgMore, "slices", "Track Cuts");
-    page (pgMore, "hitLen", "Length"); page (pgMore, "hitMode", "Trigger"); page (pgMore, "hitQ", "Hit Quant");
-    page (pgMore, "hitVoices", "Voices"); page (pgMore, "sliceSnap", "Snap");
-    pageHelp[pgMore] = "Cue Mode: Trigger or Gate. Wrap: loop the sample. Slices: MIDI ch 2-5 and KEYS play slices from cue 1 over Range, Space apart.";
+    page (pgMore, "hitLen", "Length"); page (pgMore, "hitMode", "Trigger"); page (pgMore, "hitVoices", "Voices");
+    pageHelp[pgMore] = "Cue Mode: Trigger or Gate. Wrap: loop the sample. Length / Trigger / Voices: how slice hits play (slices are set on the LOOP tab).";
+    // slices live on the LOOP tab
+    add (sliceCtrls, "pads", "Slices On", col);
+    add (sliceCtrls, "sliceMode", "Slice By", col);
+    add (sliceCtrls, "slices", "Cuts", col);
+    add (sliceCtrls, "hitQ", "Hit Quant", deckCol[1]);
+    add (sliceCtrls, "sliceSnap", "Snap", col);
+    add (sliceCtrls, "sliceRange", "Range", col);
+    add (sliceCtrls, "sliceGrid", "Space", col);
+    for (auto* b : { &sliceHereBtn, &sliceResetBtn }) addChildComponent (*b);
+    sliceHereBtn.setTooltip ("Move the slices so slice 1 starts at the playhead: slice anywhere in the track, not only from cue 1");
+    sliceResetBtn.setTooltip ("Back to the slices from Slice By (drops any lines you moved)");
+    sliceHereBtn.onClick = [this] { auto& dd = proc.getDeck (deck); dd.sliceHere (dd.uiPos.load()); wave.repaint(); };
+    sliceResetBtn.onClick = [this] { proc.getDeck (deck).resetSlices(); wave.repaint(); };
+    pageHelp[pgLoop] = "LOOP: repeats Loop Len from the playhead. SLICES: drag a slice line on the waveform to move it (Shift = all). Hit Quant times hot cues and slice hits.";
 
     auto& dk = proc.getDeck (d);
     juce::ignoreUnused (dk);
@@ -3922,7 +4007,8 @@ void DeckStrip::setFocus (int pg)
     for (auto* ss : stemSlides) ss->setVisible (! collapsed && focus == pgKit);
     for (auto* k : stemKnobs) k->setVisible (! collapsed && focus != pgKit);
     for (auto* m : stemMutes) m->setVisible (! collapsed && focus != pgKit);
-    for (auto* c : std::initializer_list<juce::Component*> { &loopDrag, &loopBarsBox, &loopFxBox }) c->setVisible (! collapsed && focus == pgLoop);
+    for (auto* c : std::initializer_list<juce::Component*> { &loopDrag, &loopBarsBox, &loopFxBox, &sliceHereBtn, &sliceResetBtn }) c->setVisible (! collapsed && focus == pgLoop);
+    for (auto* c : sliceCtrls) c->setVisible (! collapsed && focus == pgLoop);
     helpLabel.setText (pageHelp[focus], juce::dontSendNotification);
     helpLabel.setVisible (focus != pgSeq && focus != pgKit && ! collapsed);
     resized();
@@ -4260,12 +4346,31 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
         juce::Array<ParamControl*> cs;
         for (auto* c : pageCtrls[pgLoop]) cs.add (c);
         for (int k = 1; k < mixKnobs.size(); ++k) if (k != 3) cs.add (mixKnobs[k]);
-        const int cw = juce::jmin (92, row.getWidth() / juce::jmax (1, cs.size()));
+        // the slice group takes the right part: Range / Space knobs, then two lines of keys and menus
+        auto sg = row.removeFromRight (juce::jmin (row.getWidth() / 2, 430));
+        row.removeFromRight (12);
+        const int cw = juce::jmin (84, row.getWidth() / juce::jmax (1, cs.size()));
         for (auto* c : cs)
         {
             auto cell = row.removeFromLeft (cw);
             c->setBounds (c->isToggle() ? cell.withSizeKeepingCentre (cw - 6, 44) : cell);
         }
+        sliceArea = sg;
+        auto knobs = sg.removeFromLeft (112);
+        sliceCtrls[5]->setBounds (knobs.removeFromLeft (56));
+        sliceCtrls[6]->setBounds (knobs);
+        sg.removeFromLeft (6);
+        auto l1 = sg.removeFromTop (sg.getHeight() / 2), l2 = sg;
+        auto fit = [] (ParamControl* pc, juce::Rectangle<int> cell)
+        { pc->setBounds (pc->isToggle() ? cell.withSizeKeepingCentre (cell.getWidth() - 4, juce::jmin (26, cell.getHeight() - 4)) : cell.reduced (2, 0)); };
+        const int u = l1.getWidth() / 10;
+        fit (sliceCtrls[0], l1.removeFromLeft (u * 3));
+        fit (sliceCtrls[1], l1.removeFromLeft (u * 3));
+        fit (sliceCtrls[2], l1.removeFromLeft (u * 2));
+        fit (sliceCtrls[3], l1);
+        fit (sliceCtrls[4], l2.removeFromLeft (u * 2));
+        sliceHereBtn.setBounds (l2.removeFromLeft (u * 4).withSizeKeepingCentre (u * 4 - 4, juce::jmin (26, l2.getHeight() - 4)));
+        sliceResetBtn.setBounds (l2.removeFromLeft (u * 3).withSizeKeepingCentre (u * 3 - 4, juce::jmin (26, l2.getHeight() - 4)));
     }
     else
     {

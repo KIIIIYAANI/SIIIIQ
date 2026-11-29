@@ -824,7 +824,7 @@ int main (int argc, char** argv)
         check (firstLoud (vk, 0.02f) >= 0 && firstLoud (vk, 0.02f) < 128 && d.uiHitSlice.load() == 0, "laptop key Z plays slice 1 on the chosen deck");
 
         // Hit quantize: waits for the next 1/16
-        setParam (proc, Params::d (dk, "hitQ"), 2.f);
+        setParam (proc, Params::d (dk, "hitQ"), 3.f);   // 1/16
         rms (proc, 3);
         auto vq = capture (30, [&] (int b, juce::MidiBuffer&) { if (b == 0) proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, dk, 0); });
         const double beatAtStart = proc.uiBeat.load() - 29 * 512 / 22050.0;   // uiBeat = start of the last block   // 120 BPM: 2 beats per second
@@ -1864,6 +1864,30 @@ int main (int argc, char** argv)
         shot ("_kit_cream_eq.png", 8, 0, true);
         proc.apvts.state.setProperty ("focus0", 8, nullptr);
         proc.apvts.state.setProperty ("scr0", 0, nullptr);
+    }
+    // ---- movable slices: SLICE HERE moves the set, dragging one line moves only that slice ----
+    {
+        auto& dk = proc.getDeck (0);
+        setParam (proc, Params::d (0, "pads"), 1.f);
+        setParam (proc, Params::d (0, "sliceMode"), 0.f);
+        dk.resetSlices();
+        std::vector<double> a, b, c;
+        dk.getSlicesForGui (a);
+        const double to = (a.empty() ? 0.0 : a[0]) + 44100.0;
+        dk.sliceHere (to);
+        dk.getSlicesForGui (b);
+        check (! a.empty() && dk.sliceManual.load() == (int) a.size() && b.size() == a.size() && std::abs (b[0] - to) < 1.0
+               && std::abs ((b.back() - a.back()) - 44100.0) < 1.0, "SLICE HERE moves the whole slice set (" + juce::String ((int) b.size()) + " slices)");
+        if (b.size() > 2)
+        {
+            dk.moveSlice (1, b[1] + 1000.0);
+            dk.getSlicesForGui (c);
+            check (std::abs (c[1] - b[1] - 1000.0) < 1.0 && std::abs (c[0] - b[0]) < 1.0 && std::abs (c[2] - b[2]) < 1.0,
+                   "dragging one slice line moves only that slice");
+        }
+        dk.resetSlices();
+        check (dk.sliceManual.load() == 0, "RESET goes back to the slices from Slice By");
+        setParam (proc, Params::d (0, "pads"), 0.f);
     }
     // ---- master limiter: full volume stays under the ceiling and is louder than before (no squash at 0.9) ----
     {

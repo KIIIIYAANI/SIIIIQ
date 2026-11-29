@@ -1538,6 +1538,8 @@ bool MeltdeckProcessor::duplicateDeck (int from, int to)
     for (int c = 0; c < Params::numCues; ++c) b.cues[c].store (a.cues[c].load());
     b.gridAnchor.store (a.gridAnchor.load());
     b.startPoint.store (a.startPoint.load());
+    for (int k = 0; k < Params::maxSlices; ++k) b.sliceAt[k].store (a.sliceAt[k].load());
+    b.sliceManual.store (a.sliceManual.load());
     // the kit: same patterns and rows; the new deck's kit is cut again from the same file and keeps them
     kits[(size_t) to].copySettingsFrom (kits[(size_t) from]);
     restoredKitFile[to] = s->file.getFullPathName();
@@ -1567,6 +1569,12 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
         dx->setAttribute ("cues", cs.joinIntoString (","));
         dx->setAttribute ("grid", decks[(size_t) i]->gridAnchor.load());
         dx->setAttribute ("start", decks[(size_t) i]->startPoint.load());
+        {
+            // moved slices (empty = slices come from Slice By)
+            juce::StringArray ms;
+            for (int k = 0; k < decks[(size_t) i]->sliceManual.load(); ++k) ms.add (juce::String (decks[(size_t) i]->sliceAt[k].load(), 1));
+            dx->setAttribute ("slices", ms.joinIntoString (","));
+        }
         // sequencer: slice lane as "step:slice" pairs, FX lanes as lit step lists ("1.4.9|...|...")
         auto& dk = *decks[(size_t) i];
         juce::StringArray sl, lanes;
@@ -1840,6 +1848,10 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     decks[(size_t) i]->setCuePosition (c, cs[c].getDoubleValue());
                 decks[(size_t) i]->gridAnchor.store (dx->getDoubleAttribute ("grid", 0.0));
                 decks[(size_t) i]->startPoint.store (dx->getDoubleAttribute ("start", -1.0));
+                juce::StringArray ms; ms.addTokens (dx->getStringAttribute ("slices"), ",", {});
+                const int nm = juce::jmin (ms.size(), Params::maxSlices);
+                for (int k = 0; k < nm; ++k) decks[(size_t) i]->sliceAt[k].store (ms[k].getDoubleValue());
+                decks[(size_t) i]->sliceManual.store (nm);
             }
             ++i;
         }

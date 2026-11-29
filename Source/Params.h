@@ -31,8 +31,9 @@ inline const juce::StringArray hitModes   { "One-Shot", "Gate" };
 inline const juce::StringArray stretchNames { "1/4x", "1/2x", "3/4x", "1x", "1.5x", "2x", "4x" };
 inline const double stretchFactor[] { 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0 };
 constexpr int maxSlices = 64;
-inline const juce::StringArray hitQuants  { "Off", "1/32", "1/16", "1/8", "1/4" };
-inline const double            hitQuantBeats[] { 0.0, 0.125, 0.25, 0.5, 1.0 };
+// one quantize per deck for hot cues and slice hits: Off, or the next 1/64 note ... 4 bars
+inline const juce::StringArray hitQuants  { "Off", "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars" };
+inline const double            hitQuantBeats[] { 0.0, 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0 };
 inline const juce::StringArray hitVoiceModes { "Mono (choke)", "Poly" };
 // Laptop keys play pads: each half of the keyboard is a 4x4 pad grid (MPC order: bottom row = pads 1-4)
 inline const juce::StringArray keyDecks { "Deck 1", "Deck 2", "Deck 3", "Deck 4" };

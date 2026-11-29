@@ -203,6 +203,15 @@ public:
     std::atomic<float> uiMash { 0.f };         // how corrupted the sound is right now (0..1)
     std::atomic<double> uiGlitchStart { -1.0 }, uiGlitchEnd { -1.0 };   // glitch window (source samples), like the chop window
     std::atomic<double> cues[Params::numCues];
+    // Moved slices: once you drag a slice line (or press SLICE HERE) the set is fixed in samples and stays editable.
+    // sliceManual = how many (0 = the slices come from Slice By). GUI writes, audio reads.
+    std::atomic<double> sliceAt[Params::maxSlices];
+    std::atomic<int> sliceManual { 0 };
+    void freezeSlices();                     // copy the computed slices into the manual set (GUI)
+    void moveSlice (int k, double pos);      // one line (GUI); keeps it between its neighbours
+    void shiftSlices (double delta);         // the whole set (GUI)
+    void sliceHere (double pos);             // the whole set moves so slice 1 starts at pos
+    void resetSlices() { sliceManual.store (0); }
     ScopeBuffer scope;
     ScopeBuffer loopScope;   // the LOOP audio after its EQ (the EQ screen's spectrum)
     LiveScope live;   // the deck's whole sound, scrolling
