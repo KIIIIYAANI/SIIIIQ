@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "Skin.h"
@@ -481,6 +482,13 @@ private:
     struct Clip { int row0 = 0, rows = 0, steps = 0; std::vector<int> hit, vel, split; };
     static Clip clip;
     int padSel = 0, padDownIdx = -1;
+    // SLICE BANK: right-click a rank name or its slice name
+    void sliceMenu (int row);
+    void refreshBankMarks (bool force);          // which slices are already in the bank / favourites (file checks)
+    std::set<int> bankMarks, favMarks;           // row * 100 + hit
+    const void* marksKit = nullptr;
+    juce::String marksSong, note;                // note: a short message in the status line until noteUntil
+    juce::uint32 noteUntil = 0;
 };
 
 // LOOP EQ screen (in the VIS screen's place): live spectrum of the loop audio (ruby neon bars + a flickering hologram

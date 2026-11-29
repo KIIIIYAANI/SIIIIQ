@@ -24,6 +24,57 @@ void Biquad::set (int type, double fs, double f0, double q, double dB)
     b0 = (float) (B0 / A0); b1 = (float) (B1 / A0); b2 = (float) (B2 / A0); a1 = (float) (A1 / A0); a2 = (float) (A2 / A0);
 }
 
+juce::String rowTitle (int row)
+{
+    auto t = juce::String (rowNames[juce::jlimit (0, numRows - 1, row)]).toLowerCase();
+    juce::String o;
+    bool up = true;
+    for (auto ch : t) { o << juce::String::charToString (up ? juce::CharacterFunctions::toUpperCase (ch) : ch); up = ch == ' '; }
+    return o;
+}
+
+bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out)
+{
+    if (row < 0 || row >= numRows || hit < 0 || hit >= (int) kit.rows[row].size() || kit.src == nullptr) return false;
+    const auto& h = kit.rows[row][(size_t) hit];
+    const auto& src = kit.bufferFor (row);
+    const int s0 = juce::jlimit (0, src.getNumSamples(), (int) h.start);
+    const int n = juce::jlimit (0, src.getNumSamples() - s0, (int) std::ceil (h.len));
+    if (n < 16 || src.getNumChannels() == 0) return false;
+    out.setSize (2, n);
+    for (int c = 0; c < 2; ++c) out.copyFrom (c, 0, src, juce::jmin (c, src.getNumChannels() - 1), s0, n);
+    const double fs = kit.src->sampleRate;
+    const auto b = rowBand[row];
+    if (bands && (b.hp > 0.f || b.lp > 0.f))
+    {
+        Biquad hp[2], lp[2];
+        for (auto& f : hp) f.set (4, fs, juce::jmax (10.0, (double) b.hp), 0.707, 0.0);
+        for (auto& f : lp) f.set (3, fs, juce::jmin (fs * 0.45, (double) (b.lp > 0.f ? b.lp : 20000.f)), 0.707, 0.0);
+        // MID BASS / BASSLINE keep the pluck: ~30 ms after the start skips the low-pass (as the kit plays them)
+        const bool keepAttack = row == midb || row == bass;
+        const float tDec = (float) std::exp (-1.0 / (0.03 * fs));
+        float env = 1.f;
+        auto* L = out.getWritePointer (0); auto* R = out.getWritePointer (1);
+        for (int i = 0; i < n; ++i)
+        {
+            float l = L[i], r = R[i];
+            if (b.hp > 0.f) for (auto& f : hp) { l = f.process (l, 0); r = f.process (r, 1); }
+            const float dl = l, dr = r;
+            if (b.lp > 0.f) for (auto& f : lp) { l = f.process (l, 0); r = f.process (r, 1); }
+            if (keepAttack && env > 1.0e-4f) { l += (dl - l) * env; r += (dr - r) * env; env *= tDec; }
+            L[i] = l; R[i] = r;
+        }
+    }
+    const int fi = juce::jmin (n / 4, (int) (0.0005 * fs)), fo = juce::jmin (n / 2, (int) (0.005 * fs));
+    for (int c = 0; c < 2; ++c)
+    {
+        if (fi > 0) out.applyGainRamp (c, 0, fi, 0.f, 1.f);
+        if (fo > 0) out.applyGainRamp (c, n - fo, fo, 1.f, 0.f);
+        out.setSample (c, n - 1, 0.f);   // (the ramp stops one step short of 0)
+    }
+    return true;
+}
+
 juce::String susText (float v)
 {
     if (v < 0.02f) return "STAB";

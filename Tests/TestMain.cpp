@@ -1505,6 +1505,22 @@ int main (int argc, char** argv)
         auto rowWav = proc.renderKitToFile (0, 1 << bd::kick, "kick");
         check (rowWav.existsAsFile(), "single-row drag-out renders");
         rowWav.deleteFile();
+        if (auto kb = kit.getKitForGui())
+        {
+            // SLICE BANK: a slice renders at its cut length with a fade out; the file goes under <Category>/<Song>/
+            int r0 = -1;
+            for (int q = 0; q < bd::numRows && r0 < 0; ++q) if (! kb->rows[q].empty()) r0 = q;
+            juce::AudioBuffer<float> sb;
+            const bool ok = r0 >= 0 && bd::renderSlice (*kb, r0, 0, true, sb);
+            check (ok && sb.getNumChannels() == 2 && std::abs (sb.getNumSamples() - (int) std::ceil (kb->rows[r0][0].len)) <= 1
+                       && std::abs (sb.getSample (0, sb.getNumSamples() - 1)) < 1.0e-4f, "slice bank renders a slice (cut length, faded end)");
+            check (! bd::renderSlice (*kb, r0, 999, true, sb), "slice bank refuses a slice that isn't there");
+            auto bf = proc.sliceBankFile (0, r0, 0, false), ff = proc.sliceBankFile (0, r0, 0, true);
+            check (bf.getParentDirectory().getFileName() == proc.bankSongName (0) && bf.getParentDirectory().getParentDirectory().getFileName() == bd::rowTitle (r0)
+                       && bf.getFileName().startsWith (proc.bankSongName (0) + " - " + bd::rowTitle (r0) + " 01")
+                       && ff.getParentDirectory().getParentDirectory().getParentDirectory().getFileName() == "Favourites",
+                   "slice bank files go to <Category>/<Song>/ (favourites under Favourites/)");
+        }
         {
             // export menu: loops are the pattern's length; MIDI has the pattern's notes; track loops cut on the grid
             using EK = MeltdeckProcessor::ExportKind;

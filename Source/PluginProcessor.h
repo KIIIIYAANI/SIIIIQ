@@ -137,6 +137,13 @@ public:
     int kitSteps (int deck) const;                   // pattern length in 1/16 steps
     // Drag-out: renders kit rows (bit mask) for the kit length at the master tempo into Recordings/Breakdown
     juce::File renderKitToFile (int deck, int rowMask, const juce::String& label);
+    // SLICE BANK (Music/STEM SIIQ/Slice Bank): <Category>/<Song>/<Song> - <Category> nn [hit].wav;
+    // favourites also go to Favourites/<Category>/<Song>/ (message thread)
+    juce::File getSliceBankFolder() const;
+    juce::String bankSongName (int deck) const;
+    juce::File sliceBankFile (int deck, int row, int hit, bool favourite) const;   // where it goes (not written)
+    juce::File saveSliceToBank (int deck, int row, int hit, bool favourite);       // writes it; empty File = failed
+    int saveRankToBank (int deck, int row);                                        // every slice of the rank; returns how many
 
     // ---- Sessions (message thread): every run autosaves to its own file in the Sessions folder ----
     static juce::File sessionsFolder();

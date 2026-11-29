@@ -151,6 +151,16 @@ SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yello
 
 **Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse).
 
+**Slice bank**
+
+Right-click a rank name or its slice name to open the slice bank menu.
+
+- **Save to the bank**: the slice goes to `~/Music/STEM SIIQ/Slice Bank/<Category>/<Song>/`. The file name is `<Song> - <Category> 01 [slice name].wav`.
+- **Save as a favourite**: the slice goes to the bank and also to `Slice Bank/Favourites/<Category>/<Song>/`.
+- **Save all slices** of the rank, or of every rank, in one step.
+- A dot in the slice name box means the slice is in the bank. A star means it is a favourite.
+- With **BANDS** on, the saved slice goes through the rank's band, as you hear it in the kit.
+
 **The grid**
 
 - Click an empty step to place a hit. Click a lit step to clear it.

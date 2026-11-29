@@ -88,6 +88,11 @@ struct KitData
 constexpr int numSliceSources = 6;
 inline const char* sliceSourceNames[numSliceSources] { "Auto (each rank its own stem)", "Vocals stem", "Drums stem", "Bass stem", "Music stem", "Full mix" };
 std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source = -1);
+// SLICE BANK: one slice as it sounds raw from its stem (bands = through the row's band, like BANDS on),
+// 0.5 ms fade in, 5 ms fade out, at the source rate (stereo). False if the row has no such hit.
+bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out);
+// the category folder name for a row: "Sub Bass", "Kick" ...
+juce::String rowTitle (int row);
 juce::String noteName (float hz);
 
 // Per-row settings, shared by the GUI and the audio thread (saved with the session)

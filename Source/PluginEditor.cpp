@@ -2306,6 +2306,92 @@ void KitPage::duckMenu (int r)
                      });
 }
 
+void KitPage::refreshBankMarks (bool force)
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    const auto song = proc.bankSongName (deck);
+    if (! force && k.get() == marksKit && song == marksSong) return;
+    marksKit = k.get(); marksSong = song;
+    bankMarks.clear(); favMarks.clear();
+    if (k == nullptr) return;
+    // one folder listing per category, not a file check per slice
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        if (k->rows[r].empty()) continue;
+        for (int fav = 0; fav < 2; ++fav)
+        {
+            const auto dir = proc.sliceBankFile (deck, r, 0, fav == 1).getParentDirectory();
+            if (! dir.isDirectory()) continue;
+            for (int h = 0; h < (int) k->rows[r].size(); ++h)
+                if (proc.sliceBankFile (deck, r, h, fav == 1).existsAsFile()) (fav ? favMarks : bankMarks).insert (r * 100 + h);
+        }
+    }
+}
+
+void KitPage::sliceMenu (int r)
+{
+    auto& kit = proc.getKit (deck);
+    auto k = kit.getKitForGui();
+    if (k == nullptr || k->rows[r].empty()) return;
+    refreshBankMarks (true);
+    const int h = juce::jlimit (0, (int) k->rows[r].size() - 1, kit.rs[r].sel.load());
+    const auto hitNm = k->rows[r][(size_t) h].name;
+    const bool inBank = bankMarks.count (r * 100 + h) > 0, isFav = favMarks.count (r * 100 + h) > 0;
+    juce::PopupMenu m;
+    m.addSectionHeader ("SLICE BANK  " + bd::rowTitle (r) + " / " + proc.bankSongName (deck));
+    m.addItem (1, inBank ? "Save " + hitNm + " to the bank again" : "Save " + hitNm + " to the bank");
+    m.addItem (2, isFav ? "Remove " + hitNm + " from favourites" : "Save " + hitNm + " as a favourite");
+    m.addItem (3, "Save all " + juce::String (k->rows[r].size()) + " " + bd::rowTitle (r) + " slices to the bank");
+    m.addItem (4, "Save every rank's slices to the bank");
+    m.addSeparator();
+    m.addItem (5, "Show this slice in Finder", inBank || isFav);
+    m.addItem (6, "Open the slice bank folder");
+    m.addItem (7, "Open the favourites folder");
+    auto c = cols();
+    auto area = juce::Rectangle<float> (c.name, rowRect (r).getY(), c.hitR + 14.f - c.name, (float) rowH);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (area.toNearestInt())),
+                     [safe = juce::Component::SafePointer<KitPage> (this), r, h, hitNm, isFav] (int res)
+                     {
+                         if (safe == nullptr || res <= 0) return;
+                         auto& pr = safe->proc;
+                         const int d = safe->deck;
+                         auto say = [&] (const juce::String& t) { safe->note = t; safe->noteUntil = juce::Time::getMillisecondCounter() + 4000; };
+                         if (res == 1 || (res == 2 && ! isFav))
+                         {
+                             auto f = pr.saveSliceToBank (d, r, h, res == 2);
+                             say (f == juce::File() ? juce::String ("COULD NOT SAVE ") + hitNm
+                                                    : (res == 2 ? "FAVOURITE: " : "SAVED: ") + bd::rowTitle (r) + " / " + f.getFileNameWithoutExtension());
+                         }
+                         else if (res == 2)
+                         {
+                             pr.sliceBankFile (d, r, h, true).deleteFile();   // the bank copy stays
+                             say ("REMOVED FROM FAVOURITES: " + hitNm);
+                         }
+                         else if (res == 3) say ("SAVED " + juce::String (pr.saveRankToBank (d, r)) + " " + bd::rowTitle (r).toUpperCase() + " SLICES TO THE BANK");
+                         else if (res == 4)
+                         {
+                             int n = 0;
+                             for (int q = 0; q < bd::numRows; ++q) n += pr.saveRankToBank (d, q);
+                             say ("SAVED " + juce::String (n) + " SLICES TO THE BANK");
+                         }
+                         else if (res == 5)
+                         {
+                             auto f = pr.sliceBankFile (d, r, h, isFav);
+                             if (! f.existsAsFile()) f = pr.sliceBankFile (d, r, h, ! isFav);
+                             f.revealToUser();
+                         }
+                         else if (res == 6 || res == 7)
+                         {
+                             auto dir = pr.getSliceBankFolder();
+                             if (res == 7) dir = dir.getChildFile ("Favourites");
+                             dir.createDirectory();
+                             dir.revealToUser();
+                         }
+                         safe->refreshBankMarks (true);
+                         safe->repaint();
+                     });
+}
+
 void KitPage::padMenu (int pd)
 {
     const int pad = slotOf (pd);   // the kit pad slot (bank * 9 + pad)
@@ -2457,6 +2543,7 @@ bool KitPage::keyPressed (const juce::KeyPress& key)
 
 void KitPage::tick()
 {
+    refreshBankMarks (false);   // a new kit or song: look up its bank marks once
     auto& kit = proc.getKit (deck);
     const int st = kit.uiState.load();
     auto k = kit.getKitForGui();
@@ -2486,6 +2573,7 @@ void KitPage::tick()
         t = (b1 > b0 ? "BARS " + juce::String (b0) + "-" + juce::String (b1) : "BAR " + juce::String (b0)) + "/" + juce::String (bars)
             + (follow ? "  " : " HOLD  ") + t;
     }
+    if (note.isNotEmpty() && juce::Time::getMillisecondCounter() < noteUntil) t = note;
     status.setText (t, juce::dontSendNotification);
     if (drag == Drag::none && dragInfo.isNotEmpty() && ! isMouseOver (true)) dragInfo.clear();
     const int first = pageFirst();
@@ -2647,7 +2735,17 @@ void KitPage::paint (juce::Graphics& g)
             g.setColour (ck::phos);
             g.drawText (k->rows[r][(size_t) sel].name, lcd.reduced (4.f, 0.f), juce::Justification::centredLeft);
             g.setColour (ck::phos.withAlpha (0.5f));
-            g.drawText (juce::String (sel + 1) + "/" + juce::String (k->rows[r].size()), lcd.reduced (4.f, 0.f), juce::Justification::centredRight);
+            const auto cnt = juce::String (sel + 1) + "/" + juce::String (k->rows[r].size());
+            g.drawText (cnt, lcd.reduced (4.f, 0.f), juce::Justification::centredRight);
+            // SLICE BANK marks, left of the count: a star = favourite, a dot = in the bank
+            const float mx = lcd.getRight() - 6.f - ck::mono (9.5f).getStringWidthFloat (cnt) - 6.f, my = lcd.getCentreY();
+            if (favMarks.count (r * 100 + sel) > 0)
+            {
+                juce::Path st;
+                st.addStar ({ mx, my }, 5, 1.6f, 4.2f, 0.f);
+                g.setColour (ck::phos); g.fillPath (st);
+            }
+            else if (bankMarks.count (r * 100 + sel) > 0) { g.setColour (ck::phos.withAlpha (0.7f)); g.fillEllipse (mx - 1.8f, my - 1.8f, 3.6f, 3.6f); }
         }
         else
         {
@@ -2930,6 +3028,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     }
     // < > : with a box over this row, its steps change hit; without, the hit for new steps changes
     const bool boxOnRow = hasSel && r >= selR0 && r <= selR1;
+    if (e.mods.isPopupMenu() && p.x >= c.name && p.x < c.hitR + 14.f) { if (has) sliceMenu (r); return; }   // SLICE BANK menu
     if (p.x >= c.hitL && p.x < c.hitName) { if (boxOnRow) nudgeHits (r, -1); else setSel (r, kit.rs[r].sel.load() - 1, auditionOn()); return; }
     if (p.x >= c.hitR && p.x < c.hitR + 14.f) { if (boxOnRow) nudgeHits (r, 1); else setSel (r, kit.rs[r].sel.load() + 1, auditionOn()); return; }
     if (! padView && p.x >= c.name && p.x < c.hitL)

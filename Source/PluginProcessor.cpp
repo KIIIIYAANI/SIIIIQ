@@ -2011,6 +2011,66 @@ juce::File MeltdeckProcessor::renderKitToFile (int deck, int rowMask, const juce
     return f;
 }
 
+juce::File MeltdeckProcessor::getSliceBankFolder() const
+{
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Slice Bank");
+}
+
+juce::String MeltdeckProcessor::bankSongName (int deck) const
+{
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    if (s == nullptr) return "Deck " + juce::String (deck + 1);
+    auto t = s->info.title.trim();
+    if (t.isEmpty()) t = s->file.getFileNameWithoutExtension().trim();
+    if (t.isEmpty()) t = s->name.trim();
+    t = juce::File::createLegalFileName (t).trim();
+    return t.isEmpty() ? "Untitled" : t;
+}
+
+juce::File MeltdeckProcessor::sliceBankFile (int deck, int row, int hit, bool favourite) const
+{
+    auto k = kits[(size_t) deck].getKitForGui();
+    if (k == nullptr || row < 0 || row >= bd::numRows || hit < 0 || hit >= (int) k->rows[row].size()) return {};
+    const auto cat = bd::rowTitle (row), song = bankSongName (deck);
+    auto dir = getSliceBankFolder();
+    if (favourite) dir = dir.getChildFile ("Favourites");
+    const auto nm = song + " - " + cat + " " + juce::String (hit + 1).paddedLeft ('0', 2) + " [" + k->rows[row][(size_t) hit].name + "]";
+    return dir.getChildFile (cat).getChildFile (song).getChildFile (juce::File::createLegalFileName (nm) + ".wav");
+}
+
+juce::File MeltdeckProcessor::saveSliceToBank (int deck, int row, int hit, bool favourite)
+{
+    auto k = kits[(size_t) deck].getKitForGui();
+    if (k == nullptr) return {};
+    juce::AudioBuffer<float> buf;
+    if (! bd::renderSlice (*k, row, hit, kits[(size_t) deck].bands.load(), buf)) return {};
+    juce::File last;
+    for (int pass = 0; pass < (favourite ? 2 : 1); ++pass)   // a favourite is in the bank too
+    {
+        auto f = sliceBankFile (deck, row, hit, pass == 1);
+        if (! f.getParentDirectory().createDirectory()) return {};
+        f.deleteFile();
+        auto os = f.createOutputStream();
+        if (os == nullptr) return {};
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), k->src->sampleRate, 2, 24, {}, 0));
+        if (w == nullptr) return {};
+        os.release();
+        w->writeFromAudioSampleBuffer (buf, 0, buf.getNumSamples());
+        last = f;
+    }
+    return last;
+}
+
+int MeltdeckProcessor::saveRankToBank (int deck, int row)
+{
+    auto k = kits[(size_t) deck].getKitForGui();
+    if (k == nullptr || row < 0 || row >= bd::numRows) return 0;
+    int n = 0;
+    for (int h = 0; h < (int) k->rows[row].size(); ++h) n += saveSliceToBank (deck, row, h, false) != juce::File() ? 1 : 0;
+    return n;
+}
+
 void MeltdeckProcessor::restoreLastRecordings()
 {
     // after a restart: the newest TAKE folder and the newest REC file in Recordings, so the drag-outs still work
