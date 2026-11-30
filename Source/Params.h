@@ -130,6 +130,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     ch ("recFormat", "Record Format", recFormats, 1);
     bl ("rec", "Record", false);
     fl ("inMon", "Input Monitor", 0.f, 1.f, 0.f);
+    fl ("inGain", "Record Input Gain", -24.f, 24.f, 0.f);   // dB: the level going into REC (and the monitor and meter)
     // Takes: record the master mix and every armed deck at once, sample-aligned, one file each
     bl ("take", "Record Take", false);
     bl ("takeMaster", "Take Includes Master", true);
@@ -144,6 +145,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     {
         String p = "Deck " + String (i + 1) + " ";
         fl (d (i, "gain"),  p + "Gain", 0.f, 2.f, 1.f, 0.7f);
+        fl (d (i, "trim"),  p + "Track Gain", -24.f, 24.f, 0.f);   // dB, before the deck VOLUME: brings a quiet or loud file to level
         fl (d (i, "pan"),   p + "Pan", -1.f, 1.f, 0.f);
         fl (d (i, "pitch"), p + "Pitch", -24.f, 24.f, 0.f);
         fl (d (i, "rate"),  p + "Rate", 0.25f, 4.f, 1.f, 1.f);

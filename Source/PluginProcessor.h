@@ -144,6 +144,15 @@ public:
     int kitSteps (int deck) const;                   // pattern length in 1/16 steps
     // Drag-out: renders kit rows (bit mask) for the kit length at the master tempo into Recordings/Breakdown
     juce::File renderKitToFile (int deck, int rowMask, const juce::String& label);
+    // KIT DRAG OUT options (per deck, kept with the session):
+    //   pats 0 = the pattern on screen, 1 = A -> D in one file (as if queued, patterns with notes), 2 = A - D as separate files
+    //   wet = with the row FX (else dry); tail = the FX ring on past the end (not cut at the loop end);
+    //   trim = cut the silence at the start / end. Every file carries a Broadcast-WAV time stamp (its place on the
+    //   A -> D timeline, after the trim), so a DAW can put each one back where it belongs ("spot to original position").
+    struct KitOut { int pats = 0; bool wet = true, tail = false, trim = false; };
+    KitOut kitOutOptions (int deck) const;
+    void setKitOutOptions (int deck, const KitOut&);
+    juce::StringArray renderKitFiles (int deck, int rowMask, const juce::String& label);
     // SLICE BANK (Music/STEM SIIQ/Slice Bank): <Category>/<Song>/<Song> - <Category> nn [hit].wav;
     // favourites also go to Favourites/<Category>/<Song>/ (message thread)
     juce::File getSliceBankFolder() const;
@@ -296,7 +305,7 @@ private:
     int stemCleanTicks = 0;
 
     std::atomic<float>* p (const char* id) { return apvts.getRawParameterValue (id); }
-    std::atomic<float> *pBpm, *pHostSync, *pMGain, *pRecTarget, *pRecSource, *pRecQuant, *pRec, *pInMon, *pRecFormat,
+    std::atomic<float> *pBpm, *pHostSync, *pMGain, *pRecTarget, *pRecSource, *pRecQuant, *pRec, *pInMon, *pInGain, *pRecFormat,
         *pdOn, *pdSemi, *pdJit, *pdMix, *dsOn, *dsDrive, *dsCrush, *dsMix, *gtOn, *gtRate, *gtPat, *gtDepth,
         *mlOn, *mlAmt, *mlWob, *mlMix, *fzOn, *fzSize, *fzJit, *fzMix, *ppOn, *ppTime, *ppFb, *ppMix,
         *rvOn, *rvSize, *rvDamp, *rvMix;
@@ -320,7 +329,7 @@ private:
     std::vector<bool> deckFx;
     std::array<bd::KitPlayer, Params::numDecks> kits;
     std::atomic<float> *pKit[Params::numDecks] {}, *pKitLen[Params::numDecks] {}, *pKitTrack[Params::numDecks] {}, *pRoute[Params::numDecks] {},
-        *pGainD[Params::numDecks] {}, *pPanD[Params::numDecks] {};
+        *pGainD[Params::numDecks] {}, *pTrimD[Params::numDecks] {}, *pPanD[Params::numDecks] {};
     std::atomic<float> *mbOn = nullptr, *mbAmt = nullptr, *mbLow = nullptr, *mbMid = nullptr, *mbHigh = nullptr, *mbClip = nullptr, *mbX1 = nullptr, *mbX2 = nullptr;
     void autoBreakDown();
     juce::String restoredKitFile[Params::numDecks];   // a saved session's kit pattern belongs to this file

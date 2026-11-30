@@ -163,6 +163,7 @@ struct RowEngine
     bool gOn = false, gRev = false;
     float chopG = 1.f;
     juce::Random gRnd { 7 };
+    bool dry = false;                          // offline DRY export: no row FX (reverb, delay, drive, crush, filter, chop, glitch)
     int stopLeft = -1, stopLen = 0;            // pause: the FX ring this many more samples, then fade out and clear
     void prepareFx (double outRate, int maxBlock);
     // pause: the slices fade in ~5 ms, the FX ring on for fxSamples (1/8 note) and fade out
@@ -226,6 +227,12 @@ public:
     int padForNote (int ch, int note) const;
     // message thread: render rows (bit mask) of pattern p at bpm, exactly the pattern length
     void renderOffline (int rowMask, int p, double bpm, double sampleRate, juce::AudioBuffer<float>& out);
+    // message thread: the patterns in `pats` played one after another (A -> D as if queued).
+    // wet = with the row FX; keepTail = one pass, then the FX ring on past the end until silent (up to 12 s);
+    // else loop = two passes so the end rings into the start (a clean loop), or one pass cut at the end.
+    // patStart (optional) gets each pattern's first sample in `out`.
+    void renderSequence (int rowMask, const std::vector<int>& pats, double bpm, double sampleRate, bool wet, bool keepTail, bool loop,
+                         juce::AudioBuffer<float>& out, std::vector<int>* patStart = nullptr);
 
     RowSettings rs[numRows];
     std::atomic<int8_t> pat[numPats][numRows][maxSteps];

@@ -58,7 +58,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 | **MASTER** | **HOST TEMPO** | In a DAW: follow the DAW tempo. |
 | | **TREMOR** | Screen shake on hits (a visual effect only). |
 | | **VOLUME** | Master volume. |
-| **RECORD / TAKE** | Row 1: **REC, Rec Source, Rec To, In Monitor**, input meter | Record audio into a deck from an input or the master (resample). |
+| **RECORD / TAKE** | Row 1: **REC, Rec Source, Rec To, In Monitor, Rec Gain**, input meter | Record audio into a deck from an input or the master (resample). **REC GAIN** (-24 to +24 dB) sets the level that goes into the recording, the monitor and the meter. Double-click it for 0 dB. |
 | | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Drag MASTER into your DAW. Format and Bar Sync apply to REC too. |
 | **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the SEQ lanes in the effects rack. |
 | **SETUP** | **MENU, SAVE, UNDO, REDO** | Sessions, skins, stems, the manual; save (Cmd+S); undo and redo. |
@@ -107,6 +107,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 - **ZOOM**: the waveform zoom (ALL to 1 bar).
 - **PLAY / PAUSE** and **STOP**: STOP goes back to the START marker.
 - **VOLUME**: the deck volume.
+- **GAIN dB** (under VOLUME): the track gain, -24 to +24 dB, before the volume. Use it to bring a quiet or loud file (and its kit) to the same level as the others. Double-click it for 0 dB.
 
 ---
 
@@ -371,9 +372,28 @@ All files go to `~/Music/STEM SIIQ/Recordings/Breakdown/`.
 |---|---|
 | **DRAG LOOP** (LOOP tab) | The loop, 1 to 16 bars, dry or with effects printed on. [Section 8](#drag-loop). |
 | **DRAG OUT** (KIT tab) | The box beside it picks: Kit loop WAV / MP3, Kit pattern MIDI, Kit rows (one WAV each), Track loop WAV / MP3, Track stems loop, Track stems whole. |
-| **Rank name** (KIT tab) | Drag a rank's name: that rank alone as a WAV. |
+| **Rank name** (KIT tab) | Drag a rank's name: that rank alone as a WAV. The DRAG OUT options below apply. |
 | **EXP** (deck header) | The deck's file from the last TAKE. |
 | **Deck menu ▾ > Export to folder** | The same exports, saved to a folder. |
+
+### Kit DRAG OUT options
+
+Click the small **▾** to the right of **DRAG OUT** on the KIT tab. These options apply to the kit loop WAV / MP3, the kit rows, and each rank's WAV handle.
+
+| Option | What it does |
+|---|---|
+| **THIS PATTERN** | Only the pattern on screen, as a clean loop. |
+| **A→D ONE FILE** | Every pattern with notes, one after another in one file, as if you queued them A to D. Cue markers show where each pattern starts. |
+| **A–D SEPARATE** | Every pattern with notes, each as its own file, all in one drag. |
+| **WET / DRY** | WET: with each rank's FX (reverb, delay, drive, crush, filter, chop, glitch). DRY: no rank FX. The tone settings (volume, pitch, attack, sustain, EQ) stay in both. |
+| **Keep the FX tail** | WET only. The reverb and delay ring on past the end of the loop until they are silent (up to 12 s). They are not cut off. |
+| **Trim silence** | Cuts the silence at the start and the end. |
+
+**Put the files back together in your DAW.** Every WAV has a Broadcast WAV time stamp. The stamp tells where the file starts on the A→D timeline (after any trim). Drop the files in your DAW, then use its "move to original position" command (Logic, Pro Tools, Reaper and Cubase have one). Each pattern goes back to its place, and the tails overlap the next pattern as they did in the app.
+
+### Sample rate
+
+**MENU > Sample rate** shows the audio device's rates, with the current one ticked. Pick one to change it. The engine, recordings, takes and drag-outs all use this rate. In a DAW (plug-in), the host sets the rate.
 
 ---
 

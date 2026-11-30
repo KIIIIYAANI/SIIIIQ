@@ -267,7 +267,7 @@ private:
     juce::AudioProcessorValueTreeState& apvts;
 
     // parameters
-    std::atomic<float> *pGain, *pPan, *pPitch, *pRate, *pSync, *pSbpm, *pKeylock, *pRev, *pWrap,
+    std::atomic<float> *pGain, *pTrim, *pPan, *pPitch, *pRate, *pSync, *pSbpm, *pKeylock, *pRev, *pWrap,
         *pCueMode, *pSlices, *pLoop, *pLoopLen, *pRepeat, *pRepLen, *pChop, *pChopRate, *pChopLen, *pChopPos, *pHp, *pLp, *pQuant, *pJumpQ,
         *pGlitch, *pGlitchAmt, *pGlitchMode, *pGlitchGrid, *pGlitchSize, *pGlitchLen, *pGlitchPos, *pMash, *pTd, *pTdMode, *pTdDepth,
         *pRepKit = nullptr, *pStutKit = nullptr, *pChopKit = nullptr, *pGlitchKit = nullptr, *pKitOn = nullptr,

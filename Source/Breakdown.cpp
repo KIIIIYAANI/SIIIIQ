@@ -795,7 +795,8 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
     const double fadeIn = atk < 0.f ? 0.0015 + 0.3 * atk * atk : 0.0015;
     const float punch = atk > 0.f ? 3.f * atk : 0.f;
     size_t ti = 0;
-    const float fRev = rs.rev.load(), fDly = rs.dly.load(), fDrv = rs.drive.load(), fCru = rs.crush.load(), fFlt = rs.filt.load();
+    const float fRev = dry ? 0.f : rs.rev.load(), fDly = dry ? 0.f : rs.dly.load(), fDrv = dry ? 0.f : rs.drive.load(),
+                fCru = dry ? 0.f : rs.crush.load(), fFlt = dry ? 0.f : rs.filt.load();
     const bool sends = fRev > 0.001f || fDly > 0.001f;
     bool any = v[0].active || v[1].active || ! trigAt.empty();
     if (any) tail = sends ? (stopLeft >= 0 ? stopLeft : (int) (6.0 * outRate)) : 0;
@@ -910,7 +911,7 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
         for (int i = 0; i < n; ++i) for (auto& f : flt) { sL[i] = f.process (sL[i], 0); sR[i] = f.process (sR[i], 1); }
     }
     // GLITCH: on some 1/16 steps (more with the knob) a tiny piece just played repeats for the step, sometimes backwards
-    const float fChop = rs.chop.load(), fGlt = rs.glitch.load();
+    const float fChop = dry ? 0.f : rs.chop.load(), fGlt = dry ? 0.f : rs.glitch.load();
     if (fGlt > 0.001f && ! gRingL.empty() && bps > 0.0)
     {
         const int rl = (int) gRingL.size();
@@ -1519,31 +1520,50 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
 
 void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate, juce::AudioBuffer<float>& out)
 {
+    renderSequence (rowMask, { juce::jlimit (0, numPats - 1, p) }, bpm, sampleRate, true, false, true, out);
+}
+
+void KitPlayer::renderSequence (int rowMask, const std::vector<int>& patsIn, double bpm, double sampleRate, bool wet, bool keepTail, bool loop,
+                                juce::AudioBuffer<float>& out, std::vector<int>* patStart)
+{
     auto k = guiKit;
-    p = juce::jlimit (0, numPats - 1, p);
-    const int steps = patSteps (p);
+    // global step g -> (pattern, its step)
+    std::vector<int> gp, gs;
+    if (patStart != nullptr) patStart->clear();
     const double spStep = 0.25 * 60.0 / bpm * sampleRate;
+    for (int q : patsIn)
+    {
+        q = juce::jlimit (0, numPats - 1, q);
+        if (patStart != nullptr) patStart->push_back ((int) std::round ((double) gp.size() * spStep));
+        for (int st = 0; st < patSteps (q); ++st) { gp.push_back (q); gs.push_back (st); }
+    }
+    const int steps = (int) gp.size();
     const int total = (int) std::round (steps * spStep);
-    out.setSize (2, juce::jmax (1, total));
+    const int maxTail = keepTail ? (int) (12.0 * sampleRate) : 0;
+    out.setSize (2, juce::jmax (1, total + maxTail));
     out.clear();
-    if (k == nullptr) return;
+    if (k == nullptr || steps == 0) { out.setSize (2, juce::jmax (1, total), false, true); return; }
     auto eng = std::make_unique<RowEngine[]> (numRows);
     const int block = 512;
-    for (int r = 0; r < numRows; ++r) eng[(size_t) r].prepareFx (sampleRate, block);
+    for (int r = 0; r < numRows; ++r) { eng[(size_t) r].prepareFx (sampleRate, block); eng[(size_t) r].dry = ! wet; }
     std::vector<float> sl ((size_t) block), sr2 ((size_t) block), dg ((size_t) block);
     std::vector<int> at[numRows], hit[numRows];
     DuckEnv dSt[numRows];
     bool anySolo = false;
     for (auto& s : rs) anySolo |= s.solo.load();
-    // two passes over the loop: the first lets tails ring into the start, the second is written
-    for (int pass = 0; pass < 2; ++pass)
+    int end = total;                       // the written length (grows with the tail)
+    const int passes = keepTail ? 1 : (loop ? 2 : 1);
+    // loop: two passes over the loop, the first lets tails ring into the start, the second is written
+    for (int pass = 0; pass < passes; ++pass)
     {
-        int nextStep = 0;
+        const bool write = pass == passes - 1;
+        int nextStep = 0, quiet = 0;
         int pendOff[numRows], pendHit[numRows] {};
         for (auto& po : pendOff) po = -1;
-        for (int pos = 0; pos < total; pos += block)
+        const int limit = write ? total + maxTail : total;
+        for (int pos = 0; pos < limit; pos += block)
         {
-            const int n = juce::jmin (block, total - pos);
+            const int n = juce::jmin (block, limit - pos);
             for (int r = 0; r < numRows; ++r)
             {
                 at[r].clear(); hit[r].clear();
@@ -1554,14 +1574,15 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
                 const int off = juce::jmax (0, (int) std::round (nextStep * spStep) - pos);
                 for (int r = 0; r < numRows; ++r)
                     if (((rowMask >> r) & 1) != 0)
-                        if (const int v = pat[p][r][nextStep].load(); v > 0)
+                        if (const int v = pat[gp[(size_t) nextStep]][r][gs[(size_t) nextStep]].load(); v > 0)
                         {
-                            at[r].push_back (off); hit[r].push_back ((v - 1) | (vel[p][r][nextStep].load() << 8));
-                            if (split[p][r][nextStep].load() != 0)   // split: the second 1/32 (in this block or the next one)
+                            const int vv = vel[gp[(size_t) nextStep]][r][gs[(size_t) nextStep]].load() << 8;
+                            at[r].push_back (off); hit[r].push_back ((v - 1) | vv);
+                            if (split[gp[(size_t) nextStep]][r][gs[(size_t) nextStep]].load() != 0)   // split: the second 1/32 (in this block or the next one)
                             {
                                 const int off2 = (int) std::round ((nextStep + 0.5) * spStep) - pos;
-                                if (off2 < n) { at[r].push_back (off2); hit[r].push_back ((v - 1) | (vel[p][r][nextStep].load() << 8)); }
-                                else { pendOff[r] = off2 - n; pendHit[r] = (v - 1) | (vel[p][r][nextStep].load() << 8); }
+                                if (off2 < n) { at[r].push_back (off2); hit[r].push_back ((v - 1) | vv); }
+                                else { pendOff[r] = off2 - n; pendHit[r] = (v - 1) | vv; }
                             }
                         }
                 ++nextStep;
@@ -1582,8 +1603,8 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
                     if (rowGain (ds, anySolo) > 0.f)
                     {
                         for (int st = 0; st < steps; ++st)
-                            if (pat[p][ds][st].load() > 0)
-                                for (int half = 0; half < (split[p][ds][st].load() != 0 ? 2 : 1); ++half)
+                            if (pat[gp[(size_t) st]][ds][gs[(size_t) st]].load() > 0)
+                                for (int half = 0; half < (split[gp[(size_t) st]][ds][gs[(size_t) st]].load() != 0 ? 2 : 1); ++half)
                                     if (const int o = (int) std::round ((st + 0.5 * half) * spStep) - pos; o >= 0 && o < n) srcAt.push_back (o);
                         std::sort (srcAt.begin(), srcAt.end());
                     }
@@ -1601,8 +1622,16 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
                 else
                     eng[(size_t) r].render (*k, r, rs[r], tmp.getWritePointer (0), tmp.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());
             }
-            if (pass == 1) { out.copyFrom (0, pos, tmp, 0, 0, n); out.copyFrom (1, pos, tmp, 1, 0, n); }
+            if (write) { out.copyFrom (0, pos, tmp, 0, 0, n); out.copyFrom (1, pos, tmp, 1, 0, n); }
+            if (write && pos + n > total)
+            {
+                // the tail: stop once it has been below -84 dB for a quarter second
+                const float pk = juce::jmax (tmp.getMagnitude (0, 0, n), tmp.getMagnitude (1, 0, n));
+                if (pk > 6.0e-5f) { quiet = 0; end = pos + n; } else quiet += n;
+                if (quiet > (int) (0.25 * sampleRate)) break;
+            }
         }
     }
+    out.setSize (2, juce::jmax (1, juce::jmax (total, end)), true, true);
 }
 } // namespace bd

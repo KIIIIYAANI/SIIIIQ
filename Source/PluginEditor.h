@@ -581,6 +581,26 @@ private:
 // velocity (VEL) or to choose which hit it plays (HIT). SELECT (or shift-drag) draws a box: copy, paste, duplicate.
 // Patterns A-D: click to edit (and play it next); CHAIN plays them in order, each for its repeat count.
 // PADS view: 9 MPC-style pads (pad 1 bottom left) with REC, note repeat, full level, erase and MIDI learn.
+// KIT DRAG OUT options (the button beside DRAG OUT): which patterns, wet or dry, FX tails, trim silence
+class KitOutPanel : public juce::Component
+{
+public:
+    KitOutPanel (MeltdeckProcessor& p, int d, juce::Colour c);
+    void resized() override;
+    void paint (juce::Graphics&) override;
+private:
+    void apply();
+    void sync();
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::Colour col;
+    juce::TextButton patB[3] { juce::TextButton ("THIS PATTERN"), juce::TextButton (juce::CharPointer_UTF8 ("A\xe2\x86\x92" "D ONE FILE")),
+                               juce::TextButton (juce::CharPointer_UTF8 ("A\xe2\x80\x93" "D SEPARATE")) };
+    juce::TextButton wetB { "WET" }, dryB { "DRY" };
+    juce::ToggleButton tailB { "Keep the FX tail (don't cut it at the loop end)" }, trimB { "Trim silence at start / end" };
+    juce::Label note;
+};
+
 class KitPage : public juce::Component, public juce::DragAndDropTarget
 {
 public:
@@ -668,6 +688,8 @@ private:
     juce::ComboBox swingBox;   // kit SWING amount (50% straight .. 75%)
     juce::OwnedArray<DragOut> drags;
     DragOut dragAll;
+    juce::TextButton dragOpts { juce::CharPointer_UTF8 ("\xe2\x96\xbe") };   // DRAG OUT options (KitOutPanel)
+    void refreshDragOptsTip();
     juce::Random rnd;
     float patX = 0.f;
     bool padView = false;
@@ -845,6 +867,7 @@ private:
     std::unique_ptr<KitPage> kitPage;
     juce::TextButton seqClear { "CLEAR" };
     std::unique_ptr<ParamControl> muteBtn, soloBtn, armBtn, stretchBox;
+    std::unique_ptr<ParamControl> trimKnob;   // TRACK GAIN (dB), under VOLUME on the open deck
     juce::Colour col;
     juce::Label title, info, trackTitle, trackArtist, stemStatus;
     ArtView art;

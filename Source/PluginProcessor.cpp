@@ -190,7 +190,7 @@ MeltdeckProcessor::MeltdeckProcessor()
     for (auto& a : noteMap) a.store (-1);
 
     pBpm = p ("bpm"); pHostSync = p ("hostSync"); pMGain = p ("mgain");
-    pRecTarget = p ("recTarget"); pRecSource = p ("recSource"); pRecQuant = p ("recQuant"); pRec = p ("rec"); pInMon = p ("inMon"); pRecFormat = p ("recFormat");
+    pRecTarget = p ("recTarget"); pRecSource = p ("recSource"); pRecQuant = p ("recQuant"); pRec = p ("rec"); pInMon = p ("inMon"); pInGain = p ("inGain"); pRecFormat = p ("recFormat");
     pdOn = p ("pd_on"); pdSemi = p ("pd_semi"); pdJit = p ("pd_jit"); pdMix = p ("pd_mix");
     dsOn = p ("ds_on"); dsDrive = p ("ds_drive"); dsCrush = p ("ds_crush"); dsMix = p ("ds_mix");
     gtOn = p ("gt_on"); gtRate = p ("gt_rate"); gtPat = p ("gt_pat"); gtDepth = p ("gt_depth");
@@ -209,7 +209,7 @@ MeltdeckProcessor::MeltdeckProcessor()
     {
         auto dp = [&] (const char* n) { return apvts.getRawParameterValue (Params::d (i, n)); };
         pKit[i] = dp ("kit"); pKitLen[i] = dp ("kitLen"); pKitTrack[i] = dp ("kitTrack"); pRoute[i] = dp ("route");
-        pGainD[i] = dp ("gain"); pPanD[i] = dp ("pan");
+        pGainD[i] = dp ("gain"); pTrimD[i] = dp ("trim"); pPanD[i] = dp ("pan");
         pLoopVol[i] = dp ("loopVol"); pKitVol[i] = dp ("kitVol"); pLoopFx[i] = dp ("loopFx"); pKitFx[i] = dp ("kitFx");
         pEq[i][0] = dp ("eqOn"); pEq[i][1] = dp ("eqOut");
         for (int b = 0; b < Params::numEqBands; ++b)
@@ -737,7 +737,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
         else kitClockInit[i] = false;
         uiKitBpm[i].store ((float) kctx.bpm);
-        kit.render (kt.tmp, n, kctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * pKitVol[i]->load(), pPanD[i]->load());
+        kit.render (kt.tmp, n, kctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * juce::Decibels::decibelsToGain (pTrimD[i]->load()) * pKitVol[i]->load(), pPanD[i]->load());
         kitOnly[(size_t) i].clear (0, n);
         {
             // two histories: what the kit played (dry) and what you heard (heard). A first pass reads the dry
@@ -940,7 +940,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     }
 
     // ---- Live input monitor (through the FX) ----
-    const float mon = pInMon->load();
+    const float mon = pInMon->load() * juce::Decibels::decibelsToGain (pInGain->load());
     if (mon > 0.0001f)
     {
         const int rs = (int) pRecSource->load();
@@ -1025,7 +1025,8 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                            : deckBufs[(size_t) juce::jlimit (0, Params::numDecks - 1, src - 4)];
         const int srcR = (src == 2 && buffer.getNumChannels() < 2) ? 0 : 1;
         recScope.push (srcBuf.getReadPointer (0), srcBuf.getReadPointer (srcR), n);
-        const float pk = juce::jmax (srcBuf.getMagnitude (0, 0, n), srcBuf.getMagnitude (srcR, 0, n));
+        const float inG = juce::Decibels::decibelsToGain (pInGain->load());   // record input GAIN
+        const float pk = inG * juce::jmax (srcBuf.getMagnitude (0, 0, n), srcBuf.getMagnitude (srcR, 0, n));
         inLevelHold = juce::jmax (pk, inLevelHold * 0.93f);
         uiInLevel = inLevelHold;
 
@@ -1074,8 +1075,8 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                     for (int c = 0; c < 2; ++c)
                     {
                         const int sc = c == 0 ? 0 : srcR;
-                        if (n1 > 0) recRing.copyFrom (c, s1, srcBuf, sc, i0, n1);
-                        if (n2 > 0) recRing.copyFrom (c, s2, srcBuf, sc, i0 + n1, n2);
+                        if (n1 > 0) recRing.copyFrom (c, s1, srcBuf.getReadPointer (sc, i0), n1, inG);
+                        if (n2 > 0) recRing.copyFrom (c, s2, srcBuf.getReadPointer (sc, i0 + n1), n2, inG);
                     }
                     recFifo.finishedWrite (n1 + n2);
                 }
@@ -2383,6 +2384,143 @@ bool writeWav (const juce::File& f, const juce::AudioBuffer<float>& b, double ra
     return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
 }
 int midiNoteOf (float hz) { return hz > 0.f ? juce::jlimit (0, 127, (int) std::lround (69.0 + 12.0 * std::log2 (hz / 440.0))) : -1; }
+
+// a WAV with a Broadcast-WAV time stamp (its place on a DAW timeline, in samples) and named cue markers
+bool writeWavStamped (const juce::File& f, const juce::AudioBuffer<float>& b, double rate, juce::int64 timeRef,
+                      const std::vector<std::pair<int, juce::String>>& cues, const juce::String& desc)
+{
+    f.deleteFile();
+    auto os = f.createOutputStream();
+    if (os == nullptr) return false;
+    auto meta = juce::WavAudioFormat::createBWAVMetadata (desc.substring (0, 250), "STEM SIIQ", {}, juce::Time::getCurrentTime(), timeRef, {});
+    if (! cues.empty())
+    {
+        meta.set ("NumCuePoints", juce::String ((int) cues.size()));
+        meta.set ("NumCueLabels", juce::String ((int) cues.size()));
+        for (size_t i = 0; i < cues.size(); ++i)
+        {
+            const juce::String c = "Cue" + juce::String ((int) i), l = "CueLabel" + juce::String ((int) i), id = juce::String ((int) i + 1);
+            meta.set (c + "Identifier", id);
+            meta.set (c + "Offset", juce::String (juce::jmax (0, cues[i].first)));
+            meta.set (l + "Identifier", id);
+            meta.set (l + "Text", cues[i].second);
+        }
+    }
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate, (unsigned int) b.getNumChannels(), 24, meta, 0));
+    if (w == nullptr) return false;
+    os.release();
+    return w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+// where there is sound: the first and last sample above -60 dB (2 ms kept before the first, 10 ms after the last)
+std::pair<int, int> activeRange (const juce::AudioBuffer<float>& b, double rate)
+{
+    constexpr float thr = 0.001f;
+    const int n = b.getNumSamples();
+    int first = n, last = -1;
+    for (int c = 0; c < b.getNumChannels(); ++c)
+    {
+        const float* x = b.getReadPointer (c);
+        for (int i = 0; i < first; ++i) if (std::abs (x[i]) > thr) { first = i; break; }
+        for (int i = n - 1; i > last; --i) if (std::abs (x[i]) > thr) { last = i; break; }
+    }
+    if (last < first) return { 0, 0 };
+    return { juce::jmax (0, first - (int) (0.002 * rate)), juce::jmin (n, last + 1 + (int) (0.01 * rate)) };
+}
+}
+
+MeltdeckProcessor::KitOut MeltdeckProcessor::kitOutOptions (int deck) const
+{
+    const auto& st = apvts.state;
+    const juce::String d (deck);
+    KitOut o;
+    o.pats = juce::jlimit (0, 2, (int) st.getProperty ("kitOutPats" + d, 0));
+    o.wet = (bool) st.getProperty ("kitOutWet" + d, true);
+    o.tail = (bool) st.getProperty ("kitOutTail" + d, false);
+    o.trim = (bool) st.getProperty ("kitOutTrim" + d, false);
+    return o;
+}
+
+void MeltdeckProcessor::setKitOutOptions (int deck, const KitOut& o)
+{
+    const juce::String d (deck);
+    apvts.state.setProperty ("kitOutPats" + d, o.pats, nullptr);
+    apvts.state.setProperty ("kitOutWet" + d, o.wet, nullptr);
+    apvts.state.setProperty ("kitOutTail" + d, o.tail, nullptr);
+    apvts.state.setProperty ("kitOutTrim" + d, o.trim, nullptr);
+}
+
+juce::StringArray MeltdeckProcessor::renderKitFiles (int deck, int rowMask, const juce::String& label)
+{
+    juce::StringArray out;
+    auto& kit = kits[(size_t) deck];
+    if (kit.getKitForGui() == nullptr) return out;
+    const auto o = kitOutOptions (deck);
+    const double rate = sr > 0.0 ? sr : 44100.0, bpm = juce::jmax (1.0, (double) uiBpm.load());
+    const double spStep = 0.25 * 60.0 / bpm * rate;
+    const int barSteps = juce::jmax (4, kit.barSteps.load());
+    std::vector<int> pats;
+    if (o.pats == 0) pats.push_back (kit.editPat.load());
+    else
+    {
+        for (int q = 0; q < bd::numPats; ++q) if (kit.patternHasNotes (q)) pats.push_back (q);
+        if (pats.empty()) pats.push_back (kit.editPat.load());
+    }
+    auto dir = getRecordingsFolder().getChildFile ("Breakdown");
+    dir.createDirectory();
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    const juce::String track = s != nullptr ? s->file.getFileNameWithoutExtension() : juce::String ("Deck " + juce::String (deck + 1));
+    const juce::String sound = o.wet ? (o.tail ? "wet+tail" : "wet") : "dry";
+    auto letter = [] (int q) { return juce::String::charToString ((juce::juce_wchar) ('A' + q)); };
+    auto barsTxt = [] (int b) { return juce::String (b) + (b == 1 ? " bar" : " bars"); };
+    // one file: patterns ps, placed at sample `at` on the A -> D timeline
+    auto emit = [&] (const std::vector<int>& ps, const juce::String& name, juce::int64 at)
+    {
+        juce::AudioBuffer<float> buf;
+        std::vector<int> starts;
+        kit.renderSequence (rowMask, ps, bpm, rate, o.wet, o.tail, o.pats != 2, buf, &starts);
+        std::vector<std::pair<int, juce::String>> cues;
+        if (ps.size() > 1)
+            for (size_t i = 0; i < ps.size(); ++i) cues.push_back ({ starts[i], "Pattern " + letter (ps[i]) });
+        if (o.trim)
+        {
+            const auto [a, b] = activeRange (buf, rate);
+            if (b <= a) return;   // silent: no file
+            juce::AudioBuffer<float> cut (buf.getNumChannels(), b - a);
+            for (int c = 0; c < buf.getNumChannels(); ++c) cut.copyFrom (c, 0, buf, c, a, b - a);
+            buf = std::move (cut);
+            at += a;
+            for (auto& c : cues) c.first -= a;
+            const int len = b - a;
+            cues.erase (std::remove_if (cues.begin(), cues.end(), [len] (auto& c) { return c.first < 0 || c.first >= len; }), cues.end());
+        }
+        auto f = dir.getChildFile (juce::File::createLegalFileName (track + " - " + label + " " + name + " " + sound + " "
+                                                                   + juce::String (juce::roundToInt (bpm)) + "bpm") + ".wav");
+        const juce::String desc = track + " | " + label + " " + name + " | " + sound + " | " + juce::String (bpm, 2) + " bpm | starts "
+                                + juce::String ((double) at / rate, 3) + " s into A-D";
+        if (writeWavStamped (f, buf, rate, at, cues, desc)) out.add (f.getFullPathName());
+    };
+    if (o.pats == 2)
+    {
+        int stepAt = 0;
+        for (int q : pats)
+        {
+            const int st = kit.patSteps (q);
+            emit ({ q }, letter (q) + " " + barsTxt (st / barSteps) + " at bar " + juce::String (stepAt / barSteps + 1),
+                  (juce::int64) std::llround (stepAt * spStep));
+            stepAt += st;
+        }
+    }
+    else
+    {
+        int steps = 0;
+        juce::String name;
+        for (int q : pats) { steps += kit.patSteps (q); name << letter (q); }
+        if (pats.size() > 1) name = letter (pats.front()) + "-" + letter (pats.back()) + " chain (" + name + ")";
+        emit (pats, name + " " + barsTxt (steps / barSteps), 0);
+    }
+    return out;
 }
 
 juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
@@ -2415,8 +2553,8 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
         case ExportKind::kitMp3:
         {
             if (kit.getKitForGui() == nullptr) break;
-            auto f = renderKitToFile (deck, (1 << bd::numRows) - 1, "Kit " + patName + " " + juce::String (bars) + " bars");
-            out.add ((kind == ExportKind::kitMp3 ? toMp3 (f) : f).getFullPathName());
+            for (auto& path : renderKitFiles (deck, (1 << bd::numRows) - 1, "Kit"))
+                out.add (kind == ExportKind::kitMp3 ? toMp3 (juce::File (path)).getFullPathName() : path);
             break;
         }
         case ExportKind::kitRows:
@@ -2426,9 +2564,11 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
             for (int r = 0; r < bd::numRows; ++r)
             {
                 bool any = false;
-                for (int st = 0; st < kit.patSteps (p) && ! any; ++st) any = kit.hitAt (p, r, st) > 0;
+                const bool allPats = kitOutOptions (deck).pats != 0;
+                for (int q = allPats ? 0 : p; q <= (allPats ? bd::numPats - 1 : p) && ! any; ++q)
+                    for (int st = 0; st < kit.patSteps (q) && ! any; ++st) any = kit.hitAt (q, r, st) > 0;
                 if (any && ! k->rows[r].empty())
-                    out.add (renderKitToFile (deck, 1 << r, juce::String (bd::rowNames[r]) + " " + patName + " " + juce::String (bars) + " bars").getFullPathName());
+                    out.addArray (renderKitFiles (deck, 1 << r, juce::String (bd::rowNames[r])));
             }
             break;
         }

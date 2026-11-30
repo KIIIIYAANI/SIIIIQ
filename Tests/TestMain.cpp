@@ -191,6 +191,15 @@ int main (int argc, char** argv)
     proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
     const double base = rms (proc, 200);
     check (base > 0.001, "deck plays (rms " + juce::String (base, 4) + ")");
+    {
+        // TRACK GAIN: -12 dB before the deck volume = a quarter of the level ... 0 dB = as before
+        setParam (proc, Params::d (0, "trim"), -12.f);
+        rms (proc, 20);
+        const double cut = rms (proc, 200);
+        setParam (proc, Params::d (0, "trim"), 0.f);
+        rms (proc, 20);
+        check (cut < base * 0.4 && cut > base * 0.1, "TRACK GAIN -12 dB lowers the deck (" + juce::String (cut, 4) + " vs " + juce::String (base, 4) + ")");
+    }
 
     proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.5);
     rms (proc, 1);
@@ -264,6 +273,15 @@ int main (int argc, char** argv)
         auto f2 = record (0, 2.0, true);
         const double r2 = fileStats (f2, secs);
         check (f2.existsAsFile() && r2 > 0.1, "record input (440 Hz test tone): rms " + juce::String (r2, 4) + ", " + juce::String (secs, 2) + "s");
+        {
+            // REC GAIN: -12 dB on the input = a quarter of the recorded level
+            setParam (proc, "inGain", -12.f);
+            auto fg = record (0, 2.0, true);
+            setParam (proc, "inGain", 0.f);
+            double sg = 0;
+            const double rg = fileStats (fg, sg);
+            check (rg > r2 * 0.18 && rg < r2 * 0.32, "REC GAIN -12 dB records at a quarter level (" + juce::String (rg, 4) + " vs " + juce::String (r2, 4) + ")");
+        }
         auto f3 = record (2, 150.0, false);
         const double r3 = fileStats (f3, secs);
         check (secs > 149.0 && r3 > 0.0005, "record past 2 minutes: " + juce::String (secs, 1) + "s, rms " + juce::String (r3, 4));
@@ -1635,6 +1653,74 @@ int main (int argc, char** argv)
             check (mid.size() == 1 && noteOns == steps && steps > 0, "export: MIDI has one note per lit step (" + juce::String (noteOns) + " / " + juce::String (steps) + ")");
             auto rows = proc.exportDeck (0, EK::kitRows);
             check (rows.size() >= 2, "export: one WAV per row with notes (" + juce::String (rows.size()) + ")");
+            {
+                // KIT DRAG OUT options: A -> D in one file, A - D separate (time-stamped), wet / dry, FX tail, trim
+                const int pA = kit.editPat.load(), pB = (pA + 1) % bd::numPats;
+                bool hadB = kit.patternHasNotes (pB);
+                if (! hadB) kit.setStep (pB, bd::kick, 0, 1);
+                const double rate = proc.getSampleRate(), spStep = 0.25 * 60.0 / proc.uiBpm.load() * rate;
+                int sumSteps = 0, nPats = 0, stepsBeforeSecond = -1;
+                for (int q = 0; q < bd::numPats; ++q)
+                    if (kit.patternHasNotes (q)) { if (nPats == 1) stepsBeforeSecond = sumSteps; sumSteps += kit.patSteps (q); ++nPats; }
+                const auto saved = proc.kitOutOptions (0);
+                auto readOne = [&] (const juce::String& path, juce::int64& tref, int& cues) -> double
+                {
+                    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (path)));
+                    if (r == nullptr) return -1.0;
+                    tref = r->metadataValues.getValue (juce::WavAudioFormat::bwavTimeReference, "-1").getLargeIntValue();
+                    cues = r->metadataValues.getValue ("NumCuePoints", "0").getIntValue();
+                    return (double) r->lengthInSamples;
+                };
+                MeltdeckProcessor::KitOut o;
+                o.pats = 1; proc.setKitOutOptions (0, o);
+                auto chainF = proc.exportDeck (0, EK::kitWav);
+                juce::int64 tr = -1; int cues = 0;
+                const double chainLen = chainF.size() == 1 ? readOne (chainF[0], tr, cues) : -1.0;
+                check (chainF.size() == 1 && std::abs (chainLen - sumSteps * spStep) <= 2.0 && cues == nPats && tr == 0,
+                       "kit drag out A->D in one file: the patterns back to back (" + juce::String (nPats) + " patterns, "
+                       + juce::String (chainLen / rate, 2) + " s, " + juce::String (cues) + " cue markers)");
+                o.pats = 2; proc.setKitOutOptions (0, o);
+                auto sep = proc.exportDeck (0, EK::kitWav);
+                juce::int64 tr2 = -1; int c2 = 0;
+                if (sep.size() >= 2) readOne (sep[1], tr2, c2);
+                check (sep.size() == nPats && std::abs ((double) tr2 - stepsBeforeSecond * spStep) <= 1.0,
+                       "kit drag out A-D separate: one file per pattern, each stamped with its place (" + juce::String (sep.size()) + " files, 2nd at "
+                       + juce::String ((double) tr2 / rate, 3) + " s)");
+                // wet / dry / tail: a big reverb on the kick
+                const float rv = kit.rs[bd::kick].rev.load();
+                kit.rs[bd::kick].rev.store (0.9f);
+                o.pats = 0; o.wet = true; o.tail = true; proc.setKitOutOptions (0, o);
+                auto wetT = proc.renderKitFiles (0, 1 << bd::kick, "kick");
+                o.tail = false; proc.setKitOutOptions (0, o);
+                auto wetC = proc.renderKitFiles (0, 1 << bd::kick, "kick");
+                o.wet = false; proc.setKitOutOptions (0, o);
+                auto dryC = proc.renderKitFiles (0, 1 << bd::kick, "kick");
+                o.wet = true; o.tail = true; o.trim = true; proc.setKitOutOptions (0, o);
+                auto trimT = proc.renderKitFiles (0, 1 << bd::kick, "kick");
+                kit.rs[bd::kick].rev.store (rv);
+                juce::int64 t0 = 0; int cc = 0;
+                const double lT = wetT.size() == 1 ? readOne (wetT[0], t0, cc) : -1, lC = wetC.size() == 1 ? readOne (wetC[0], t0, cc) : -1;
+                juce::int64 tTrim = -1;
+                const double lTrim = trimT.size() == 1 ? readOne (trimT[0], tTrim, cc) : -1;
+                const double loopLen = kit.patSteps (pA) * spStep;
+                check (std::abs (lC - loopLen) <= 2.0 && lT > loopLen + 0.2 * rate, "WET + tail rings past the loop end (" + juce::String (lT / rate, 2)
+                       + " s vs loop " + juce::String (loopLen / rate, 2) + " s); without the tail it is the loop length");
+                auto rmsOf = [&] (const juce::String& path)
+                {
+                    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (path)));
+                    if (r == nullptr) return -1.0;
+                    juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
+                    r->read (&b, 0, b.getNumSamples(), 0, true, true);
+                    return (double) b.getRMSLevel (0, 0, b.getNumSamples());
+                };
+                const double rw = wetC.size() == 1 ? rmsOf (wetC[0]) : -1, rd2 = dryC.size() == 1 ? rmsOf (dryC[0]) : -1;
+                check (rd2 > 0.0 && std::abs (rw - rd2) > rd2 * 0.05, "DRY drags the kick without its reverb (rms " + juce::String (rd2, 4) + " vs wet " + juce::String (rw, 4) + ")");
+                check (lTrim > 0 && lTrim <= lT && tTrim >= 0, "TRIM cuts the silence and moves the time stamp (" + juce::String (lTrim / rate, 2) + " s, starts at "
+                       + juce::String ((double) tTrim / rate, 3) + " s)");
+                proc.setKitOutOptions (0, saved);
+                if (! hadB) kit.setStep (pB, bd::kick, 0, 0);
+                for (auto& f : { chainF, sep, wetT, wetC, dryC, trimT }) for (auto& x : f) juce::File (x).deleteFile();
+            }
             auto tl = proc.exportDeck (0, EK::trackWav);
             const double bars = proc.kitSteps (0) / 16.0;
             check (tl.size() == 1 && lenOf (tl[0]) > bars * 4.0 * 60.0 / 200.0 && lenOf (tl[0]) < bars * 4.0 * 60.0 / 60.0, "export: track loop WAV ("

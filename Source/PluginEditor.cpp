@@ -255,7 +255,7 @@ static juce::String describeParam (const juce::String& id, const juce::String& n
     auto key = id;
     if (key.length() > 3 && key[0] == 'd' && juce::CharacterFunctions::isDigit (key[1]) && key[2] == '_') key = key.substring (3);
     static const std::pair<const char*, const char*> help[] {
-        { "gain", "Deck volume." }, { "pan", "Left / right position of the deck." },
+        { "gain", "Deck volume." }, { "trim", "TRACK GAIN: -24 .. +24 dB before the deck volume, to bring a quiet or loud file (and its kit) to level." }, { "pan", "Left / right position of the deck." },
         { "pitch", "Pitch in semitones. With KEY on the tempo stays; with KEY off it also changes speed." },
         { "rate", "Playback speed when SYNC is off (greyed while synced)." },
         { "filter", "One-knob filter: left of centre cuts highs (low-pass), right cuts lows (high-pass), centre = off." },
@@ -276,7 +276,7 @@ static juce::String describeParam (const juce::String& id, const juce::String& n
         { "duck", "How hard this deck dips under the deck its cable goes into." },
         { "sliceRange", "Slice range: how far from cue 1 the slices are taken." }, { "sliceGrid", "Slice space: how far apart the slices are." },
         { "slices", "Track cuts: how many slices for Slice By: Track." }, { "seqFill", "Scatter fill: how many steps DICE fills." },
-        { "bpm", "Master tempo. Drag, or click to type." }, { "mgain", "Master volume." }, { "inMon", "Input monitor: hear what you record." },
+        { "bpm", "Master tempo. Drag, or click to type." }, { "mgain", "Master volume." }, { "inMon", "Input monitor: hear what you record." }, { "inGain", "REC GAIN: -24 .. +24 dB on what you record (and on the monitor and the input meter)." },
         { "pd_semi", "Pitch distort: pitch shift in semitones." }, { "pd_jit", "Pitch distort: random pitch wobble." }, { "pd_mix", "Pitch distort: wet / dry." },
         { "ds_drive", "Distort: drive." }, { "ds_crush", "Distort: bit / sample-rate crush." }, { "ds_mix", "Distort: wet / dry." },
         { "gt_depth", "Gate: how far the gate closes." }, { "ml_amt", "Melt: amount." }, { "ml_wob", "Melt: wobble." }, { "ml_mix", "Melt: wet / dry." },
@@ -1557,6 +1557,101 @@ juce::String midiNoteText (int key)
 
 KitPage::Clip KitPage::clip;
 
+KitOutPanel::KitOutPanel (MeltdeckProcessor& p, int d, juce::Colour c) : proc (p), deck (d), col (c)
+{
+    for (int k = 0; k < 3; ++k)
+    {
+        addAndMakeVisible (patB[k]);
+        patB[k].setClickingTogglesState (true);
+        patB[k].setRadioGroupId (7100 + d);
+        patB[k].onClick = [this] { apply(); };
+    }
+    patB[0].setTooltip ("Only the pattern on screen (a clean loop)");
+    patB[1].setTooltip ("Every pattern with notes, one after another in one file, as if queued A -> D. Cue markers mark where each pattern starts");
+    patB[2].setTooltip ("Every pattern with notes, each as its own file, all in one drag. Each file is stamped with its place on the A -> D timeline");
+    for (auto* b : { &wetB, &dryB })
+    {
+        addAndMakeVisible (b);
+        b->setClickingTogglesState (true);
+        b->setRadioGroupId (7200 + d);
+        b->onClick = [this] { apply(); };
+    }
+    wetB.setTooltip ("With each rank's FX (reverb, delay, drive, crush, filter, chop, glitch)");
+    dryB.setTooltip ("No rank FX: the slices with their tone settings only (volume, pitch, attack, sustain, EQ)");
+    for (auto* b : { &tailB, &trimB })
+    {
+        addAndMakeVisible (b);
+        b->onClick = [this] { apply(); };
+        b->setColour (juce::ToggleButton::tickColourId, c);
+        b->setColour (juce::ToggleButton::textColourId, ck::phos);
+    }
+    tailB.setTooltip ("WET only: the reverb and delay ring on past the end of the loop until they are silent (up to 12 s), not cut off");
+    trimB.setTooltip ("Cut the silence at the start and end. The time stamp moves with it, so the sound still lands in its place in your DAW");
+    addAndMakeVisible (note);
+    note.setFont (ck::mono (10.f));
+    note.setColour (juce::Label::textColourId, ck::stencil);
+    note.setJustificationType (juce::Justification::topLeft);
+    note.setText (juce::CharPointer_UTF8 ("Every WAV carries a time stamp (Broadcast WAV) of where it starts on the A\xe2\x86\x92" "D timeline. "
+                  "In your DAW use \"move to original position\" (Logic, Pro Tools, Reaper, Cubase) to rebuild the sequence."),
+                  juce::dontSendNotification);
+    sync();
+    setSize (340, 236);
+}
+
+void KitOutPanel::sync()
+{
+    const auto o = proc.kitOutOptions (deck);
+    for (int k = 0; k < 3; ++k) patB[k].setToggleState (o.pats == k, juce::dontSendNotification);
+    wetB.setToggleState (o.wet, juce::dontSendNotification);
+    dryB.setToggleState (! o.wet, juce::dontSendNotification);
+    tailB.setToggleState (o.tail, juce::dontSendNotification);
+    tailB.setEnabled (o.wet);
+    trimB.setToggleState (o.trim, juce::dontSendNotification);
+}
+
+void KitOutPanel::apply()
+{
+    MeltdeckProcessor::KitOut o;
+    for (int k = 0; k < 3; ++k) if (patB[k].getToggleState()) o.pats = k;
+    o.wet = wetB.getToggleState();
+    o.tail = tailB.getToggleState();
+    o.trim = trimB.getToggleState();
+    proc.setKitOutOptions (deck, o);
+    sync();
+}
+
+void KitOutPanel::paint (juce::Graphics& g)
+{
+    g.setColour (ck::phos);
+    g.setFont (ck::mono (11.f));
+    g.drawText ("DRAG OUT", 10, 6, getWidth() - 20, 16, juce::Justification::centredLeft);
+}
+
+void KitOutPanel::resized()
+{
+    auto r = getLocalBounds().reduced (10).withTrimmedTop (18);
+    auto row = r.removeFromTop (28);
+    const int w = row.getWidth() / 3;
+    for (auto& b : patB) b.setBounds (row.removeFromLeft (w).reduced (2, 1));
+    r.removeFromTop (6);
+    row = r.removeFromTop (28);
+    wetB.setBounds (row.removeFromLeft (w).reduced (2, 1));
+    dryB.setBounds (row.removeFromLeft (w).reduced (2, 1));
+    r.removeFromTop (4);
+    tailB.setBounds (r.removeFromTop (24));
+    trimB.setBounds (r.removeFromTop (24));
+    r.removeFromTop (4);
+    note.setBounds (r);
+}
+
+void KitPage::refreshDragOptsTip()
+{
+    const auto o = proc.kitOutOptions (deck);
+    const char* pats[] { "this pattern", "A-D in one file", "A-D as separate files" };
+    dragOpts.setTooltip (juce::String ("DRAG OUT options. Now: ") + pats[o.pats] + ", " + (o.wet ? (o.tail ? "wet + FX tail" : "wet") : "dry")
+                         + (o.trim ? ", silence trimmed" : "") + ". These also apply to each rank's WAV handle");
+}
+
 KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& s)
     : proc (p), deck (d), col (c), skin (s), dragAll (c, "DRAG OUT")
 {
@@ -1567,8 +1662,13 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     trackBtn->getButton()->setTooltip ("Keep the track playing under the kit");
     for (auto* ctl : std::initializer_list<juce::Component*> { onBtn.get(), trackBtn.get(), &lenCombo, &chainBtn, &stepsBtn, &padsBtn, &audBtn,
                                                              &velBtn, &hitBtn, &selBtn, &grooveBtn, &diceAllBtn, &clearBtn, &scanBtn,
-                                                             &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &status, &dragAll })
+                                                             &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &status, &dragAll, &dragOpts })
         addAndMakeVisible (ctl);
+    refreshDragOptsTip();
+    dragOpts.onClick = [this]
+    {
+        juce::CallOutBox::launchAsynchronously (std::make_unique<KitOutPanel> (proc, deck, col), dragOpts.getScreenBounds(), nullptr);
+    };
     for (auto* ctl : std::initializer_list<juce::Component*> { &recBtn, &nrBtn, &nrCombo, &fullBtn, &eraseBtn, &learnBtn })
         addChildComponent (ctl);
     status.setFont (ck::mono (10.f));
@@ -1853,9 +1953,9 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         cl->onClick = [this, r] { proc.backup ("before clear row", true); proc.getKit (deck).clearRow (r); repaint(); };
         auto* dg = drags.add (new DragOut (rc));
         addAndMakeVisible (dg);
-        dg->setTooltip ("WAV out (not play): drag this rank (pattern length, master tempo) into your DAW or Finder as a WAV file");
+        dg->setTooltip ("WAV out (not play): drag this rank (master tempo) into your DAW or Finder as WAV. The DRAG OUT options (the arrow by DRAG OUT) apply: pattern(s), wet / dry, tail, trim");
         dg->ready = [this, r] { return proc.getKit (deck).rowHasHits (r); };
-        dg->makeFile = [this, r] { return proc.renderKitToFile (deck, 1 << r, juce::String (bd::rowNames[r]).toLowerCase().replaceCharacter (' ', '_')); };
+        dg->makeFiles = [this, r] { return proc.renderKitFiles (deck, 1 << r, juce::String (bd::rowNames[r])); };
     }
     for (auto* b : { &toneBtn, &fxBtn })
     {
@@ -1953,6 +2053,7 @@ void KitPage::resized()
     h.removeFromLeft (8);
     selBtn.setBounds (h.removeFromLeft (62).reduced (1, 0));
     h.removeFromLeft (10);
+    dragOpts.setBounds (h.removeFromRight (22).withTrimmedRight (2));
     dragAll.setBounds (h.removeFromRight (juce::jmin (104, h.getWidth() / 2)).withTrimmedRight (2));
     exportBox.setBounds (h.withTrimmedRight (4));
     // row 2, over the grid: < status ... GROOVE DICE ALL CLEAR RESCAN  COPY PASTE DUP >
@@ -3108,6 +3209,7 @@ void KitPage::tick()
 
 void KitPage::paint (juce::Graphics& g)
 {
+    refreshDragOptsTip();
     auto& kit = proc.getKit (deck);
     auto k = kit.getKitForGui();
     auto c = cols();
@@ -4386,6 +4488,8 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     // Mixer: always visible
     add (mixKnobs, "gain", "Volume", col); add (mixKnobs, "pan", "Pan", col); add (mixKnobs, "pitch", "Pitch", col);
     add (mixKnobs, "filter", "Filter", col); add (mixKnobs, "rate", "Rate", col); add (mixKnobs, "jumpQ", "Jump Grid", deckCol[1]);
+    trimKnob = std::make_unique<ParamControl> (p, Params::d (d, "trim"), "Gain dB", col);
+    addAndMakeVisible (*trimKnob);
 
     // Pages
     auto page = [&] (int pg, const char* id, const char* label) { add (pageCtrls[pg], id, label, col); };
@@ -4640,6 +4744,7 @@ void DeckStrip::setCollapsed (bool c)
         comp->setInterceptsMouseClicks (! c, ! c);
     for (auto* t : sideToggles) t->setVisible (! c);
     for (auto* k : mixKnobs) k->setVisible (! c);
+    trimKnob->setVisible (! c);
     mixKnobs[0]->setVisible (true);          // Volume stays on the compact card, so every deck can be mixed without opening it
     mixKnobs[0]->setLabelVisible (! c);
     for (auto* k : stemKnobs) k->setVisible (false);
@@ -4878,6 +4983,8 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     stopBtn.setBounds (left.removeFromTop (26).withSizeKeepingCentre (104, 26));
     left.removeFromTop (10);
     mixKnobs[0]->setBounds (left.removeFromTop (84).withSizeKeepingCentre (84, 84));   // deck VOLUME, on the left
+    left.removeFromTop (2);
+    trimKnob->setBounds (left.removeFromTop (juce::jlimit (0, 62, left.getHeight())).withSizeKeepingCentre (62, juce::jlimit (0, 62, left.getHeight())));   // TRACK GAIN
     r.removeFromLeft (14);
 
     // right column: the screen section. Tabs above (EQ / SAMPLER / VIS + EFFECTS), the screen, its controls under it
@@ -6707,6 +6814,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     top ("keysLeft", "Keys L", deckCol[0]); top ("keysRight", "Keys R", deckCol[1]);
     top ("take", "TAKE", rec); top ("takeMaster", "Mix", rec);
     top ("launchQ", "Launch", ck::phos); top ("pauseToStart", "To Start", ck::phos);   // [13] [14]
+    top ("inGain", "Rec Gain", rec);   // [15]
     if (auto* cb = topControls[13]->getCombo()) cb->setTooltip ("Launch grid: PLAY waits for the next 1 bar, 1/2, 1/4, 1/8 or 1/16 on the master clock, then starts the deck "
                                  "from its START marker (Alt-click the wave to set it). Off = at once.");
     topControls[14]->getButton()->setTooltip ("TO START: pause (and STOP) send the deck back to its START marker, so PLAY always starts from there");
@@ -7012,6 +7120,7 @@ void MeltdeckEditor::layoutBoard()
         place (ga, *topControls[3], 118);           // rec source
         place (ga, *topControls[2], 76);            // rec to
         place (ga, *topControls[7], 46);            // in monitor
+        place (ga, *topControls[15], 46);           // rec input gain
         place (ga, inMeter, 96);
         takeStatus.setBounds (ga.reduced (3, 0));
         place (gb, *topControls[11], 60, true);     // TAKE
@@ -7625,6 +7734,36 @@ void MeltdeckEditor::showFilesMenu()
         for (int i = 0; i < 4; ++i)
             ts.addItem (tn[i], true, cur == i, [this, i] { proc.apvts.state.setProperty ("textSize", i, nullptr); updateTextBoost(); });
         m.addSubMenu ("Text size", ts);
+    }
+    {
+        // SAMPLE RATE: the audio device's rate. The engine, recordings, takes and drag-outs all run at it
+        juce::PopupMenu sm;
+        bool any = false;
+       #if JucePlugin_Build_Standalone
+        if (auto* h = juce::StandalonePluginHolder::getInstance(); h != nullptr && proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+            if (auto* dev = h->deviceManager.getCurrentAudioDevice())
+            {
+                const double now = dev->getCurrentSampleRate();
+                for (double r : dev->getAvailableSampleRates())
+                {
+                    any = true;
+                    sm.addItem (juce::String (r / 1000.0, std::fmod (r, 1000.0) == 0.0 ? 0 : 1) + " kHz", true, std::abs (r - now) < 1.0, [r]
+                    {
+                        if (auto* hh = juce::StandalonePluginHolder::getInstance())
+                        {
+                            auto setup = hh->deviceManager.getAudioDeviceSetup();
+                            setup.sampleRate = r;
+                            hh->deviceManager.setAudioDeviceSetup (setup, true);
+                            hh->saveAudioDeviceState();
+                        }
+                    });
+                }
+                sm.addSeparator();
+                sm.addItem ("Recordings, takes and drag-outs are written at this rate", false, false, nullptr);
+            }
+       #endif
+        if (! any) sm.addItem ("Set by the host (" + juce::String (proc.getSampleRate() / 1000.0, 1) + " kHz)", false, true, nullptr);
+        m.addSubMenu ("Sample rate (" + juce::String (proc.getSampleRate() / 1000.0, 1) + " kHz)", sm);
     }
     m.addItem ("Slice bank browser...", [this] { showBankBrowser(); });
     m.addItem ("Clear MIDI map (in MIDI LEARN: the selected control only)", [this] { clearMapBtn.onClick(); });

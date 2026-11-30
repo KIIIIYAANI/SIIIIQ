@@ -433,7 +433,7 @@ void SampleData::updateStemPeaks (int start, int end)
 Deck::Deck (int i, juce::AudioProcessorValueTreeState& s) : index (i), apvts (s)
 {
     auto p = [&] (const char* n) { return apvts.getRawParameterValue (Params::d (index, n)); };
-    pGain = p ("gain"); pPan = p ("pan"); pPitch = p ("pitch"); pRate = p ("rate"); pSync = p ("sync");
+    pGain = p ("gain"); pTrim = p ("trim"); pPan = p ("pan"); pPitch = p ("pitch"); pRate = p ("rate"); pSync = p ("sync");
     pSbpm = p ("sbpm"); pKeylock = p ("keylock"); pRev = p ("rev"); pWrap = p ("wrap");
     pCueMode = p ("cueMode"); pSlices = p ("slices"); pLoop = p ("loop"); pLoopLen = p ("loopLen");
     pRepeat = p ("repeat"); pRepLen = p ("repLen"); pChop = p ("chop"); pChopRate = p ("chopRate");
@@ -1281,7 +1281,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     useStems = sample->hasStems && ! allUnity;
     const float stemCoef = (float) (1.0 - std::exp (-1.0 / (0.01 * outRate)));
 
-    const float gain = pGain->load(), pan = pPan->load();
+    const float gain = pGain->load() * juce::Decibels::decibelsToGain (pTrim->load()), pan = pPan->load();
     gainL.setTargetValue (gain * juce::jmin (1.f, 1.f - pan));
     gainR.setTargetValue (gain * juce::jmin (1.f, 1.f + pan));
 
@@ -1707,7 +1707,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     }
     // ---- Finger-drum hits: their own voices, after keylock, so a pad sounds the instant you hit it ----
     {
-        const float pan = pPan->load(), g = pGain->load();
+        const float pan = pPan->load(), g = pGain->load() * juce::Decibels::decibelsToGain (pTrim->load());
         // keylock: hits keep their pitch and follow the tempo (time-stretched); off: varispeed, like the deck
         renderHits (L, R, numSamples, srcRatio * pitchRatio * (keylock ? 1.0 : tempoRatio), srcRatio * tempoRatio * (keylock ? 1.0 : pitchRatio),
                     g * juce::jmin (1.f, 1.f - pan), g * juce::jmin (1.f, 1.f + pan));
@@ -1793,7 +1793,7 @@ void Deck::bounceFrom (const Deck& live, double startPos, int outLen, double out
     auto fix = [&] (std::atomic<float>*& ptr, float v) { ovr[k].store (v); ptr = &ovr[k]; ++k; };
     fix (pSync, 0.f); fix (pRate, 1.f); fix (pPitch, 0.f); fix (pKeylock, 0.f); fix (pRev, 0.f);
     fix (pStretch, 3.f);   // 1x
-    fix (pLoop, 0.f); fix (pKitOn, 0.f); fix (pWrap, 1.f); fix (pSeqRec, 0.f); fix (pGain, 1.f); fix (pPan, 0.f);
+    fix (pLoop, 0.f); fix (pKitOn, 0.f); fix (pWrap, 1.f); fix (pSeqRec, 0.f); fix (pGain, 1.f); fix (pTrim, 0.f); fix (pPan, 0.f);
     fix (pPads, 0.f);
     if (fxMode >= 0)
     {
