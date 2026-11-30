@@ -141,6 +141,7 @@ SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yello
 | **TRACK** | Hear the track under the kit. |
 | **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. |
 | **CHAIN** | Play A → B → C → D, each for its count. |
+| **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. |
 | **4 Bars** | The pattern length (1 to 32 bars). |
 | **STEPS / PADS** | Step grid or MPC-style pads. |
 | **AUDITION** | Hear a hit when you place it. |
@@ -390,6 +391,13 @@ Click the small **▾** to the right of **DRAG OUT** on the KIT tab. These optio
 | **Trim silence** | Cuts the silence at the start and the end. |
 
 **Put the files back together in your DAW.** Every WAV has a Broadcast WAV time stamp. The stamp tells where the file starts on the A→D timeline (after any trim). Drop the files in your DAW, then use its "move to original position" command (Logic, Pro Tools, Reaper and Cubase have one). Each pattern goes back to its place, and the tails overlap the next pattern as they did in the app.
+
+### Sound quality
+
+- Decks and kit slices are read with a 16-tap windowed-sinc reader. The highs stay clean when a slice or a synced deck plays between samples.
+- KEYLOCK (on by default) time-stretches a synced deck. Small tempo changes sound clean. Big ones (for example a 140 BPM track at 87 BPM) smear the hits. For those, turn KEYLOCK off on that deck (the pitch follows the tempo), or set the master tempo closer to the track.
+- The master limiter looks 1.5 ms ahead, so it turns peaks down smoothly instead of cutting into them. If several full decks play together, it still works hard. Lower the deck volumes a little to keep more punch.
+- The SQUASH (multiband) on the master makes the mix denser. Turn it off for the most open sound.
 
 ### Sample rate
 

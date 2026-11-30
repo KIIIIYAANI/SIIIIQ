@@ -1,4 +1,5 @@
 #include "Breakdown.h"
+#include "Interp.h"
 
 namespace bd
 {
@@ -820,8 +821,19 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             if (! vc.active) continue;
             const int ip = (int) vc.pos;
             if (ip < 0 || ip + 1 >= len || (vc.dir > 0 ? vc.pos >= vc.end : vc.pos <= vc.end) || vc.fade <= 0.f) { vc.active = false; continue; }
-            const float fr = (float) (vc.pos - ip);
-            float xl = dl[ip] + (dl[ip + 1] - dl[ip]) * fr, xr = dr[ip] + (dr[ip + 1] - dr[ip]) * fr;
+            // 16-tap windowed sinc (Interp.h): linear reading dulled the slices' highs and transients
+            float xl, xr;
+            if (ip - interp::half >= 0 && ip + interp::half + 1 < len)
+            {
+                xl = interp::read ([dl] (int k) { return dl[k]; }, vc.pos);
+                xr = dl == dr ? xl : interp::read ([dr] (int k) { return dr[k]; }, vc.pos);
+            }
+            else
+            {
+                const int last = len - 1;
+                xl = interp::read ([dl, last] (int k) { return dl[k < 0 ? 0 : (k > last ? last : k)]; }, vc.pos);
+                xr = dl == dr ? xl : interp::read ([dr, last] (int k) { return dr[k < 0 ? 0 : (k > last ? last : k)]; }, vc.pos);
+            }
             // attack on the hit's own clock
             const double t = vc.t;
             float g = vc.vg;
@@ -1114,7 +1126,7 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
             for (int st = 0; st < maxSteps; ++st) { pat[p][r][st].store (o.pat[p][r][st].load()); vel[p][r][st].store (o.vel[p][r][st].load()); split[p][r][st].store (o.split[p][r][st].load()); }
         lenIdx[p].store (o.lenIdx[p].load()); reps[p].store (o.reps[p].load());
     }
-    chain.store (o.chain.load()); editPat.store (o.editPat.load()); playPat.store (o.playPat.load()); bands.store (o.bands.load()); swing.store (o.swing.load());
+    chain.store (o.chain.load()); cueQ.store (o.cueQ.load()); editPat.store (o.editPat.load()); playPat.store (o.playPat.load()); bands.store (o.bands.load()); swing.store (o.swing.load());
     for (int r = 0; r < numRows; ++r)
     {
         auto& a = rs[r]; const auto& b = o.rs[r];
@@ -1417,6 +1429,13 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                 repCount = 0;
             }
             lastStepAbs = a;
+            if (const int q = cueQ.load (std::memory_order_relaxed); q > 0 && a != patStartAbs && cuedPat.load (std::memory_order_relaxed) >= 0)
+            {
+                // CUE length: the cued pattern takes over on the next 1 bar / 1/2 / 1/4 / 1/8 / 1/16 of the master clock
+                const long long qs = cueQSteps (q);
+                if (((a % qs) + qs) % qs == 0)
+                    if (const int c = cuedPat.exchange (-1); c >= 0) { curPat = c; playPat.store (c); patStartAbs = a; repCount = 0; }
+            }
             if (a < patStartAbs) patStartAbs = a - (((a % patSteps (curPat)) + patSteps (curPat)) % patSteps (curPat));   // the clock jumped back
             if (a - patStartAbs >= patSteps (curPat)) nextPattern (a);
             const int st = (int) (a - patStartAbs);

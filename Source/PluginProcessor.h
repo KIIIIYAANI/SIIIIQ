@@ -97,6 +97,9 @@ public:
     std::atomic<float> uiKitBpm[Params::numDecks] {};   // the tempo each kit runs at now (its track's)
     std::atomic<float> uiLimitDb { 0.f };   // master limiter gain reduction now (dB, <= 0)
     float limG = 1.f;
+    // master limiter look-ahead (1.5 ms): the gain comes down smoothly before a peak instead of slamming on it
+    std::vector<float> limDL, limDR, limNeed;
+    int limW = 0, limLA = 1;
     // DUCK UNDER ROWS: a deck routed into another deck ducks under these kit rows of that deck (bit = row; 0 = the
     // whole deck, as before). Saved as state property "duckRows<deck>"
     std::atomic<uint32_t> duckRowMask[Params::numDecks] {};

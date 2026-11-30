@@ -270,6 +270,9 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     for (auto& d : decks) d->prepare (sampleRate, block);
     for (auto& k : kits) k.prepare (sampleRate, block);
     squash.prepare (sampleRate, block);
+    limLA = juce::jmax (1, (int) std::lround (0.0015 * sampleRate));
+    limDL.assign ((size_t) limLA, 0.f); limDR.assign ((size_t) limLA, 0.f); limNeed.assign ((size_t) limLA + 1, 1.f);
+    limW = 0; limG = 1.f;
     for (auto& b : deckBufs) b.setSize (2, block);
     for (auto& b : kitOnly) b.setSize (2, block);
     fxByp.setSize (2, block);
@@ -969,22 +972,31 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         buffer.addFrom (c, 0, dryBus, c, 0, n, mg);
     }
     {
-        // master limiter: the peaks are held under -0.3 dBFS by a gain that drops at once and comes back over ~120 ms
-        // (both channels together, so the image stays put). Clean up to the ceiling, so the volume can go up to full
-        // without the old soft clip squashing everything over 90%. A hard clip at the ceiling is only a last guard.
-        const float ceil = 0.966f, rel = (float) (1.0 - std::exp (-1.0 / (0.12 * sr)));
+        // master limiter: the peaks are held under -0.3 dBFS (both channels together, so the image stays put).
+        // It looks 1.5 ms ahead, so the gain eases down before a peak arrives instead of cutting into the hit
+        // (that flattened the transients), and comes back over ~80 ms. A hard clip at the ceiling is only a last guard.
+        const float ceil = 0.966f, rel = (float) (1.0 - std::exp (-1.0 / (0.08 * sr)));
+        const float att = (float) (1.0 - std::exp (-5.0 / limLA));
         const int nc = juce::jmin (2, buffer.getNumChannels());
         float* L = buffer.getWritePointer (0);
         float* R = buffer.getWritePointer (nc - 1);
         float gmin = 1.f;
+        const int nn = (int) limNeed.size();
         for (int i = 0; i < n; ++i)
         {
-            const float pk = juce::jmax (std::abs (L[i]), std::abs (R[i]));
-            const float want = pk * limG > ceil ? ceil / juce::jmax (1.0e-9f, pk) : 1.f;
-            limG = want < limG ? want : limG + (want - limG) * rel;
+            const float inL = L[i], inR = nc > 1 ? R[i] : L[i];
+            const float pk = juce::jmax (std::abs (inL), std::abs (inR));
+            limNeed[(size_t) (limW % nn)] = pk > ceil ? ceil / pk : 1.f;
+            float target = 1.f;
+            for (float v : limNeed) target = juce::jmin (target, v);   // the lowest gain any sample in the look-ahead needs
+            limG = target < limG ? limG + (target - limG) * att : limG + (target - limG) * rel;
             gmin = juce::jmin (gmin, limG);
-            L[i] = juce::jlimit (-ceil, ceil, L[i] * limG);
-            if (nc > 1) R[i] = juce::jlimit (-ceil, ceil, R[i] * limG);
+            const int di = limW % limLA;
+            const float oL = limDL[(size_t) di], oR = limDR[(size_t) di];
+            limDL[(size_t) di] = inL; limDR[(size_t) di] = inR;
+            ++limW; if (limW >= nn * limLA) limW = 0;
+            L[i] = juce::jlimit (-ceil, ceil, oL * limG);
+            if (nc > 1) R[i] = juce::jlimit (-ceil, ceil, oR * limG);
         }
         uiLimitDb.store (juce::Decibels::gainToDecibels (gmin, -40.f));
     }
@@ -1698,6 +1710,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
             dx->setAttribute ("kitChain", (int) kit.chain.load());
+            dx->setAttribute ("kitCueQ", kit.cueQ.load());
             dx->setAttribute ("kitSwing", (double) kit.swing.load());
             dx->setAttribute ("kitEdit", kit.editPat.load());
             dx->setAttribute ("kitPads", pads.joinIntoString (","));
@@ -1870,6 +1883,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     if (opts.size() >= 3) { kit.noteRepeat.store (false);   // NOTE REPEAT is now SLICE LEN
                                              kit.nrRate.store (juce::jlimit (0, 3, opts[1].getIntValue())); kit.fullLevel.store (opts[2].getIntValue() != 0); }
                     kit.chain.store (dx->getIntAttribute ("kitChain") != 0);
+                    kit.cueQ.store (juce::jlimit (0, bd::KitPlayer::numCueQ - 1, dx->getIntAttribute ("kitCueQ", 0)));
                     kit.swing.store (juce::jlimit (0.5f, 0.75f, (float) dx->getDoubleAttribute ("kitSwing", 0.62)));
                     const int ep = juce::jlimit (0, bd::numPats - 1, dx->getIntAttribute ("kitEdit"));
                     kit.editPat.store (ep); kit.playPat.store (ep);

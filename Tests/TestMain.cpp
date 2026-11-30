@@ -1,4 +1,5 @@
 // Headless test: load a track, separate stems, play through the engine, check stem muting, snapshot the UI.
+#include "../Source/Interp.h"
 #include <typeinfo>
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
@@ -87,6 +88,250 @@ int main (int argc, char** argv)
             std::cout << "deck " << d + 1 << ": " << (s != nullptr ? s->file.getFullPathName().toStdString() : std::string ("(empty)")) << "\n";
         }
         return ok ? 0 : 1;
+    }
+    if (argc >= 3 && juce::String (argv[1]) == "mixprobe")
+    {
+        // a session (on a copy) playing: how hard the master limiter works, and the mix's punch (crest)
+        MeltdeckProcessor proc;
+        const double rate = 44100.0;
+        proc.prepareToPlay (rate, 512);
+        auto cp = testHome.getChildFile ("probe.siiq");
+        testHome.createDirectory();
+        juce::File (juce::String::fromUTF8 (argv[2])).copyFileTo (cp);
+        if (! proc.loadSession (cp)) { std::cout << "can't load\n"; return 1; }
+        for (int i = 0; i < 300; ++i) { rms (proc, 1); pump (40); }
+        for (int d = 0; d < Params::numDecks; ++d)
+        {
+            auto& dk = proc.getDeck (d);
+            if (dk.getSampleForGui() == nullptr) continue;
+            std::cout << "deck " << d + 1 << ": gain " << proc.apvts.getRawParameterValue (Params::d (d, "gain"))->load()
+                      << " keylock " << proc.apvts.getRawParameterValue (Params::d (d, "keylock"))->load()
+                      << " sync " << proc.apvts.getRawParameterValue (Params::d (d, "sync"))->load()
+                      << " kit " << proc.apvts.getRawParameterValue (Params::d (d, "kit"))->load()
+                      << " playing " << dk.uiPlaying.load() << "\n";
+            if (! dk.uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, d);
+        }
+        std::cout << "master bpm " << proc.apvts.getRawParameterValue ("bpm")->load() << ", mgain " << proc.apvts.getRawParameterValue ("mgain")->load()
+                  << ", squash " << proc.apvts.getRawParameterValue ("mb_on")->load() << "\n";
+        rms (proc, 100);
+        juce::AudioBuffer<float> blk (2, 512);
+        juce::MidiBuffer midi;
+        const int blocks = (int) (15.0 * rate / 512);
+        int over1 = 0, over3 = 0, over6 = 0; double sumDb = 0, crestSum = 0; int crestN = 0; float worst = 0.f;
+        for (int b = 0; b < blocks; ++b)
+        {
+            blk.clear();
+            proc.processBlock (blk, midi);
+            const float l = proc.uiLimitDb.load();
+            sumDb += l; worst = juce::jmin (worst, l);
+            over1 += l < -1.f; over3 += l < -3.f; over6 += l < -6.f;
+            const double pk = juce::jmax (blk.getMagnitude (0, 0, 512), blk.getMagnitude (1, 0, 512));
+            const double r = 0.5 * (blk.getRMSLevel (0, 0, 512) + blk.getRMSLevel (1, 0, 512));
+            if (r > 1e-4) { crestSum += 20.0 * std::log10 (pk / r); ++crestN; }
+        }
+        std::cout << "limiter: mean " << juce::String (sumDb / blocks, 1) << " dB, worst " << juce::String (worst, 1) << " dB, time over 1/3/6 dB: "
+                  << juce::String (100.0 * over1 / blocks, 0) << "% / " << juce::String (100.0 * over3 / blocks, 0) << "% / " << juce::String (100.0 * over6 / blocks, 0)
+                  << "%, crest " << juce::String (crestSum / juce::jmax (1, crestN), 1) << " dB\n";
+        return 0;
+    }
+    if (argc >= 3 && juce::String (argv[1]) == "stretchlab")
+    {
+        // keylock engine settings: a round trip (pitch down by t, then back up) should give back the file.
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (juce::String::fromUTF8 (argv[2]))));
+        if (r == nullptr) return 1;
+        const double sr = r->sampleRate;
+        const int N = (int) (10.0 * sr);
+        juce::AudioBuffer<float> in (2, N);
+        r->read (&in, 0, N, (juce::int64) (r->lengthInSamples * 0.3), true, true);
+        auto run = [&] (signalsmith::stretch::SignalsmithStretch<float>& st, const juce::AudioBuffer<float>& x, float tr, float tl, juce::AudioBuffer<float>& y)
+        {
+            st.reset();
+            st.setTransposeFactor (tr, tl);
+            const int lat = st.inputLatency() + st.outputLatency();
+            juce::AudioBuffer<float> xin (2, N + lat); xin.clear();
+            for (int c = 0; c < 2; ++c) xin.copyFrom (c, 0, x, c, 0, N);
+            juce::AudioBuffer<float> yo (2, N + lat); yo.clear();
+            for (int pos = 0; pos < N + lat; pos += 512)
+            {
+                const int n = juce::jmin (512, N + lat - pos);
+                const float* ins[2] { xin.getReadPointer (0, pos), xin.getReadPointer (1, pos) };
+                float* outs[2] { yo.getWritePointer (0, pos), yo.getWritePointer (1, pos) };
+                st.process (ins, n, outs, n);
+            }
+            y.setSize (2, N);
+            for (int c = 0; c < 2; ++c) y.copyFrom (c, 0, yo, c, lat, N);
+        };
+        auto score = [&] (const juce::AudioBuffer<float>& y)
+        {
+            const int a = (int) (1.0 * sr), b = N - (int) (1.0 * sr);
+            double e = 0, sg = 0, hy = 0, hx = 0;
+            const float k = (float) std::exp (-juce::MathConstants<double>::twoPi * 4000.0 / sr);
+            for (int c = 0; c < 2; ++c)
+            {
+                float ly = 0, lx = 0;
+                for (int i = 0; i < N; ++i)
+                {
+                    const float xv = in.getSample (c, i), yv = y.getSample (c, i);
+                    ly = yv + k * (ly - yv); lx = xv + k * (lx - xv);
+                    if (i < a || i >= b) continue;
+                    e += (yv - xv) * (yv - xv); sg += xv * xv; hy += (yv - ly) * (yv - ly); hx += (xv - lx) * (xv - lx);
+                }
+            }
+            return juce::String (10.0 * std::log10 (e / sg), 1) + " dB err, HF " + juce::String (10.0 * std::log10 (hy / hx), 2) + " dB";
+        };
+        struct Cfg { const char* name; double blk, iv; bool tlOn; };
+        const Cfg cfgs[] { { "now 100/25 ms", 0.1, 0.025, false }, { "100/25 + tonality 8k", 0.1, 0.025, true },
+                           { "120/30 + tonality 8k", 0.12, 0.03, true }, { "80/20 + tonality 8k", 0.08, 0.02, true },
+                           { "60/15 + tonality 8k", 0.06, 0.015, true }, { "100/20 + tonality 8k", 0.1, 0.02, true },
+                           { "80/16 + tonality 6k", 0.08, 0.016, true } };
+        for (auto& c : cfgs)
+        {
+            signalsmith::stretch::SignalsmithStretch<float> st;
+            st.configure (2, (int) (c.blk * sr), (int) (c.iv * sr));
+            const float tl = c.tlOn ? (float) ((juce::String (c.name).contains ("6k") ? 6000.0 : 8000.0) / sr) : 0.f;
+            juce::AudioBuffer<float> y1, y2, y3;
+            run (st, in, 1.f, tl, y1);
+            run (st, in, 0.89f, tl, y2);
+            run (st, y2, 1.f / 0.89f, tl, y3);
+            std::cout << c.name << ":  same pitch " << score (y1) << "  |  round trip -2 st " << score (y3) << "\n";
+        }
+        return 0;
+    }
+    if (argc >= 3 && juce::String (argv[1]) == "quality")
+    {
+        // How close is what the app plays to the file itself? deck 1 alone, default settings, 12 s from 30% in.
+        // modes: native (SYNC off: speed 1), sync5 (SYNC on, master 5% faster than the track). Prints:
+        // HF = energy above 4 kHz vs the file (dB), crest = mean peak/rms of 20 ms frames (transients), err = residual after alignment
+        const juce::String mode = argc >= 4 ? juce::String (argv[3]) : juce::String ("native");
+        const double rate = 44100.0;
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (rate, 512);
+        const juce::File f (juce::String::fromUTF8 (argv[2]));
+        if (! proc.loadFile (0, f)) { std::cout << "can't load\n"; return 1; }
+        auto smp = proc.getDeck (0).getSampleForGui();
+        for (int i = 0; i < 400 && (smp == nullptr || smp->detectedBpm <= 0.0); ++i) { rms (proc, 1); pump (50); smp = proc.getDeck (0).getSampleForGui(); }
+        if (smp == nullptr) return 1;
+        const bool sync = mode.startsWith ("sync");
+        setParam (proc, Params::d (0, "sync"), sync ? 1.f : 0.f);
+        if (mode.contains ("nokl")) setParam (proc, Params::d (0, "keylock"), 0.f);
+        if (sync) setParam (proc, "bpm", (float) (smp->detectedBpm * 1.05));
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.3);
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        rms (proc, (int) (1.0 * rate / 512));
+        const int N = (int) (12.0 * rate);
+        juce::AudioBuffer<float> outB (2, N);
+        juce::AudioBuffer<float> blk (2, 512);
+        juce::MidiBuffer midi;
+        const double pos0 = proc.getDeck (0).uiPos.load();
+        float limMin = 0.f;
+        for (int done = 0; done < N; done += 512)
+        {
+            blk.clear();
+            proc.processBlock (blk, midi);
+            const int n = juce::jmin (512, N - done);
+            for (int c = 0; c < 2; ++c) outB.copyFrom (c, done, blk, c, 0, n);
+            limMin = juce::jmin (limMin, proc.uiLimitDb.load());
+        }
+        // the file over the same stretch (resampled to 44.1k at the heard speed)
+        const double speed = (sync ? 1.05 : 1.0) * smp->sampleRate / rate;
+        juce::AudioBuffer<float> src (2, N);
+        const int pad = 132300;
+        juce::AudioBuffer<float> srcW (2, N + 2 * pad);
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < N + 2 * pad; ++i)
+            {
+                const double sp = pos0 + (i - pad) * speed;
+                const int k = juce::jlimit (0, smp->length() - 2, (int) sp);
+                const float t = (float) (sp - k);
+                const float* d = smp->buffer.getReadPointer (c);
+                srcW.setSample (c, i, d[k] + (d[k + 1] - d[k]) * t);
+            }
+        // align: best lag over +-pad (on 4 s of mono)
+        const int M = (int) (4.0 * rate);
+        auto mono = [] (const juce::AudioBuffer<float>& b, int i) { return b.getSample (0, i) + b.getSample (1, i); };
+        int bestLag = 0; double best = -1e30;
+        for (int lag = 0; lag < 2 * pad; lag += 1)
+        {
+            double acc = 0;
+            for (int i = 0; i < M; i += 16) acc += mono (outB, i + N / 4) * mono (srcW, i + N / 4 + lag);
+            if (acc > best) { best = acc; bestLag = lag; }
+        }
+        for (int c = 0; c < 2; ++c) src.copyFrom (c, 0, srcW, c, bestLag, N);
+        auto hfRatio = [&] (const juce::AudioBuffer<float>& b)
+        {
+            const float a = (float) std::exp (-juce::MathConstants<double>::twoPi * 4000.0 / rate);
+            double hf = 0, all = 0;
+            for (int c = 0; c < 2; ++c)
+            {
+                float lp = 0.f;
+                for (int i = 0; i < N; ++i) { const float x = b.getSample (c, i); lp = x + a * (lp - x); const float h = x - lp; hf += h * h; all += x * x; }
+            }
+            return hf / juce::jmax (1e-12, all);
+        };
+        auto crest = [&] (const juce::AudioBuffer<float>& b)
+        {
+            const int fr = (int) (0.02 * rate);
+            double sum = 0; int cnt = 0;
+            for (int i = 0; i + fr <= N; i += fr)
+            {
+                double pk = 0, e = 0;
+                for (int k = 0; k < fr; ++k) { const double x = mono (b, i + k); pk = juce::jmax (pk, std::abs (x)); e += x * x; }
+                const double r = std::sqrt (e / fr);
+                if (r > 1e-4) { sum += 20.0 * std::log10 (pk / r); ++cnt; }
+            }
+            return cnt > 0 ? sum / cnt : 0.0;
+        };
+        double num = 0, den = 0;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < N; ++i) { num += outB.getSample (c, i) * src.getSample (c, i); den += src.getSample (c, i) * src.getSample (c, i); }
+        const double g = num / juce::jmax (1e-12, den);
+        double err = 0, sig = 0;
+        for (int c = 0; c < 2; ++c) for (int i = 0; i < N; ++i) { const double e = outB.getSample (c, i) - g * src.getSample (c, i); err += e * e; sig += g * g * src.getSample (c, i) * src.getSample (c, i); }
+        {
+            // average spectrum, octave bands: output vs the file (alignment does not matter)
+            juce::dsp::FFT fft (12);
+            const int F = 4096;
+            auto bands = [&] (const juce::AudioBuffer<float>& b)
+            {
+                std::vector<double> acc (F / 2, 0.0);
+                std::vector<float> w ((size_t) 2 * F);
+                for (int i = 0; i + F <= N; i += F / 2)
+                {
+                    std::fill (w.begin(), w.end(), 0.f);
+                    for (int k = 0; k < F; ++k) w[(size_t) k] = (float) (mono (b, i + k) * (0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * k / F)));
+                    fft.performFrequencyOnlyForwardTransform (w.data());
+                    for (int k = 0; k < F / 2; ++k) acc[(size_t) k] += (double) w[(size_t) k] * w[(size_t) k];
+                }
+                std::vector<double> o;
+                for (double fc = 31.25; fc < 20000.0; fc *= 2.0)
+                {
+                    double e = 0;
+                    for (int k = 1; k < F / 2; ++k) { const double hz = k * rate / F; if (hz >= fc / 1.414 && hz < fc * 1.414) e += acc[(size_t) k]; }
+                    o.push_back (e);
+                }
+                return o;
+            };
+            auto bo = bands (outB), bs = bands (src);
+            double tot = 0, tots = 0; for (size_t i = 0; i < bo.size(); ++i) { tot += bo[i]; tots += bs[i]; }
+            std::cout << "  bands (out vs file, level-matched):";
+            double fc = 31.25;
+            for (size_t i = 0; i < bo.size(); ++i, fc *= 2.0)
+                std::cout << " " << (fc < 1000 ? juce::String ((int) fc) : juce::String (fc / 1000.0, 0) + "k") << ":"
+                          << juce::String (10.0 * std::log10 ((bo[i] / tot) / juce::jmax (1e-30, bs[i] / tots)), 1);
+            std::cout << "\n";
+        }
+        auto sideRatio = [&] (const juce::AudioBuffer<float>& b)
+        {
+            double m = 0, sd = 0;
+            for (int i = 0; i < N; ++i) { const double l = b.getSample (0, i), r = b.getSample (1, i); m += (l + r) * (l + r); sd += (l - r) * (l - r); }
+            return 10.0 * std::log10 (sd / juce::jmax (1e-12, m));
+        };
+        std::cout << "  side/mid: out " << juce::String (sideRatio (outB), 1) << " dB, file " << juce::String (sideRatio (src), 1) << " dB\n";
+        std::cout << mode << ": HF " << juce::String (10.0 * std::log10 (hfRatio (outB) / hfRatio (src)), 2) << " dB, crest "
+                  << juce::String (crest (outB), 2) << " vs file " << juce::String (crest (src), 2) << " dB, err "
+                  << juce::String (10.0 * std::log10 (err / juce::jmax (1e-12, sig)), 1) << " dB, gain " << juce::String (g, 3)
+                  << ", lag " << (bestLag - pad) << ", limiter min " << juce::String (limMin, 1) << " dB, track bpm " << juce::String (smp->detectedBpm, 1) << "\n";
+        return 0;
     }
     if (argc >= 3 && juce::String (argv[1]) == "beatfit")
     {
@@ -1493,6 +1738,20 @@ int main (int argc, char** argv)
             check (kit.cuedPat.load() == 1 && kit.uiPat.load() == 0, "B is cued, A keeps playing until its end");
             for (int i = 0; i < 200 && kit.uiPat.load() != 1; ++i) rms (proc, 10);
             check (kit.uiPat.load() == 1 && kit.cuedPat.load() < 0, "B plays after A ends");
+            {
+                // CUE 1/4: a cued pattern takes over on the next beat, not at the end of the 4-bar pattern
+                rms (proc, 20);
+                kit.cueQ.store (3);
+                kit.selectPattern (0, true);
+                int blocks = 0;
+                while (blocks < 400 && kit.uiPat.load() != 0) { rms (proc, 1); ++blocks; }
+                const double secs = blocks * 512.0 / proc.getSampleRate(), beat = 60.0 / proc.uiBpm.load();
+                check (kit.uiPat.load() == 0 && secs <= beat + 0.05 && kit.uiStep.load() <= 1,
+                       "CUE 1/4: the cued pattern starts on the next beat, from its top (" + juce::String (secs, 2) + " s, beat " + juce::String (beat, 2) + " s)");
+                kit.cueQ.store (0);
+                kit.selectPattern (1, true);
+                for (int i = 0; i < 200 && kit.uiPat.load() != 1; ++i) rms (proc, 10);
+            }
             rms (proc, 300);   // A's last hits ring out
             const double q = rms (proc, 60);
             check (q < kitLevel * 0.2, "empty pattern B is quiet (rms " + juce::String (q, 5) + ")");
@@ -1535,6 +1794,26 @@ int main (int argc, char** argv)
                 mb.clear(); mb.addEvent (juce::MidiMessage::noteOff (10, 36), 0); proc.processBlock (b, mb);
             }
             kit.loadGroove (kit.uiPat.load());
+        }
+        {
+            // sample reading: exact on a sample, and no dulling half way between samples (the old linear read lost ~6 dB at 11 kHz)
+            juce::Random rn (3);
+            std::vector<float> noise (48000);
+            for (auto& x : noise) x = rn.nextFloat() * 2.f - 1.f;
+            const float* d = noise.data();
+            auto at = [d] (int k) { return d[k]; };
+            bool exact = true;
+            for (int i = 100; i < 200; ++i) exact &= interp::read (at, (double) i) == d[i];
+            // energy above 11 kHz of the half-sample-shifted signal vs the original (white noise: flat)
+            auto hf = [] (const std::vector<float>& x)
+            {
+                double e = 0; for (size_t i = 2; i < x.size(); ++i) { const double h = x[i] - 2.0 * x[i - 1] + x[i - 2]; e += h * h; } return e;
+            };
+            std::vector<float> sh, lin;
+            for (int i = 100; i < 47800; ++i) { sh.push_back (interp::read (at, i + 0.5)); lin.push_back (0.5f * (d[i] + d[i + 1])); }
+            std::vector<float> ref (noise.begin() + 100, noise.begin() + 47800);
+            const double rS = 10.0 * std::log10 (hf (sh) / hf (ref)), rL = 10.0 * std::log10 (hf (lin) / hf (ref));
+            check (exact && rS > -3.0 && rL < -6.0, "sinc read: exact on samples, highs kept between them (" + juce::String (rS, 1) + " dB vs linear " + juce::String (rL, 1) + " dB)");
         }
         // drag-out: exactly the pattern length at the master tempo
         auto wav = proc.renderKitToFile (0, (1 << bd::numRows) - 1, "Test");

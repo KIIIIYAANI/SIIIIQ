@@ -358,6 +358,7 @@ private:
     // Keylock ("master tempo"): the deck plays varispeed, then Signalsmith Stretch puts the pitch back.
     // The deck engine runs exactly klLatency samples ahead so everything still lands on the grid.
     signalsmith::stretch::SignalsmithStretch<float> stretch;
+    float klTonal = 0.f;   // keylock tonality limit (fraction of the sample rate)
     int klLatency = 0;
     bool klWasOn = false;
     juce::AudioBuffer<float> klIn, klOut, klGain;

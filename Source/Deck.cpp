@@ -1,4 +1,5 @@
 #include "Deck.h"
+#include "Interp.h"
 
 // Onset (transient) detection for slicing: high-frequency-weighted energy flux with an adaptive threshold,
 // then each onset is pulled back to the quiet point just before the attack so a slice starts with the hit.
@@ -548,8 +549,10 @@ void Deck::prepare (double sr, int maxBlock)
     lpf.setType (juce::dsp::StateVariableTPTFilterType::lowpass);
     hpf.setResonance (0.8f); lpf.setResonance (0.8f);   // a touch of DJ-filter bump
     hpSm.reset (sr, 0.03); lpSm.reset (sr, 0.03);
-    // ~100 ms analysis block, 4x overlap: transparent on full mixes, latency compensated below
-    stretch.configure (2, (int) (0.1 * sr), (int) (0.025 * sr));
+    // 80 ms analysis block, 4x overlap: shorter blocks smear the hits less (measured on full mixes: a cleaner
+    // round trip than 100 ms); latency compensated below
+    stretch.configure (2, (int) (0.08 * sr), (int) (0.02 * sr));
+    klTonal = (float) (8000.0 / sr);   // above 8 kHz the shift treats the sound as noise: cymbals and hats stay crisp
     stretch.reset();
     klLatency = stretch.inputLatency() + stretch.outputLatency();
     const int mb = juce::jmax (16, maxBlock);
@@ -589,15 +592,11 @@ double Deck::wrapPos (double p) const
 
 float Deck::readInterp (const float* d, int len, double pos)
 {
+    // 16-tap windowed sinc (Interp.h): clean highs at any in-between position
     const int i = (int) std::floor (pos);
-    const float t = (float) (pos - i);
-    auto at = [&] (int k) { k %= len; if (k < 0) k += len; return d[k]; };
-    const float y0 = at (i - 1), y1 = at (i), y2 = at (i + 1), y3 = at (i + 2);
-    // 4-point Hermite
-    const float c1 = 0.5f * (y2 - y0);
-    const float c2 = y0 - 2.5f * y1 + 2.f * y2 - 0.5f * y3;
-    const float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
-    return ((c3 * t + c2) * t + c1) * t + y1;
+    if (i - interp::half >= 0 && i + interp::half + 1 < len)
+        return interp::read ([d] (int k) { return d[k]; }, pos);
+    return interp::read ([d, len] (int k) { k %= len; if (k < 0) k += len; return d[k]; }, pos);
 }
 
 void Deck::readFrame (double pos, float& l, float& r)
@@ -1683,7 +1682,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     if (keylock)
     {
         const double heard = tempoRatio * phaseNudge * (klTdPitch ? 1.0 : juce::jmax (0.05, std::abs (tdSpeed)));
-        stretch.setTransposeFactor ((float) juce::jlimit (0.25, 4.0, pitchRatio / heard));
+        stretch.setTransposeFactor ((float) juce::jlimit (0.25, 4.0, pitchRatio / heard), klTonal);
         const float* ins[2] { L, R };
         float* outs[2] { klOut.getWritePointer (0), klOut.getWritePointer (1) };
         stretch.process (ins, numSamples, outs, numSamples);

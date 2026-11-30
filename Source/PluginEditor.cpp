@@ -1660,7 +1660,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     trackBtn = std::make_unique<ParamControl> (p, Params::d (d, "kitTrack"), "Track", c);
     onBtn->getButton()->setTooltip ("Play the breakdown kit in place of the track (it follows this deck's play / pause)");
     trackBtn->getButton()->setTooltip ("Keep the track playing under the kit");
-    for (auto* ctl : std::initializer_list<juce::Component*> { onBtn.get(), trackBtn.get(), &lenCombo, &chainBtn, &stepsBtn, &padsBtn, &audBtn,
+    for (auto* ctl : std::initializer_list<juce::Component*> { onBtn.get(), trackBtn.get(), &lenCombo, &cueCombo, &chainBtn, &stepsBtn, &padsBtn, &audBtn,
                                                              &velBtn, &hitBtn, &selBtn, &grooveBtn, &diceAllBtn, &clearBtn, &scanBtn,
                                                              &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &status, &dragAll, &dragOpts })
         addAndMakeVisible (ctl);
@@ -1692,6 +1692,13 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         k.lenIdx[k.editPat.load()].store (juce::jlimit (0, 5, lenCombo.getSelectedId() - 1));
         repaint();
     };
+    {
+        const char* qn[] { "CUE: END", "CUE: 1 BAR", "CUE: 1/2", "CUE: 1/4", "CUE: 1/8", "CUE: 1/16" };
+        for (int q = 0; q < bd::KitPlayer::numCueQ; ++q) cueCombo.addItem (qn[q], q + 1);
+    }
+    cueCombo.setTooltip ("CUE: when the pattern you pick (A B C D) takes over while the kit plays. END = when the playing pattern ends. "
+                         "1 BAR .. 1/16 = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock (it starts from its top)");
+    cueCombo.onChange = [this] { proc.getKit (deck).cueQ.store (juce::jlimit (0, bd::KitPlayer::numCueQ - 1, cueCombo.getSelectedId() - 1)); };
     toggle (chainBtn, ck::lime);
     chainBtn.setTooltip ("CHAIN: play the patterns in order (A, B, C, D), each for its repeat count. Right-click a pattern to set its count "
                          "(0 = skip it). Click a pattern while it plays to jump to it at the end of the current one.");
@@ -2042,6 +2049,7 @@ void KitPage::resized()
     h.removeFromLeft (4 * 28 + 4);
     chainBtn.setBounds (h.removeFromLeft (58).reduced (1, 0));
     lenCombo.setBounds (h.removeFromLeft (84).reduced (1, 0));
+    cueCombo.setBounds (h.removeFromLeft (92).reduced (1, 0));
     h.removeFromLeft (12);
     stepsBtn.setBounds (h.removeFromLeft (52).reduced (1, 0));
     padsBtn.setBounds (h.removeFromLeft (48).reduced (1, 0));
@@ -3154,6 +3162,7 @@ void KitPage::tick()
         lenCombo.setSelectedId (kit.lenIdx[kit.editPat.load()].load() + 1, juce::dontSendNotification);
     if (nrCombo.getSelectedId() != kit.nrRate.load() + 1) nrCombo.setSelectedId (kit.nrRate.load() + 1, juce::dontSendNotification);
     chainBtn.setToggleState (kit.chain.load(), juce::dontSendNotification);
+    if (cueCombo.getSelectedId() != kit.cueQ.load() + 1) cueCombo.setSelectedId (kit.cueQ.load() + 1, juce::dontSendNotification);
     recBtn.setToggleState (kit.padRec.load(), juce::dontSendNotification);
     if (! nrCombo.isPopupActive() && nrCombo.getSelectedId() != kit.padLen.load() + 1) nrCombo.setSelectedId (kit.padLen.load() + 1, juce::dontSendNotification);
     for (int i = 0; i < bd::numPadBanks; ++i)

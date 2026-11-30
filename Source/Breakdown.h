@@ -241,6 +241,11 @@ public:
     std::atomic<int> lenIdx[numPats];            // index into lenBars
     std::atomic<int> reps[numPats];              // chain: times each pattern plays (0 = skipped)
     std::atomic<bool> chain { false };
+    // CUE: when a cued pattern takes over. 0 = at the end of the playing pattern, 1 = the next bar, 2 = 1/2 bar,
+    // 3 = 1/4 (a beat), 4 = 1/8, 5 = 1/16 (on the master clock). The new pattern starts from its top
+    std::atomic<int> cueQ { 0 };
+    static constexpr int numCueQ = 6;
+    int cueQSteps (int q) const { const int b = juce::jmax (1, barSteps.load()); return q == 1 ? b : q == 2 ? juce::jmax (1, b / 2) : q == 3 ? 4 : q == 4 ? 2 : 1; }
     std::atomic<int> editPat { 0 }, playPat { 0 }, cuedPat { -1 };
     std::atomic<int> uiPat { 0 }, uiRep { 0 };
     // pads

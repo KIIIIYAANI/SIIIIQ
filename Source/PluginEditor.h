@@ -667,7 +667,7 @@ private:
     juce::Colour col;
     const SkinState& skin;
     std::unique_ptr<ParamControl> onBtn, trackBtn;
-    juce::ComboBox lenCombo, nrCombo, exportBox;
+    juce::ComboBox lenCombo, nrCombo, exportBox, cueCombo;
     juce::TextButton chainBtn { "CHAIN" }, stepsBtn { "STEPS" }, padsBtn { "PADS" }, audBtn { "AUDITION" }, velBtn { "VEL" }, hitBtn { "HIT" },
         selBtn { "SELECT" };
     juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
