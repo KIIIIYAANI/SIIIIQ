@@ -1237,9 +1237,16 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 }
 
 //==============================================================================
+// the app's home folder (Music/STEM SIIQ). SIIQ_HOME moves it (the tests use a scratch folder, never yours)
+static juce::File siiqHome()
+{
+    if (const auto t = juce::SystemStats::getEnvironmentVariable ("SIIQ_HOME", {}); t.isNotEmpty()) return juce::File (t);
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ");
+}
+
 juce::File MeltdeckProcessor::getRecordingsFolder() const
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Recordings");
+    return siiqHome().getChildFile ("Recordings");
 }
 
 void MeltdeckProcessor::timerCallback()
@@ -2131,7 +2138,7 @@ void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
 juce::File MeltdeckProcessor::getSliceBankFolder() const
 {
     if (const auto t = juce::SystemStats::getEnvironmentVariable ("SIIQ_BANK_DIR", {}); t.isNotEmpty()) return juce::File (t);   // (tests)
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Slice Bank");
+    return siiqHome().getChildFile ("Slice Bank");
 }
 
 juce::String MeltdeckProcessor::bankSongName (int deck) const
@@ -2230,7 +2237,7 @@ juce::File MeltdeckProcessor::lastTakeFile (int stream) const
 // Sessions
 juce::File MeltdeckProcessor::sessionsFolder()
 {
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Sessions");
+    return siiqHome().getChildFile ("Sessions");
 }
 
 namespace
