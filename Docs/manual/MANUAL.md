@@ -133,6 +133,18 @@ The kit has 15 **ranks** (rows). Each rank holds one kind of sound from the trac
 
 SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yellow) · MELODY, UNIQUE (blue) · VOX, ADLIB (green) · FILL, BREAK (grey).
 
+**Two rank pages.** The ranks are on two pages, so each row is taller and easier to read:
+
+- **DRUMS**: SUB BASS to CYMBAL (9 ranks).
+- **MUSIC**: MELODY to BREAK (6 ranks).
+
+To change the page:
+
+- Click **DRUMS** or **MUSIC** (left of the grid, on the second line).
+- Or swipe up or down on the trackpad (or turn the mouse wheel) over the rank names, the gap left of the grid, or the knobs. Swipe up for MUSIC, down for DRUMS. Over the steps and the hit names, the wheel still changes hits.
+
+The app remembers the page for each deck. A DUCK link to a rank on the other page goes to the edge of the page, with that rank's name there.
+
 **Header row**
 
 | Control | What it does |
@@ -347,6 +359,42 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 **Knobs**: hold the mouse over a knob for what it does (the help goes away after 7 s). While you turn a knob, a tag over it shows its name and value.
 
 ## 13. Master effects rack and SQUASH
+
+### FX RACK (your own chains)
+
+Click **FX RACK** at the right end of the effects row. A drawer slides up over the decks.
+
+**While the drawer is open,** each deck becomes a small card across the top:
+
+- The album art. Click it to close the rack and open that deck.
+- The scope (the deck's sound).
+- Under the scope: the kit's sequences **A B C D**, or the 8 hot cues. The **SEQ / CUES** key at the right switches. This is the same setting as on the compact deck card.
+
+**Make a chain:**
+
+1. Pick a bus at the top: **MAIN** (the master), or **DECK 1** to **DECK 4**.
+2. Click **+ FX** and pick a device. It goes to the end of the chain. A chain holds up to 8 devices.
+3. Set its knobs on the right. Each knob shows its value under it.
+
+**Devices:** FILTER, EQ, COMPRESSOR, DISTORT, PITCH, GATE, MELT, FREEZE, DELAY, REVERB, CHORUS, PHASER, UTILITY (gain, width, pan, bass mono).
+
+- You can use the same device many times, on one bus or on all of them. Each one has its own settings.
+- **Chain list (left):** drag a name up or down to change the order. Click the lamp to turn a device on or off. Click **×** to take it out.
+- **MIX** blends the device with the dry sound. On DELAY and REVERB it is **SEND** (how much goes into the echo or the room). Their tails ring out when you turn them off.
+- **COPY TO** copies the whole chain, with its settings, to another bus. The chain on that bus is replaced. After the copy, each chain has its own settings.
+- **CLEAR** takes all the devices out of this bus.
+- **CLOSE** (or the FX RACK key) closes the drawer. The decks come back.
+
+**Where the chains are in the sound:**
+
+- A deck's chain comes after the deck's effect inserts (the units below) and before its TRACK EQ. The LOOP / KIT and M / S switches of the deck also apply to it.
+- The MAIN chain comes after the master effect units and before SQUASH.
+
+Every knob can be MIDI-learned and automated (in a DAW they are named "Rack Deck 2 Slot 1 Knob 1" and so on). The chains are saved with the session.
+
+**Limits:** 5 buses × 8 devices. An empty slot uses no CPU. DELAY and FREEZE keep a long buffer (about 6 MB for each DELAY).
+
+### Effect units
 
 ![Effects rack](img/14-master-effects.png)
 

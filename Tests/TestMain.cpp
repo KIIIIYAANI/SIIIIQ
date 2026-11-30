@@ -2234,6 +2234,79 @@ int main (int argc, char** argv)
                 juce::Point<float> st; p.getNearestPoint (a, st);
                 check (closest > 60.f && st.getDistanceFrom (a) < 0.5f, "cables bend around the mouse (closest " + juce::String (closest, 1) + " px), the sockets stay put");
             }
+            // FX RACK: a chain on MAIN and on a deck changes the sound; devices move with their settings; a session keeps them
+            if (auto* me = dynamic_cast<MeltdeckEditor*> (ed.get()))
+            {
+                const double dry = rms (proc, 150);
+                proc.rackSet (0, 0, rk::utility);
+                proc.setRackParam (0, 0, "k1", 0.f);   // GAIN -24 dB
+                rms (proc, 20);
+                const double low = rms (proc, 150);
+                proc.rackSet (0, 0, -1);
+                // a chain on every deck (whichever decks play here): FILTER (high pass at 18 kHz), then UTILITY -24 dB
+                for (int b = 1; b < rk::numBuses; ++b)
+                {
+                    proc.rackSet (b, 0, rk::filter); proc.setRackParam (b, 0, "k1", 1.f); proc.setRackParam (b, 0, "k3", 1.f);
+                    proc.rackSet (b, 1, rk::utility); proc.setRackParam (b, 1, "k1", 0.f);
+                }
+                rms (proc, 20);
+                const double lp = rms (proc, 150);
+                for (int b = 1; b < rk::numBuses; ++b) proc.rackClear (b);
+                rms (proc, 20);
+                const double back = rms (proc, 150);
+                check (low < dry * 0.12 && lp < dry * 0.05 && std::abs (back - dry) < dry * 0.2,
+                       "FX RACK: UTILITY -24 dB on MAIN (" + juce::String (low / dry, 3) + "x), FILTER + UTILITY on the decks (" + juce::String (lp / dry, 3) + "x), out again (" + juce::String (back / dry, 3) + "x)");
+                proc.rackSet (2, 0, rk::filter); proc.setRackParam (2, 0, "k1", 0.2f);
+                proc.rackSet (2, 1, rk::reverb); proc.setRackParam (2, 1, "k1", 0.9f);
+                proc.rackSet (2, 2, rk::eq);
+                proc.rackMove (2, 1, 0);
+                const bool moved = proc.rack.typeAt (2, 0) == rk::reverb && proc.rack.typeAt (2, 1) == rk::filter && std::abs (proc.rackParam (2, 0, "k1") - 0.9f) < 0.01f
+                                   && std::abs (proc.rackParam (2, 1, "k1") - 0.2f) < 0.01f;
+                proc.rackCopyBus (2, 3);
+                const bool copied = proc.rack.typeAt (3, 0) == rk::reverb && proc.rack.typeAt (3, 2) == rk::eq && std::abs (proc.rackParam (3, 0, "k1") - 0.9f) < 0.01f;
+                proc.setRackParam (3, 0, "k1", 0.3f);
+                const bool own = std::abs (proc.rackParam (2, 0, "k1") - 0.9f) < 0.01f;
+                juce::MemoryBlock mb; proc.getStateInformation (mb);
+                proc.rackClear (2); proc.rackClear (3);
+                proc.setStateInformation (mb.getData(), (int) mb.getSize());
+                const bool kept = proc.rack.typeAt (2, 0) == rk::reverb && proc.rack.typeAt (2, 2) == rk::eq && proc.rack.typeAt (3, 1) == rk::filter
+                                  && std::abs (proc.rackParam (3, 0, "k1") - 0.3f) < 0.01f;
+                check (moved && copied && own && kept, juce::String ("FX RACK: reorder keeps settings ") + (moved ? "ok" : "NO") + ", copy to a bus " + (copied ? "ok" : "NO")
+                       + ", copies have their own knobs " + (own ? "ok" : "NO") + ", session keeps the chains " + (kept ? "ok" : "NO"));
+                // the drawer: open it, the decks become MiniDecks, + FX adds a row; close it, the decks come back
+                me->setRackOpen (true);
+                for (int i = 0; i < 12; ++i) pump (40);
+                auto* rd = me->getRackDrawer();
+                int minisShown = 0, stripsShown = 0;
+                for (auto* c : rd->getParentComponent()->getChildren())
+                {
+                    if (dynamic_cast<ui::MiniDeck*> (c) != nullptr && c->isVisible()) ++minisShown;
+                    if (dynamic_cast<ui::DeckStrip*> (c) != nullptr && c->isVisible()) ++stripsShown;
+                }
+                rd->setBus (2);
+                rd->addDevice (rk::chorus);
+                for (int i = 0; i < 3; ++i) pump (40);
+                int rows = 0;
+                std::function<void (juce::Component*)> countRows = [&] (juce::Component* c) { if (dynamic_cast<ui::RackDrawer::Row*> (c)) ++rows; for (auto* ch : c->getChildren()) countRows (ch); };
+                countRows (rd);
+                const bool inPlace = rd->isVisible() && rd->getBottom() <= rd->getParentComponent()->getHeight() && rd->getY() > 100;
+                {
+                    rd->addDevice (rk::filter); rd->addDevice (rk::reverb);
+                    for (int i = 0; i < 6; ++i) { rms (proc, 4); pump (40); }
+                    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                    juce::File out (png.getSiblingFile (png.getFileNameWithoutExtension() + "_rack.png"));
+                    out.deleteFile();
+                    juce::FileOutputStream os (out);
+                    juce::PNGImageFormat().writeImageToStream (img, os);
+                }
+                me->setRackOpen (false);
+                for (int i = 0; i < 12; ++i) pump (40);
+                int stripsBack = 0;
+                for (auto* c : rd->getParentComponent()->getChildren()) if (dynamic_cast<ui::DeckStrip*> (c) != nullptr && c->isVisible()) ++stripsBack;
+                check (minisShown == 4 && stripsShown == 0 && rows == 4 && inPlace && ! rd->isVisible() && stripsBack == 4,
+                       "FX RACK drawer: " + juce::String (minisShown) + " MiniDecks, " + juce::String (rows) + " device rows on DECK 2 after + FX, closes back to " + juce::String (stripsBack) + " decks");
+                for (int b = 0; b < rk::numBuses; ++b) proc.rackClear (b);
+            }
             // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
             std::function<ui::KitPage* (juce::Component*)> findKp = [&] (juce::Component* c) -> ui::KitPage*
             {
@@ -2308,6 +2381,20 @@ int main (int argc, char** argv)
                 bool cut = true;
                 for (int st = 0; st < 4; ++st) cut &= kt.hitAt (ep, 0, st) == 0;
                 check (cut, "Cmd+X from the editor cuts the kit selection");
+                // rank pages: DRUMS (SUB BASS .. CYMBAL) and MUSIC (MELODY .. BREAK), evenly spaced; a swipe up goes to MUSIC
+                {
+                    const int y0 = (int) kp->cellRect (0, 0).getCentreY();
+                    kp->setRowPage (0);
+                    const float h0 = kp->cellRect (1, 0).getY() - kp->cellRect (0, 0).getY();
+                    juce::MouseWheelDetails w {}; w.deltaY = -0.3f; w.isSmooth = true;
+                    const juce::Point<float> nameAt (20.f, (float) y0);
+                    kp->mouseWheelMove (ev (nameAt, nameAt, juce::ModifierKeys(), false), w);
+                    const bool music = kp->rowPage() == 1 && kp->rowAt ((float) ui::KitPage::headH + 2.f) == bd::notes;
+                    const float h1 = kp->cellRect (bd::notes + 1, 0).getY() - kp->cellRect (bd::notes, 0).getY();
+                    kp->setRowPage (0);
+                    const bool drums = kp->rowAt ((float) ui::KitPage::headH + 2.f) == bd::sub && kp->rowAt ((float) ui::KitPage::headH + 8 * h0 + 2.f) == bd::cym;
+                    check (music && drums && h0 >= 30.f && h1 >= h0, "kit rank pages: swipe up = MELODY..BREAK, DRUMS = SUB BASS..CYMBAL; rows " + juce::String (h0, 0) + " / " + juce::String (h1, 0) + " px tall (were 20)");
+                }
             }
             else check (false, "kit paste test: kit page found with a 4-bar pattern");
         }

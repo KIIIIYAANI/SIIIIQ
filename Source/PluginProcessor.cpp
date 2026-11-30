@@ -205,6 +205,7 @@ MeltdeckProcessor::MeltdeckProcessor()
         fxSeqMask[f].store (0x5555);   // a starting pattern (every other step) for when a unit's lane is switched on
     }
     pFxSeqRate = apvts.getRawParameterValue ("fxSeqRate");
+    rack.bind (apvts);
     for (int i = 0; i < Params::numDecks; ++i)
     {
         auto dp = [&] (const char* n) { return apvts.getRawParameterValue (Params::d (i, n)); };
@@ -271,6 +272,7 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     for (auto& d : decks) d->prepare (sampleRate, block);
     for (auto& k : kits) k.prepare (sampleRate, block);
     squash.prepare (sampleRate, block);
+    rack.prepare (sampleRate, block);
     limLA = juce::jmax (1, (int) std::lround (0.0015 * sampleRate));
     limDL.assign ((size_t) limLA, 0.f); limDR.assign ((size_t) limLA, 0.f); limNeed.assign ((size_t) limLA + 1, 1.f);
     limW = 0; limG = 1.f;
@@ -885,6 +887,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 }
             }
             runFx (db, i + 1);
+            rack.process (i + 1, db.getWritePointer (0), db.getWritePointer (1), n, ctx);   // the deck's own FX RACK chain
             db.addFrom (0, 0, fxByp, 0, 0, n);
             db.addFrom (1, 0, fxByp, 1, 0, n);
         }
@@ -963,6 +966,7 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     // ---- Master FX chain ----
     runFx (fxBus, 0);
+    rack.process (0, fxBus.getWritePointer (0), fxBus.getWritePointer (1), n, ctx);   // the MAIN FX RACK chain
     squash.process (fxBus.getWritePointer (0), fxBus.getWritePointer (1), n, mbOn->load() > 0.5f, mbAmt->load(), mbLow->load(), mbMid->load(),
                     mbHigh->load(), mbClip->load(), mbX1->load(), mbX2->load());
     for (int f = 0; f < Params::numFx; ++f)
@@ -1777,6 +1781,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
     }
 
     if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    rackSyncFromState();
     for (int i = 0; i < Params::numDecks; ++i)
         duckRowMask[i].store ((uint32_t) (int) apvts.state.getProperty ("duckRows" + juce::String (i), 0));
 
@@ -2375,6 +2380,71 @@ void MeltdeckProcessor::freshDeck (int deck)
             rp->setValueNotifyingHost (rp->getDefaultValue());
 }
 
+//==============================================================================
+// FX RACK chains. The device in each slot is kept in the state as "rk<bus>_<slot>" = type (absent = empty).
+void MeltdeckProcessor::rackSet (int b, int q, int type, bool resetKnobs)
+{
+    if (b < 0 || b >= rk::numBuses || q < 0 || q >= rk::numSlots) return;
+    type = type >= 0 && type < rk::numTypes ? type : -1;
+    if (type >= 0 && resetKnobs)
+    {
+        const auto& ti = rk::types[type];
+        for (int k = 0; k < rk::numKnobs; ++k) setRackParam (b, q, ("k" + juce::String (k + 1)).toRawUTF8(), ti.def[k]);
+        setRackParam (b, q, "mix", ti.mix);
+        setRackParam (b, q, "on", 1.f);
+    }
+    rack.set (b, q, type);
+    const juce::Identifier key ("rk" + juce::String (b) + "_" + juce::String (q));
+    if (type >= 0) apvts.state.setProperty (key, type, nullptr); else apvts.state.removeProperty (key, nullptr);
+}
+
+void MeltdeckProcessor::rackMove (int b, int from, int to)
+{
+    if (b < 0 || b >= rk::numBuses || from == to || from < 0 || to < 0 || from >= rk::numSlots || to >= rk::numSlots) return;
+    // the slot parameters follow their devices: read every slot's values, rotate them like the slots, write them back
+    const char* names[] { "on", "mix", "k1", "k2", "k3", "k4" };
+    std::array<std::array<float, 6>, rk::numSlots> v {};
+    std::array<int, rk::numSlots> t {};
+    for (int q = 0; q < rk::numSlots; ++q) { for (int i = 0; i < 6; ++i) v[(size_t) q][(size_t) i] = rackParam (b, q, names[i]); t[(size_t) q] = rack.typeAt (b, q); }
+    auto rot = [&] (auto& a) { if (from < to) std::rotate (a.begin() + from, a.begin() + from + 1, a.begin() + to + 1); else std::rotate (a.begin() + to, a.begin() + from, a.begin() + from + 1); };
+    rot (v); rot (t);
+    rack.move (b, from, to);
+    for (int q = 0; q < rk::numSlots; ++q)
+    {
+        for (int i = 0; i < 6; ++i) setRackParam (b, q, names[i], v[(size_t) q][(size_t) i]);
+        const juce::Identifier key ("rk" + juce::String (b) + "_" + juce::String (q));
+        if (t[(size_t) q] >= 0) apvts.state.setProperty (key, t[(size_t) q], nullptr); else apvts.state.removeProperty (key, nullptr);
+    }
+}
+
+void MeltdeckProcessor::rackCopyBus (int from, int to)
+{
+    if (from == to || from < 0 || to < 0 || from >= rk::numBuses || to >= rk::numBuses) return;
+    const char* names[] { "on", "mix", "k1", "k2", "k3", "k4" };
+    for (int q = 0; q < rk::numSlots; ++q)
+    {
+        const int t = rack.typeAt (from, q);
+        if (t != rack.typeAt (to, q)) rackSet (to, q, t, false);
+        for (auto* nm : names) setRackParam (to, q, nm, rackParam (from, q, nm));
+    }
+}
+
+void MeltdeckProcessor::rackClear (int b)
+{
+    for (int q = 0; q < rk::numSlots; ++q) rackSet (b, q, -1);
+}
+
+void MeltdeckProcessor::rackSyncFromState()
+{
+    for (int b = 0; b < rk::numBuses; ++b)
+        for (int q = 0; q < rk::numSlots; ++q)
+        {
+            const juce::Identifier key ("rk" + juce::String (b) + "_" + juce::String (q));
+            const int t = apvts.state.hasProperty (key) ? (int) apvts.state.getProperty (key) : -1;
+            if (t != rack.typeAt (b, q)) rack.set (b, q, t >= 0 && t < rk::numTypes ? t : -1);
+        }
+}
+
 void MeltdeckProcessor::newSession()
 {
     autosave (true);
@@ -2384,6 +2454,7 @@ void MeltdeckProcessor::newSession()
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
             rp->setValueNotifyingHost (rp->getDefaultValue());
     for (auto& m : fxSeqMask) m.store (0);
+    for (int b = 0; b < rk::numBuses; ++b) rackClear (b);
     autosaveFile = juce::File();   // the next autosave starts a new session file
     lastSavedHash.clear();
 }

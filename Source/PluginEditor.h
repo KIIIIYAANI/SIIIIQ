@@ -73,6 +73,7 @@ public:
     bool isToggle() const { return button != nullptr; }
     juce::TextButton* getButton() { return button.get(); }
     juce::ComboBox* getCombo() { return combo.get(); }
+    Knob* getKnob() { return slider.get(); }
     void setLabelVisible (bool v) { label.setVisible (v); resized(); }
     void setLabelSize (float px) { if (std::abs (px - labelPx) < 0.01f) return; labelPx = px; label.setFont (bold (px)); resized(); }
 
@@ -627,7 +628,15 @@ public:
     void itemDropped (const SourceDetails& d) override;
     void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
     void itemDragExit (const SourceDetails&) override { dropHover = false; repaint(); }
-    static constexpr int headH = 64, rowH = 20;
+    static constexpr int headH = 64, bodyH = 300;   // the rows' area (both rank pages share it)
+    // two rank pages: 0 = SUB BASS .. CYMBAL (the drums and bass), 1 = MELODY .. BREAK. Swipe up / down to switch
+    static constexpr int pageSplit = 9;
+    int rowPage() const { return rowPg; }
+    void setRowPage (int pg);
+    int pageR0() const { return rowPg == 0 ? 0 : pageSplit; }
+    int pageR1() const { return rowPg == 0 ? pageSplit : bd::numRows; }
+    bool onPage (int r) const { return r >= pageR0() && r < pageR1(); }
+    int rowAt (float y) const;   // the rank under y on this page (-1 = none)
     // set by the editor: true while the laptop KEYS play the decks (then plain letter hotkeys need Shift)
     static inline std::function<bool()> laptopKeysOn;
 private:
@@ -641,7 +650,11 @@ private:
     bool follow = true;
     struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, sw, dk, m, s, drag; };
     Cols cols() const;
-    juce::Rectangle<float> rowRect (int r) const { return { 0.f, (float) (headH + r * rowH), (float) getWidth(), (float) rowH }; }
+    int rowPg = 0, rowH = 20;   // rowH: set in resized() from the page's rank count (evenly spaced)
+    float swipeAcc = 0.f; juce::uint32 swipeAt = 0, swipeLast = 0;
+    juce::TextButton pageBtns[2];
+    juce::Rectangle<float> rowRect (int r) const
+    { return onPage (r) ? juce::Rectangle<float> { 0.f, (float) headH + (r - pageR0()) * rowH, (float) getWidth(), (float) rowH } : juce::Rectangle<float> { 0.f, -10000.f, (float) getWidth(), (float) rowH }; }
     juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }
     juce::Rectangle<float> padRect (int pad) const;
 public:
@@ -887,6 +900,9 @@ private:
     juce::TextButton seqTabs[bd::numPats];
     bool cardSeq = false;
     void applyCardMode();
+public:
+    void syncCardMode();   // the card mode changed elsewhere (the MiniDeck)
+private:
     juce::OwnedArray<ParamControl> stemKnobs, stemMutes;
     juce::String stemWhy { "-" };
     juce::Rectangle<int> deckStripe;
@@ -1019,6 +1035,78 @@ private:
     int dragLine = -1;
 };
 
+// While the FX RACK is open, each deck shrinks to this: its art, its scope, and under the scope the kit's 4 SEQUENCE
+// tabs or the 8 HOT CUES (the key at the right switches; same setting as the compact card). Click the art: that deck opens.
+class MiniDeck : public juce::Component
+{
+public:
+    MiniDeck (MeltdeckProcessor&, int deck, const SkinState&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void tick();
+    void syncMode();
+    std::function<void (int)> onOpen;
+private:
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::Colour col;
+    ArtView art;
+    Scope scope;
+    juce::OwnedArray<CuePad> cues;
+    juce::TextButton seqTabs[bd::numPats], modeBtn;
+    bool seqMode = false;
+};
+
+// FX RACK: build an effect chain for MAIN (the master bus) or for each deck. Left: the chain (drag to reorder,
+// click the lamp for on / off, x to take a device out). Right: each device's knobs, in chain order.
+class RackDrawer : public juce::Component
+{
+public:
+    RackDrawer (MeltdeckProcessor&, const SkinState&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void tick();
+    void setBus (int b);
+    int getBus() const { return bus; }
+    std::function<void()> onClose;
+    void addDevice (int type);   // (public for the tests)
+    // one device: name block, on key, its 4 knobs (named for the device) and MIX
+    struct Row : public juce::Component
+    {
+        Row (MeltdeckProcessor&, int bus, int slot, int type);
+        void paint (juce::Graphics&) override;
+        void paintOverChildren (juce::Graphics&) override;
+        void resized() override;
+        MeltdeckProcessor& proc;
+        int bus, slot, type;
+        juce::OwnedArray<ParamControl> knobs;   // k1..k4 (the used ones), MIX
+        std::unique_ptr<ParamControl> onBtn;
+        juce::TextButton removeBtn { "x" };
+        float lvl = 0.f;
+    };
+private:
+    void rebuild();
+    juce::Rectangle<float> listItem (int i) const;   // chain list entry i (in chain order)
+    std::vector<int> chain() const;                  // the used slots, in order
+    MeltdeckProcessor& proc;
+    const SkinState& skin;
+    int bus = 0;
+    juce::TextButton busTabs[rk::numBuses], addBtn { "+ FX" }, copyBtn { "COPY TO" }, clearBtn { "CLEAR" }, closeBtn { "CLOSE" };
+    juce::Viewport view;
+    juce::Component holder;
+    juce::OwnedArray<Row> rows;
+    juce::String builtSig;
+    juce::Rectangle<int> listArea;
+    int dragFrom = -1, dragTo = -1;
+    float dragY = 0.f;
+public:
+    static constexpr int rowH = 92, listW = 210;
+};
+
 class TopPlate : public Plate, public juce::SettableTooltipClient
 {
 public:
@@ -1083,6 +1171,19 @@ private:
     std::unique_ptr<juce::VBlankAttachment> stackVb;
     void stackAnimStep();
     juce::Rectangle<int> deckArea;
+    // FX RACK drawer: slides up over the decks (they shrink to MiniDecks across the top) and the FX row
+    std::unique_ptr<ui::RackDrawer> rackDrawer;
+    juce::OwnedArray<ui::MiniDeck> minis;
+    juce::TextButton rackBtn { "FX RACK" };
+    bool rackOpen = false;
+    float rackT = 0.f;                     // 0 = closed .. 1 = open (eased in the timer)
+    juce::Rectangle<int> rackFull, miniRow;
+    void layoutRack();
+public:
+    void setRackOpen (bool open);
+    bool isRackOpen() const { return rackOpen; }
+    ui::RackDrawer* getRackDrawer() { return rackDrawer.get(); }
+private:
     void applyBoardTransform();
     std::unique_ptr<juce::DocumentWindow> bankWin;
 public:

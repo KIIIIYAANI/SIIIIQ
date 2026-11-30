@@ -8,6 +8,7 @@
 #include "StemSeparator.h"
 #include "Breakdown.h"
 #include "SystemAudio.h"
+#include "Rack.h"
 
 class MeltdeckProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -199,6 +200,16 @@ public:
     void restoreLastRecordings();
     juce::File lastTakeFile (int stream) const;      // 0 = master, 1..4 = deck (from the last TAKE), or {}
     fx::Multiband squash;
+    // FX RACK chains (bus 0 = MAIN, 1..4 = decks). Message thread only for these calls.
+    rk::Rack rack;
+    void rackSet (int bus, int slot, int type, bool resetKnobs = true);   // type -1 = take the device out
+    void rackMove (int bus, int from, int to);                            // the knobs move with the device
+    void rackCopyBus (int from, int to);                                  // the whole chain, with its settings
+    void rackClear (int bus);
+    void rackSyncFromState();                                             // build the devices the state lists
+    float rackParam (int bus, int slot, const char* what) const { return apvts.getRawParameterValue (rk::id (bus, slot, what))->load(); }
+    void setRackParam (int bus, int slot, const char* what, float v)
+    { if (auto* prm = apvts.getParameter (rk::id (bus, slot, what))) prm->setValueNotifyingHost (prm->convertTo0to1 (v)); }
     int routeOf (int deck) const;                    // -1 = master, else destination deck (cycles fall back to master)
 
 private:

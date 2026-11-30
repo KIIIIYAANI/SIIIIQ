@@ -302,6 +302,17 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     fl ("mb_x2", "Squash Mid/High", 1000.f, 10000.f, 3000.f, 3000.f);
     ch ("keysLeft",  "Keyboard Left Pads",  keyDecks, 0);
     ch ("keysRight", "Keyboard Right Pads", keyDecks, 1);
+    // FX RACK chains (see Rack.h): 5 buses (MAIN, Deck 1-4) x 8 slots; each slot: on, mix and 4 knobs (0..1, the device
+    // maps them). The device in each slot is session state, not a parameter.
+    for (int b = 0; b < 5; ++b)
+        for (int q = 0; q < 8; ++q)
+        {
+            const String pre = "rk" + String (b) + "_" + String (q) + "_";
+            const String nm = (b == 0 ? String ("Rack Main") : "Rack Deck " + String (b)) + " Slot " + String (q + 1);
+            bl (pre + "on", nm + " On", true);
+            fl (pre + "mix", nm + " Mix", 0.f, 1.f, 1.f);
+            for (int k = 1; k <= 4; ++k) fl (pre + "k" + String (k), nm + " Knob " + String (k), 0.f, 1.f, 0.5f);
+        }
 
     return l;
 }
