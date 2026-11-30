@@ -1528,6 +1528,32 @@ int main (int argc, char** argv)
             check (ok && sb.getNumChannels() == 2 && std::abs (sb.getNumSamples() - (int) std::ceil (kb->rows[r0][0].len)) <= 1
                        && std::abs (sb.getSample (0, sb.getNumSamples() - 1)) < 1.0e-4f, "slice bank renders a slice (cut length, faded end)");
             check (! bd::renderSlice (*kb, r0, 999, true, sb), "slice bank refuses a slice that isn't there");
+            {
+                // SLICE START: move a slice's start 10 ms later; the end stays; the session re-applies it; back to the cut
+                const auto h0 = kb->rows[r0][0];
+                const double d10 = 0.01 * kb->src->sampleRate;
+                check (proc.setSliceStart (0, r0, 0, h0.start + d10), "slice start moves");
+                auto k2 = kit.getKitForGui();
+                const auto& h1 = k2->rows[r0][0];
+                check (std::abs (h1.start - (h0.start + d10)) < 1.0 && std::abs ((h1.start + h1.len) - (h0.start + h0.len)) < 1.0
+                           && std::abs (h1.cutStart - h0.start) < 1.0, "slice start: later start, same end, the cut is remembered");
+                bd::KitData fresh = *kb;   // as a new breakdown of the same file
+                proc.applySliceEdits (0, fresh);
+                check (std::abs (fresh.rows[r0][0].start - h1.start) < 1.0, "slice start comes back with the session");
+                proc.setSliceStart (0, r0, 0, -1.0);
+                auto k3 = kit.getKitForGui();
+                check (std::abs (k3->rows[r0][0].start - h0.start) < 1.0 && k3->rows[r0][0].cutStart < 0.0
+                           && proc.apvts.state.getProperty (proc.sliceEditsKey (0)).toString().isEmpty(), "slice start: back to the cut");
+                kb = k3;
+                proc.setSliceStart (0, r0, 0, h0.start + d10 * 0.6);
+                ui::SliceStartPanel sp (proc, 0, r0, 0, juce::Colours::orange, nullptr);
+                sp.resized();
+                auto img = sp.createComponentSnapshot (sp.getLocalBounds(), true, 2.f);
+                juce::File spng (png.getSiblingFile ("slice_start.png"));
+                spng.deleteFile();
+                if (auto os = spng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img, *os); }
+                proc.setSliceStart (0, r0, 0, -1.0);
+            }
             auto bf = proc.sliceBankFile (0, r0, 0, false), ff = proc.sliceBankFile (0, r0, 0, true);
             check (bf.getParentDirectory().getFileName() == proc.bankSongName (0) && bf.getParentDirectory().getParentDirectory().getFileName() == bd::rowTitle (r0)
                        && bf.getFileName().startsWith (proc.bankSongName (0) + " - " + bd::rowTitle (r0) + " 01")

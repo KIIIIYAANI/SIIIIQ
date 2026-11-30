@@ -2321,6 +2321,152 @@ void KitPage::showDuckShape (int r)
     juce::CallOutBox::launchAsynchronously (std::move (panel), area, nullptr);
 }
 
+//==============================================================================
+SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juce::Colour c, std::function<void()> hr)
+    : proc (p), deck (d), row (r), hit (h), col (c), hear (std::move (hr))
+{
+    setSize (560, 196);
+    for (auto* b : { &b10L, &b1L, &b1R, &b10R, &snapBtn, &hearBtn, &resetBtn }) addAndMakeVisible (b);
+    auto ms = [this] (double m) { if (auto* x = hitNow()) { auto k = proc.getKit (deck).getKitForGui(); moveTo (x->start + m * 0.001 * k->src->sampleRate, true); } };
+    b10L.onClick = [ms] { ms (-10.0); };
+    b1L.onClick = [ms] { ms (-1.0); };
+    b1R.onClick = [ms] { ms (1.0); };
+    b10R.onClick = [ms] { ms (10.0); };
+    hearBtn.onClick = [this] { if (hear) hear(); };
+    resetBtn.onClick = [this] { proc.setSliceStart (deck, row, hit, -1.0); centre(); if (hear) hear(); repaint(); };
+    snapBtn.setTooltip ("Move the start to the nearest hit (attack) in the track");
+    snapBtn.onClick = [this]
+    {
+        auto k = proc.getKit (deck).getKitForGui();
+        if (auto* x = hitNow(); x != nullptr && k != nullptr)
+            if (const double o = k->src->nearestOnset (x->start); o > -1.0e17) moveTo (o, true);
+    };
+    centre();
+}
+
+const bd::Hit* SliceStartPanel::hitNow() const
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    if (k == nullptr || hit >= (int) k->rows[row].size()) return nullptr;
+    return &k->rows[row][(size_t) hit];   // (the kit is kept alive by the player while this panel is open)
+}
+
+void SliceStartPanel::centre()
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    auto* x = hitNow();
+    if (k == nullptr || x == nullptr) return;
+    const double sr = k->src->sampleRate;
+    vLen = juce::jlimit (0.06 * sr, 2.0 * sr, juce::jmax (0.25 * sr, x->len * 0.6));
+    v0 = x->start - vLen * 0.3;
+}
+
+double SliceStartPanel::xToPos (float x) const { auto v = view(); return v0 + (x - v.getX()) / v.getWidth() * vLen; }
+float SliceStartPanel::posToX (double p) const { auto v = view(); return v.getX() + (float) ((p - v0) / vLen) * v.getWidth(); }
+
+void SliceStartPanel::moveTo (double pos, bool hearIt)
+{
+    proc.setSliceStart (deck, row, hit, pos);
+    if (hearIt && hear) hear();
+    repaint();
+}
+
+void SliceStartPanel::resized()
+{
+    auto r = getLocalBounds().reduced (10).removeFromBottom (26);
+    for (auto* b : { &b10L, &b1L, &b1R, &b10R }) b->setBounds (r.removeFromLeft (56).reduced (2, 0));
+    r.removeFromLeft (8);
+    snapBtn.setBounds (r.removeFromLeft (100).reduced (2, 0));
+    hearBtn.setBounds (r.removeFromLeft (60).reduced (2, 0));
+    resetBtn.setBounds (r.reduced (2, 0));
+}
+
+void SliceStartPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (ck::slateLo);
+    auto k = proc.getKit (deck).getKitForGui();
+    auto* x = hitNow();
+    g.setFont (ck::mono (11.f));
+    g.setColour (ck::paper);
+    if (k == nullptr || x == nullptr) { g.drawText ("No slice", getLocalBounds(), juce::Justification::centred); return; }
+    const double sr = k->src->sampleRate;
+    const double cut = x->cutStart >= 0.0 ? x->cutStart : x->start;
+    const double dms = (x->start - cut) / sr * 1000.0;
+    g.drawText (juce::String ("SLICE START  ") + bd::rowNames[row] + " / " + x->name, 10, 6, 330, 16, juce::Justification::centredLeft);
+    g.setColour (std::abs (dms) < 0.05 ? ck::stencil : ck::phos);
+    g.drawText (std::abs (dms) < 0.05 ? juce::String ("AS CUT") : (dms > 0 ? "+" : "") + juce::String (dms, 1) + " ms FROM THE CUT", getWidth() - 230, 6, 220, 16,
+                juce::Justification::centredRight);
+    auto v = view();
+    g.setColour (ck::screen); g.fillRoundedRectangle (v, 3.f);
+    // the sound (min / max per pixel column), the slice part lit
+    const auto& buf = k->bufferFor (row);
+    const int n = buf.getNumSamples(), nc = buf.getNumChannels();
+    const float mid = v.getCentreY(), hh = v.getHeight() * 0.46f;
+    for (int px = 0; px < (int) v.getWidth(); ++px)
+    {
+        const double a = v0 + vLen * px / v.getWidth(), b = v0 + vLen * (px + 1) / v.getWidth();
+        const int i0 = juce::jlimit (0, n, (int) a), i1 = juce::jlimit (0, n, juce::jmax ((int) a + 1, (int) b));
+        if (i1 <= i0) continue;
+        float lo = 0.f, hi = 0.f;
+        const int step = juce::jmax (1, (i1 - i0) / 64);
+        for (int c = 0; c < juce::jmin (2, nc); ++c)
+            for (int i = i0; i < i1; i += step) { const float s = buf.getSample (c, i); lo = juce::jmin (lo, s); hi = juce::jmax (hi, s); }
+        const bool in = a >= x->start && a < x->start + x->len;
+        g.setColour (in ? col : ck::stencil.withAlpha (0.35f));
+        g.drawVerticalLine ((int) v.getX() + px, mid - hi * hh, mid - lo * hh + 1.f);
+    }
+    // the cut (dim, dashed), the slice end, the start (lit, with a handle)
+    auto line = [&] (double p, juce::Colour c, float w, bool dash)
+    {
+        const float lx = posToX (p);
+        if (lx < v.getX() || lx > v.getRight()) return;
+        g.setColour (c);
+        if (dash) { const float d[] { 3.f, 3.f }; g.drawDashedLine ({ lx, v.getY(), lx, v.getBottom() }, d, 2, w); }
+        else g.fillRect (lx - w * 0.5f, v.getY(), w, v.getHeight());
+    };
+    if (x->cutStart >= 0.0) line (cut, ck::stencil.withAlpha (0.7f), 1.f, true);
+    line (x->start + x->len, ck::stencil.withAlpha (0.5f), 1.f, false);
+    line (x->start, ck::lime, 2.f, false);
+    if (const float sx = posToX (x->start); sx >= v.getX() && sx <= v.getRight())
+    {
+        juce::Path t; t.addTriangle (sx - 6.f, v.getY(), sx + 6.f, v.getY(), sx, v.getY() + 8.f);
+        g.setColour (ck::lime); g.fillPath (t);
+    }
+    g.setColour (ck::stencil.withAlpha (0.8f)); g.setFont (ck::mono (8.5f));
+    g.drawText ("drag the lit line  /  wheel = zoom  (" + juce::String (juce::roundToInt (vLen / sr * 1000.0)) + " ms on screen)", v.reduced (4.f, 2.f), juce::Justification::bottomLeft);
+}
+
+void SliceStartPanel::mouseDown (const juce::MouseEvent& e)
+{
+    if (! view().contains (e.position)) return;
+    dragging = true;
+    moveTo (xToPos (e.position.x), false);
+}
+
+void SliceStartPanel::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! dragging) return;
+    auto v = view();
+    moveTo (xToPos (juce::jlimit (v.getX(), v.getRight(), e.position.x)), false);
+}
+
+void SliceStartPanel::mouseUp (const juce::MouseEvent&)
+{
+    if (dragging && hear) hear();   // hear where it starts now
+    dragging = false;
+}
+
+void SliceStartPanel::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    if (k == nullptr) return;
+    const double sr = k->src->sampleRate, at = xToPos (e.position.x);
+    const double nl = juce::jlimit (0.01 * sr, 8.0 * sr, vLen * (w.deltaY > 0 ? 0.8 : 1.25));
+    v0 = at - (at - v0) * nl / vLen;
+    vLen = nl;
+    repaint();
+}
+
 void KitPage::refreshBankMarks (bool force)
 {
     auto k = proc.getKit (deck).getKitForGui();
@@ -2353,6 +2499,8 @@ void KitPage::sliceMenu (int r)
     const auto hitNm = k->rows[r][(size_t) h].name;
     const bool inBank = bankMarks.count (r * 100 + h) > 0, isFav = favMarks.count (r * 100 + h) > 0;
     juce::PopupMenu m;
+    m.addItem (8, "Move the start of " + hitNm + "...");
+    m.addSeparator();
     m.addSectionHeader ("SLICE BANK  " + bd::rowTitle (r) + " / " + proc.bankSongName (deck));
     m.addItem (1, inBank ? "Save " + hitNm + " to the bank again" : "Save " + hitNm + " to the bank");
     m.addItem (2, isFav ? "Remove " + hitNm + " from favourites" : "Save " + hitNm + " as a favourite");
@@ -2371,6 +2519,16 @@ void KitPage::sliceMenu (int r)
                          auto& pr = safe->proc;
                          const int d = safe->deck;
                          auto say = [&] (const juce::String& t) { safe->note = t; safe->noteUntil = juce::Time::getMillisecondCounter() + 4000; };
+                         if (res == 8)
+                         {
+                             auto* kp = safe.getComponent();
+                             auto panel = std::make_unique<SliceStartPanel> (pr, d, r, h, kitRowCol[r],
+                                 [kp, d, r, h] { if (kp != nullptr) kp->proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, d, r * 256 + h); });
+                             auto c2 = kp->cols();
+                             auto area = kp->localAreaToGlobal (juce::Rectangle<float> (c2.hitName, kp->rowRect (r).getY(), c2.hitR - c2.hitName, (float) rowH).toNearestInt());
+                             juce::CallOutBox::launchAsynchronously (std::move (panel), area, nullptr);
+                             return;
+                         }
                          if (res == 1 || (res == 2 && ! isFav))
                          {
                              auto f = pr.saveSliceToBank (d, r, h, res == 2);

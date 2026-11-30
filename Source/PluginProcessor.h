@@ -144,6 +144,11 @@ public:
     juce::File sliceBankFile (int deck, int row, int hit, bool favourite) const;   // where it goes (not written)
     juce::File saveSliceToBank (int deck, int row, int hit, bool favourite);       // writes it; empty File = failed
     int saveRankToBank (int deck, int row);                                        // every slice of the rank; returns how many
+    // SLICE START: move where a slice starts (its end stays). Message thread: the kit is copied, changed and swapped in.
+    // Kept with the session (re-applied after the track is broken down again). pos -1 = back to the cut.
+    bool setSliceStart (int deck, int row, int hit, double pos);
+    juce::String sliceEditsKey (int deck) const { return "sliceEdits" + juce::String (deck); }
+    void applySliceEdits (int deck, bd::KitData& k) const;   // from the session, onto a fresh breakdown
 
     // ---- Sessions (message thread): every run autosaves to its own file in the Sessions folder ----
     static juce::File sessionsFolder();

@@ -2002,6 +2002,7 @@ void MeltdeckProcessor::breakDown (int deck)
             const bool sameFile = k.sourceFile == s->file.getFullPathName() && k.getKitForGui() != nullptr;
             bool anyPattern = false;
             for (int q = 0; q < bd::numPats && ! anyPattern; ++q) anyPattern = k.patternHasNotes (q);
+            if (result != nullptr) applySliceEdits (deck, *result);   // moved slice starts, kept with the session
             k.setKit (result, sameFile || (restoredKitFile[deck] == s->file.getFullPathName() && anyPattern));
             restoredKitFile[deck].clear();
             k.sourceFile = s->file.getFullPathName();
@@ -2032,6 +2033,49 @@ juce::File MeltdeckProcessor::renderKitToFile (int deck, int rowMask, const juce
         }
     }
     return f;
+}
+
+bool MeltdeckProcessor::setSliceStart (int deck, int row, int hit, double pos)
+{
+    auto& kp = kits[(size_t) deck];
+    auto k = kp.getKitForGui();
+    if (k == nullptr || row < 0 || row >= bd::numRows || hit < 0 || hit >= (int) k->rows[row].size()) return false;
+    auto nk = std::make_shared<bd::KitData> (*k);   // the audio keeps the old one until the swap
+    auto& h = nk->rows[row][(size_t) hit];
+    const double end = h.start + h.len;
+    const double cut = h.cutStart >= 0.0 ? h.cutStart : h.start;
+    const double minLen = 0.005 * nk->src->sampleRate;
+    if (pos < 0.0) pos = cut;
+    pos = juce::jlimit (0.0, juce::jmax (0.0, end - minLen), pos);
+    h.len = end - pos;
+    h.start = pos;
+    h.cutStart = std::abs (pos - cut) < 0.5 ? -1.0 : cut;
+    kp.setKit (nk, true);
+    // the session keeps it: "row:hit:cut:start" items for this file
+    juce::StringArray items;
+    for (int r = 0; r < bd::numRows; ++r)
+        for (int i = 0; i < (int) nk->rows[r].size(); ++i)
+            if (const auto& x = nk->rows[r][(size_t) i]; x.cutStart >= 0.0)
+                items.add (juce::String (r) + ":" + juce::String (i) + ":" + juce::String (x.cutStart, 1) + ":" + juce::String (x.start, 1));
+    apvts.state.setProperty (sliceEditsKey (deck), items.isEmpty() ? juce::String() : nk->src->file.getFullPathName() + "|" + items.joinIntoString (";"), nullptr);
+    return true;
+}
+
+void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
+{
+    const auto v = apvts.state.getProperty (sliceEditsKey (deck)).toString();
+    if (v.isEmpty() || k.src == nullptr || v.upToFirstOccurrenceOf ("|", false, false) != k.src->file.getFullPathName()) return;
+    for (auto& it : juce::StringArray::fromTokens (v.fromFirstOccurrenceOf ("|", false, false), ";", {}))
+    {
+        auto f = juce::StringArray::fromTokens (it, ":", {});
+        if (f.size() < 4) continue;
+        const int r = f[0].getIntValue(), i = f[1].getIntValue();
+        if (r < 0 || r >= bd::numRows || i < 0 || i >= (int) k.rows[r].size()) continue;
+        auto& h = k.rows[r][(size_t) i];
+        if (std::abs (h.start - f[2].getDoubleValue()) > 1.0) continue;   // a different breakdown (RESCAN, new grid): skip it
+        const double end = h.start + h.len, pos = juce::jlimit (0.0, end - 16.0, f[3].getDoubleValue());
+        h.cutStart = h.start; h.len = end - pos; h.start = pos;
+    }
 }
 
 juce::File MeltdeckProcessor::getSliceBankFolder() const

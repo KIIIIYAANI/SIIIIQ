@@ -151,6 +151,15 @@ SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yello
 
 **Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse).
 
+**Slice start**
+
+Right-click a rank name or its slice name and pick **Move the start of ...**. A panel shows the sound around the slice.
+
+- Drag the lit line to move where the slice starts. The end of the slice stays where it is. The dim dashed line is where the analysis cut it.
+- **< 10ms**, **< 1ms**, **1ms >**, **10ms >**: small moves. **SNAP TO HIT**: to the nearest attack in the track. **HEAR**: play the slice. **BACK TO CUT**: undo the move.
+- The mouse wheel zooms in and out. The top right shows how far the start is from the cut.
+- The moved start is saved with the session, and it is used everywhere: the steps, the pads and the slice bank.
+
 **Slice bank**
 
 Right-click a rank name or its slice name to open the slice bank menu.

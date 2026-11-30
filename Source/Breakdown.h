@@ -67,6 +67,7 @@ struct Hit
     double start = 0.0, len = 0.0;   // source samples
     float level = 0.f, hz = 0.f;
     juce::String name;
+    double cutStart = -1.0;          // SLICE START edit: where the analysis cut it (-1 = not moved); the end stays put
 };
 
 struct KitData

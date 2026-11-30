@@ -271,6 +271,34 @@ private:
     juce::OwnedArray<juce::Slider> sliders;
 };
 
+// SLICE START: a close view of one slice's sound. Drag the lit line (or use the nudge keys) to move where the slice
+// starts; its end stays. The dim line is where the analysis cut it. Mouse wheel zooms.
+class SliceStartPanel : public juce::Component
+{
+public:
+    SliceStartPanel (MeltdeckProcessor&, int deck, int row, int hit, juce::Colour, std::function<void()> hear);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+private:
+    const bd::Hit* hitNow() const;
+    juce::Rectangle<float> view() const { return { 10.f, 30.f, (float) getWidth() - 20.f, 120.f }; }
+    double xToPos (float x) const;
+    float posToX (double p) const;
+    void moveTo (double pos, bool hearIt);
+    void centre();
+    MeltdeckProcessor& proc;
+    int deck, row, hit;
+    juce::Colour col;
+    std::function<void()> hear;
+    double v0 = 0.0, vLen = 1.0;   // the view (source samples)
+    bool dragging = false;
+    juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" }, resetBtn { "BACK TO CUT" };
+};
+
 // Top bar: a labelled frame around a group of controls (does not take clicks)
 class GroupBox : public juce::Component
 {
