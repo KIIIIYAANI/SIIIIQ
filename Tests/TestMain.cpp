@@ -69,6 +69,25 @@ int main (int argc, char** argv)
     testHome.deleteRecursively();
     setenv ("SIIQ_HOME", testHome.getFullPathName().toRawUTF8(), 1);
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc >= 3 && juce::String (argv[1]) == "loadsession")
+    {
+        // does a session file load? (works on a copy; prints what each deck holds)
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (44100.0, 512);
+        const juce::File src (juce::String::fromUTF8 (argv[2]));
+        auto cp = testHome.getChildFile ("probe.siiq");
+        testHome.createDirectory();
+        src.copyFileTo (cp);
+        const bool ok = proc.loadSession (cp);
+        std::cout << "loadSession: " << (ok ? "OK" : "FAILED") << "\n";
+        for (int i = 0; i < 60; ++i) { rms (proc, 2); pump (50); }
+        for (int d = 0; d < Params::numDecks; ++d)
+        {
+            auto s = proc.getDeck (d).getSampleForGui();
+            std::cout << "deck " << d + 1 << ": " << (s != nullptr ? s->file.getFullPathName().toStdString() : std::string ("(empty)")) << "\n";
+        }
+        return ok ? 0 : 1;
+    }
     if (argc >= 3 && juce::String (argv[1]) == "beatfit")
     {
         // How well does the detected grid sit on a real track? Offset of the attacks nearest each grid beat, per 20 s.

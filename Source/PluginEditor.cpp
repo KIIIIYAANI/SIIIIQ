@@ -8026,6 +8026,17 @@ void MeltdeckEditor::timerCallback()
     if (now - lastAutosave > 5.0)
     {
         lastAutosave = now;
+        if (static bool openedAsked = false; ! openedAsked)
+        {
+            // SIIQ_OPEN_SESSION: start with this session (e.g. open --env SIIQ_OPEN_SESSION=<file> the app)
+            openedAsked = true;
+            if (const auto t = juce::SystemStats::getEnvironmentVariable ("SIIQ_OPEN_SESSION", {}); t.isNotEmpty())
+                if (const juce::File f (t); f.existsAsFile())
+                {
+                    proc.crashedLastRun = false;
+                    status.setText (proc.loadSession (f) ? "Opened " + f.getFileNameWithoutExtension() : juce::String ("Couldn't read that session"), juce::dontSendNotification);
+                }
+        }
         if (proc.crashedLastRun)
         {
             // first, before this run writes anything: find the last run's newest autosave
