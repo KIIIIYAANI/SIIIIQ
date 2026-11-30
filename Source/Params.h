@@ -226,6 +226,12 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         ch (d (i, "lkDuck"), p + "Loop / Kit Duck", juce::StringArray { "Off", "Loop under Kit", "Kit under Loop" }, 0);
         fl (d (i, "lkDuckAmt"), p + "Loop / Kit Duck Amount", 0.f, 1.f, 0.6f);
         bl (d (i, "kitFx"), p + "FX Rack On Kit", true);
+        // FX M / S: which part of the stereo goes through the deck's FX, for the loop and the kit on their own.
+        // Mid = L + R (the centre), Side = L - R (the width). The part switched off skips the FX (it stays dry)
+        bl (d (i, "loopFxM"), p + "FX On Loop Mid", true);
+        bl (d (i, "loopFxS"), p + "FX On Loop Side", true);
+        bl (d (i, "kitFxM"), p + "FX On Kit Mid", true);
+        bl (d (i, "kitFxS"), p + "FX On Kit Side", true);
         fl (d (i, "duck"), p + "Duck Under Target", 0.f, 1.f, 0.6f);
         // duck SHAPE (the cable duck and the LOOP / KIT duck): attack, hold, release (ms) and knee (dB)
         fl (d (i, "dkAtk"),  p + "Duck Attack",  0.5f, 100.f, 4.f, 10.f);

@@ -272,7 +272,7 @@ static juce::String describeParam (const juce::String& id, const juce::String& n
         { "tdDepth", "Time distort depth: how strong the tape stop / wobble / warp is." },
         { "loopVol", "Loop volume: the track's own level under the kit." }, { "kitVol", "Kit volume: the breakdown kit's level." },
         { "eqOut", "Track EQ output gain (after the 8 bands)." },
-        { "lkDuckAmt", "Loop / kit duck depth: how far the ducked part dips (pick which part in the DUCK box)." },
+        { "loopFxM", "FX on the loop's MID (the centre, L + R). Off: the centre of the loop skips the deck FX." }, { "loopFxS", "FX on the loop's SIDE (the width, L - R). Off: the sides of the loop skip the deck FX." }, { "kitFxM", "FX on the kit's MID (the centre, L + R). Off: the centre of the kit skips the deck FX." }, { "kitFxS", "FX on the kit's SIDE (the width, L - R). Off: the sides of the kit skip the deck FX." }, { "lkDuckAmt", "Loop / kit duck depth: how far the ducked part dips (pick which part in the DUCK box)." },
         { "duck", "How hard this deck dips under the deck its cable goes into." },
         { "sliceRange", "Slice range: how far from cue 1 the slices are taken." }, { "sliceGrid", "Slice space: how far apart the slices are." },
         { "slices", "Track cuts: how many slices for Slice By: Track." }, { "seqFill", "Scatter fill: how many steps DICE fills." },
@@ -4660,6 +4660,10 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
         addG (eqCtrls, Params::d (d, "eqOn"), "EQ On", col);
         addG (eqCtrls, Params::d (d, "loopFx"), "FX > Loop", ck::orange);
         addG (eqCtrls, Params::d (d, "kitFx"), "FX > Kit", ck::orange);
+        addG (msCtrls, Params::d (d, "loopFxM"), "Loop M", ck::orange);
+        addG (msCtrls, Params::d (d, "loopFxS"), "Loop S", ck::orange);
+        addG (msCtrls, Params::d (d, "kitFxM"), "Kit M", ck::orange);
+        addG (msCtrls, Params::d (d, "kitFxS"), "Kit S", ck::orange);
         addG (eqCtrls, Params::d (d, "lkDuck"), "Duck", col);
         addG (eqCtrls, Params::d (d, "eqOut"), "EQ Out", col);
         addG (eqCtrls, Params::d (d, "loopVol"), "Loop Vol", col);
@@ -5181,6 +5185,7 @@ void DeckStrip::setScreenMode (int m)
     for (int k = 0; k < 3; ++k) { scrTabs[k].setToggleState (k == m, juce::dontSendNotification); scrTabs[k].setVisible (open); }
     for (int k = 0; k < 2; ++k) { fxGroupTabs[k].setToggleState (k == fxGroup, juce::dontSendNotification); fxGroupTabs[k].setVisible (open && m == 2); }
     for (auto* c : eqCtrls) c->setVisible (open && m == 0);
+    for (auto* c : msCtrls) c->setVisible (open && m == 0);
     duckShapeBtn.setVisible (open && m == 0);
     mixKnobs[3]->setVisible (open && m == 0);   // FILTER sits with the EQ knobs
     for (auto* c : eqBandBtns) c->setVisible (open && m == 0);
@@ -5211,7 +5216,15 @@ void DeckStrip::layoutScreenControls()
         for (int k = 0; k < 3; ++k) place (eqCtrls[k], row.removeFromLeft (w4));
         duckShapeBtn.setBounds (row.removeFromRight (50).withSizeKeepingCentre (48, 24));
         place (eqCtrls[3], row);   // Duck (LOOP / KIT) + its SHAPE
-        r.removeFromTop (4);
+        r.removeFromTop (2);
+        {
+            // FX M / S: under FX > Loop and FX > Kit
+            auto ms = r.removeFromTop (26);
+            ms.removeFromLeft (w4);
+            const int hw = w4 / 2;
+            for (int k = 0; k < 4; ++k) msCtrls[k]->setBounds (ms.removeFromLeft (hw).withSizeKeepingCentre (hw - 2, 22));
+        }
+        r.removeFromTop (2);
         auto bands = r.removeFromTop (26);
         const int bw = bands.getWidth() / Params::numEqBands;
         for (auto* b : eqBandBtns) b->setBounds (bands.removeFromLeft (bw).reduced (2, 0));

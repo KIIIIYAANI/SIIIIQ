@@ -211,6 +211,7 @@ MeltdeckProcessor::MeltdeckProcessor()
         pKit[i] = dp ("kit"); pKitLen[i] = dp ("kitLen"); pKitTrack[i] = dp ("kitTrack"); pRoute[i] = dp ("route");
         pGainD[i] = dp ("gain"); pTrimD[i] = dp ("trim"); pPanD[i] = dp ("pan");
         pLoopVol[i] = dp ("loopVol"); pKitVol[i] = dp ("kitVol"); pLoopFx[i] = dp ("loopFx"); pKitFx[i] = dp ("kitFx");
+        pLoopFxM[i] = dp ("loopFxM"); pLoopFxS[i] = dp ("loopFxS"); pKitFxM[i] = dp ("kitFxM"); pKitFxS[i] = dp ("kitFxS");
         pEq[i][0] = dp ("eqOn"); pEq[i][1] = dp ("eqOut");
         for (int b = 0; b < Params::numEqBands; ++b)
         {
@@ -861,18 +862,26 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     {
         auto& db = deckBufs[(size_t) i];
         {
-            // FX > LOOP / FX > KIT: the part with its toggle off skips the deck's inserts (it is set aside, then added back)
+            // FX > LOOP / FX > KIT, and for each of them FX on MID / SIDE: the parts switched off skip the deck's inserts
+            // (set aside, then added back). Mid = (L + R) / 2, side = (L - R) / 2; L = mid + side, R = mid - side
             const bool fxLoop = pLoopFx[i]->load() > 0.5f, fxKit = pKitFx[i]->load() > 0.5f;
+            const float lM = fxLoop && pLoopFxM[i]->load() > 0.5f ? 1.f : 0.f, lS = fxLoop && pLoopFxS[i]->load() > 0.5f ? 1.f : 0.f;
+            const float kM = fxKit && pKitFxM[i]->load() > 0.5f ? 1.f : 0.f, kS = fxKit && pKitFxS[i]->load() > 0.5f ? 1.f : 0.f;
             fxByp.clear (0, n);
             auto& ko = kitOnly[(size_t) i];
-            for (int c = 0; c < 2; ++c)
             {
-                float* x = db.getWritePointer (c); float* b = fxByp.getWritePointer (c); const float* kk = ko.getReadPointer (c);
+                float* xl = db.getWritePointer (0); float* xr = db.getWritePointer (1);
+                float* bl = fxByp.getWritePointer (0); float* br = fxByp.getWritePointer (1);
+                const float* kl = ko.getReadPointer (0); const float* kr = ko.getReadPointer (1);
                 for (int k = 0; k < n; ++k)
                 {
-                    const float loopPart = x[k] - kk[k];
-                    b[k] = (fxLoop ? 0.f : loopPart) + (fxKit ? 0.f : kk[k]);
-                    x[k] = (fxLoop ? loopPart : 0.f) + (fxKit ? kk[k] : 0.f);
+                    const float pl = xl[k] - kl[k], pr = xr[k] - kr[k];           // the loop (track) part
+                    const float loM = 0.5f * (pl + pr), loS = 0.5f * (pl - pr);
+                    const float kiM = 0.5f * (kl[k] + kr[k]), kiS = 0.5f * (kl[k] - kr[k]);
+                    const float fM = loM * lM + kiM * kM, fS = loS * lS + kiS * kS;            // into the FX
+                    const float dM = loM * (1.f - lM) + kiM * (1.f - kM), dS = loS * (1.f - lS) + kiS * (1.f - kS);   // around them
+                    xl[k] = fM + fS; xr[k] = fM - fS;
+                    bl[k] = dM + dS; br[k] = dM - dS;
                 }
             }
             runFx (db, i + 1);

@@ -642,6 +642,34 @@ int main (int argc, char** argv)
         check (onDeck > 0.15, "gate targeted at deck 1 gates deck 1");
         check (otherDeck < 0.1, "gate targeted at deck 2 leaves deck 1 alone");
         check (both > 0.15, "a unit can target several decks at once");
+        {
+            // FX M / S: the gate on deck 1 only. A part switched off skips the gate: its level stays as it is ungated
+            auto msLevels = [&] (double& mid, double& side)
+            {
+                juce::AudioBuffer<float> bb (2, 512); juce::MidiBuffer mm; mid = side = 0.0;
+                for (int k = 0; k < 1700; ++k)   // ~20 s: the 40 s clip loops, so each pass hears about the same music
+                {
+                    bb.clear(); proc.processBlock (bb, mm);
+                    for (int i = 0; i < 512; ++i) { const double l = bb.getSample (0, i), r = bb.getSample (1, i); mid += (l + r) * (l + r); side += (l - r) * (l - r); }
+                }
+            };
+            double m0, s0, m1, s1, m2, s2;
+            tgt (2, false); tgt (1, false); rms (proc, 20);
+            msLevels (m0, s0);                                                       // no gate
+            tgt (1, true);
+            setParam (proc, Params::d (0, "loopFxS"), 0.f); rms (proc, 20);
+            msLevels (m1, s1);                                                       // gate on the mid only
+            setParam (proc, Params::d (0, "loopFxS"), 1.f); setParam (proc, Params::d (0, "loopFxM"), 0.f); rms (proc, 20);
+            msLevels (m2, s2);                                                       // gate on the side only
+            setParam (proc, Params::d (0, "loopFxM"), 1.f); rms (proc, 20);
+            auto db = [] (double x, double ref) { return 10.0 * std::log10 (juce::jmax (1e-12, x) / juce::jmax (1e-12, ref)); };
+            check (db (m1, m0) < -1.0 && std::abs (db (s1, s0)) < 0.6 && std::abs (db (m2, m0)) < 0.6 && db (s2, s0) < -1.0,
+                   "FX M / S on the loop: only the switched-on part is gated (mid only: mid " + juce::String (db (m1, m0), 1) + " dB, side "
+                   + juce::String (db (s1, s0), 1) + " dB; side only: mid " + juce::String (db (m2, m0), 1) + " dB, side " + juce::String (db (s2, s0), 1) + " dB)");
+            check (proc.apvts.getRawParameterValue (Params::d (1, "kitFxM"))->load() > 0.5f && proc.apvts.getRawParameterValue (Params::d (1, "kitFxS"))->load() > 0.5f,
+                   "FX M / S are on by default");
+            tgt (2, true);
+        }
         // FX lane: sequenced with no steps lit = never on; all lit = gating again
         tgt (2, false);
         setParam (proc, Params::fxSeqID (2), 1.f);

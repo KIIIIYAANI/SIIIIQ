@@ -283,6 +283,7 @@ The panel on the right of the open deck has three tabs over its screen.
 
 - An 8-band EQ on the whole deck. **EQ ON**, and the band keys **1 to 8** turn bands on or off. Drag a point on the screen to set a band.
 - **FX > LOOP / FX > KIT**: the deck's effects act on the loop, the kit, or both.
+- **LOOP M / LOOP S / KIT M / KIT S** (the row under them): which part of the stereo goes through the effects, for the loop and the kit on their own. **M** (mid) = the centre (L + R). **S** (side) = the width (L − R). All four are on by default. Switch one off and that part stays dry. Example: KIT S off puts the effects on the centre of the kit only, so the sides stay clean.
 - **DUCK** (the box) and **DUCK AMT**: the loop / kit duck. See [section 11](#11-loop-and-kit-together).
 - **EQ OUT**, **LOOP VOL**, **KIT VOL**: output trim, loop level, kit level.
 

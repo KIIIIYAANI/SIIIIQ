@@ -899,7 +899,7 @@ private:
     juce::TextButton scrTabs[3];
     juce::TextButton fxGroupTabs[2];               // VIS: CHOP · STUTTER · REPEAT  |  GLITCH · TIME
     int fxGroup = 0;
-    juce::OwnedArray<ParamControl> eqCtrls, eqBandBtns, smpCtrls;
+    juce::OwnedArray<ParamControl> eqCtrls, eqBandBtns, smpCtrls, msCtrls;
     juce::Rectangle<int> scrCtrlArea;
     juce::OwnedArray<VertTab> vTabs;               // KIT, LOOP, MORE
     juce::OwnedArray<StemSlide> stemSlides;
