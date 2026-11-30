@@ -6966,9 +6966,12 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     board.overlay = [this] (juce::Graphics& g) { drawCables (g); };
 
     topPlate.addAndMakeVisible (masterDrag);
-    masterDrag.setTooltip ("Drag the newest recording into your DAW or Finder: the last TAKE master (armed decks come as their own files), or the last REC if it is newer");
-    masterDrag.ready = [this] { return ! masterDragSources().isEmpty(); };
-    masterDrag.onNotReady = [this] { status.setText ("Nothing to drag yet: press TAKE (or REC), play, then stop", juce::dontSendNotification); };
+    masterSrc = juce::jlimit (0, 3, (int) proc.apvts.state.getProperty ("masterDragSrc", 1));
+    masterDrag.setTooltip ("Drag the master into your DAW or Finder: the last 8 bars as they sound now (whole bars, to the last downbeat). "
+                           "The menu at the right: 4 / 8 / 16 bars, or the last TAKE, and the file type");
+    masterDrag.ready = [this] { return masterSrc == 3 ? ! masterDragSources().isEmpty() : proc.masterHistorySecs() > 3.0; };
+    masterDrag.onNotReady = [this] { status.setText (masterSrc == 3 ? "No TAKE yet: press TAKE, play, then stop" : "Play something first: MASTER drags the last bars you heard",
+                                                     juce::dontSendNotification); };
     masterDrag.makeFiles = [this] { return masterDragFiles(); };
     topPlate.addAndMakeVisible (masterDragMenu);
     masterDragMenu.setTooltip ("MASTER drag-out: file type, and one master file or each deck as its own file");
@@ -6978,9 +6981,13 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
         m.addSectionHeader ("FILE TYPE");
         const char* fn[4] { "WAV (24-bit)", "AIFF (24-bit)", "MP3 320 (needs lame)", "AAC / M4A 256" };
         for (int k = 0; k < 4; ++k) m.addItem (fn[k], true, masterFmt == k, [this, k] { masterFmt = k; });
-        m.addSectionHeader ("WHAT");
+        m.addSectionHeader ("FROM");
+        const char* sn[4] { "The last 4 bars (as it plays now)", "The last 8 bars (as it plays now)", "The last 16 bars (as it plays now)", "The last TAKE" };
+        for (int k = 0; k < 4; ++k)
+            m.addItem (sn[k], true, masterSrc == k, [this, k] { masterSrc = k; proc.apvts.state.setProperty ("masterDragSrc", k, nullptr); });
+        m.addSectionHeader ("TAKE: WHAT");
         const char* wn[3] { "One master file", "Master + each deck as its own file", "Each deck as its own file" };
-        for (int k = 0; k < 3; ++k) m.addItem (wn[k], true, masterWhat == k, [this, k] { masterWhat = k; });
+        for (int k = 0; k < 3; ++k) m.addItem (wn[k], masterSrc == 3, masterWhat == k, [this, k] { masterWhat = k; });
         m.addSeparator();
         m.addItem ("Decks come from a TAKE: ARM them before you record", false, false, nullptr);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&masterDragMenu));
@@ -7967,12 +7974,9 @@ private:
 
 juce::Array<juce::File> MeltdeckEditor::masterDragSources() const
 {
+    // the last TAKE only (a REC is an input / deck recording: it has its own drag-out on the deck it went to)
     juce::Array<juce::File> src;
     const auto take = proc.lastTakeFile (0);
-    const juce::File rec (proc.lastRecordedFile);
-    // the REC file wins when it is newer than the last TAKE (or there is no TAKE)
-    if (rec.existsAsFile() && (! take.existsAsFile() || rec.getLastModificationTime() > take.getLastModificationTime()))
-    { src.add (rec); return src; }
     if (masterWhat != 2 && take.existsAsFile()) src.add (take);
     if (masterWhat != 0) for (int s = 1; s <= Params::numDecks; ++s) if (auto f = proc.lastTakeFile (s); f.existsAsFile()) src.add (f);
     if (src.isEmpty() && take.existsAsFile()) src.add (take);   // "each deck" with no armed decks: still give the master
@@ -7982,7 +7986,29 @@ juce::Array<juce::File> MeltdeckEditor::masterDragSources() const
 juce::StringArray MeltdeckEditor::masterDragFiles()
 {
     // the last TAKE's streams (0 = master, 1-4 = armed decks), converted to the chosen type in Recordings/Exports
-    const auto src = masterDragSources();
+    juce::Array<juce::File> src;
+    if (masterSrc == 3) src = masterDragSources();
+    else
+    {
+        // the master as it sounds now: the last whole bars, written fresh each drag
+        juce::AudioBuffer<float> b; double rate = 44100.0; int got = 0;
+        const int want = masterSrc == 0 ? 4 : masterSrc == 2 ? 16 : 8;
+        if (! proc.grabMasterBars (want, b, rate, &got)) { status.setText ("The master is silent: play something, then drag", juce::dontSendNotification); return {}; }
+        auto dir = proc.getRecordingsFolder().getChildFile ("Exports");
+        dir.createDirectory();
+        const double bpm = proc.uiBpm.load();
+        auto f = dir.getChildFile ("Master " + juce::String (got) + " bars " + juce::String (juce::roundToInt (bpm)) + " BPM "
+                                   + juce::Time::getCurrentTime().formatted ("%H-%M-%S") + ".wav");
+        f.deleteFile();
+        if (auto os = f.createOutputStream())
+        {
+            std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (os.get(), rate, 2, 24, {}, 0));
+            if (w != nullptr) { os.release(); w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples()); }
+        }
+        if (! f.existsAsFile()) return {};
+        if (got < want) status.setText ("MASTER: " + juce::String (got) + " bars (that is all the history there is yet)", juce::dontSendNotification);
+        src.add (f);
+    }
     juce::StringArray out;
     if (masterFmt == 0) { for (auto& f : src) out.add (f.getFullPathName()); return out; }
     auto dir = proc.getRecordingsFolder().getChildFile ("Exports");

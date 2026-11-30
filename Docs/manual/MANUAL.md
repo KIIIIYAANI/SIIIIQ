@@ -59,7 +59,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 | | **TREMOR** | Screen shake on hits (a visual effect only). |
 | | **VOLUME** | Master volume. |
 | **RECORD / TAKE** | Row 1: **REC, Rec Source, Rec To, In Monitor, Rec Gain**, input meter | Record audio into a deck from an input or the master (resample). **REC GAIN** (-24 to +24 dB) sets the level that goes into the recording, the monitor and the meter. Double-click it for 0 dB. |
-| | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Drag MASTER into your DAW. Format and Bar Sync apply to REC too. |
+| | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Format and Bar Sync apply to REC too. **MASTER** drag-out gives the last 8 bars of the master as you hear it now (whole bars, to the last downbeat; made fresh each drag). The **▾** menu: 4 / 8 / 16 bars, or the last TAKE (with each armed deck as its own file), and the file type. A silent master gives no file. A REC recording does not come out of MASTER: drag it from the deck it went to. |
 | **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the SEQ lanes in the effects rack. |
 | **SETUP** | **MENU, SAVE, UNDO, REDO** | Sessions, skins, stems, the manual; save (Cmd+S); undo and redo. |
 | | **MIDI LEARN, AUDIO I/O, MAGNET** | Map a controller (right-click MIDI LEARN to clear the map); audio and MIDI devices; knobs snap to musical values. |

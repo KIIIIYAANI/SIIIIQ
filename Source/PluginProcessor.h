@@ -202,6 +202,10 @@ public:
     fx::Multiband squash;
     // FX RACK chains (bus 0 = MAIN, 1..4 = decks). Message thread only for these calls.
     rk::Rack rack;
+    // MASTER drag-out: the last bars of the master output as it sounds now (whole bars, ending on the last downbeat).
+    // false = not enough audio yet, or it is silent. Message thread.
+    bool grabMasterBars (int bars, juce::AudioBuffer<float>& out, double& rate, int* gotBars = nullptr);
+    double masterHistorySecs() const { return mHistSr > 0 ? mHistFill.load() / mHistSr : 0.0; }
     void rackSet (int bus, int slot, int type, bool resetKnobs = true);   // type -1 = take the device out
     void rackMove (int bus, int from, int to);                            // the knobs move with the device
     void rackCopyBus (int from, int to);                                  // the whole chain, with its settings
@@ -298,6 +302,10 @@ private:
     // Recorder
     // Recorder: audio thread -> 20 s ring -> background thread -> WAV on disk (no length limit)
     juce::AudioBuffer<float> recRing;
+    juce::AudioBuffer<float> mHist;                          // the master output, the last 48 s (a ring)
+    std::atomic<int> mHistW { 0 }, mHistFill { 0 }, mHistSeq { 0 };
+    std::atomic<double> mHistBeat { 0.0 }, mHistBpm { 120.0 };
+    double mHistSr = 0.0;
     juce::AbstractFifo recFifo { 1 };
     juce::int64 recPos = 0;
     double recStartBeat = 0.0, recStopBeat = 0.0;

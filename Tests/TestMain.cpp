@@ -437,6 +437,21 @@ int main (int argc, char** argv)
     const double base = rms (proc, 200);
     check (base > 0.001, "deck plays (rms " + juce::String (base, 4) + ")");
     {
+        // MASTER drag-out: the last whole bars of the master as it sounds now; silence gives no file
+        rms (proc, 900);   // ~10 s more history
+        juce::AudioBuffer<float> mb; double mr = 0.0; int got = 0;
+        const bool ok = proc.grabMasterBars (2, mb, mr, &got);
+        const double want = got * 4.0 * 60.0 / proc.uiBpm.load() * mr;
+        setParam (proc, "mgain", 0.f);
+        rms (proc, 1100);   // 12.8 s of silence
+        juce::AudioBuffer<float> sb; double sr2 = 0.0;
+        const bool silent = ! proc.grabMasterBars (4, sb, sr2);
+        setParam (proc, "mgain", 1.f);
+        rms (proc, 20);
+        check (ok && got == 2 && std::abs (mb.getNumSamples() - want) < 2.0 && mb.getRMSLevel (0, 0, mb.getNumSamples()) > 0.01f && silent,
+               "MASTER drag: the last " + juce::String (got) + " bars as they play (" + juce::String (mb.getNumSamples() / mr, 2) + " s" + (silent ? "" : ", SILENCE GAVE A FILE") + "); after the mix goes quiet there is no stale file");
+    }
+    {
         // TRACK GAIN: -12 dB before the deck volume = a quarter of the level ... 0 dB = as before
         setParam (proc, Params::d (0, "trim"), -12.f);
         rms (proc, 20);

@@ -297,6 +297,8 @@ void MeltdeckProcessor::prepareToPlay (double sampleRate, int block)
     }
     fxDry.setSize (2, block);
     fxBus.setSize (2, block); dryBus.setSize (2, block);
+    mHist.setSize (2, (int) (sampleRate * 48.0)); mHist.clear();
+    mHistW.store (0); mHistFill.store (0); mHistSr = sampleRate;
     inBuf.setSize (2, block); extInBuf.setSize (2, block); sysInBuf.setSize (2, block);
     for (auto& fs : fxSets)
     {
@@ -1015,6 +1017,28 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     }
     uiLevel = buffer.getMagnitude (0, n);
     masterScope.push (buffer.getReadPointer (0), buffer.getReadPointer (juce::jmin (1, buffer.getNumChannels() - 1)), n);
+    {
+        // master history for the MASTER drag-out (what you hear, after the limiter)
+        const int len = mHist.getNumSamples();
+        if (len > n)
+        {
+            int w = mHistW.load();
+            const int first = juce::jmin (n, len - w);
+            for (int c = 0; c < 2; ++c)
+            {
+                const int sc = juce::jmin (c, buffer.getNumChannels() - 1);
+                mHist.copyFrom (c, w, buffer, sc, 0, first);
+                if (first < n) mHist.copyFrom (c, 0, buffer, sc, first, n - first);
+            }
+            w = (w + n) % len;
+            mHistSeq.fetch_add (1);
+            mHistW.store (w);
+            mHistBeat.store (ctx.beatPos + n * ctx.beatsPerSample);
+            mHistBpm.store (ctx.bpm);
+            mHistFill.store (juce::jmin (len, mHistFill.load() + n));
+            mHistSeq.fetch_add (1);
+        }
+    }
 
     // ---- Sub hit detector (drives the UI tremor) ----
     {
@@ -2378,6 +2402,40 @@ void MeltdeckProcessor::freshDeck (int deck)
     for (auto* prm : getParameters())
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm); rp != nullptr && rp->getParameterID().startsWith (prefix))
             rp->setValueNotifyingHost (rp->getDefaultValue());
+}
+
+bool MeltdeckProcessor::grabMasterBars (int bars, juce::AudioBuffer<float>& out, double& rate, int* gotBars)
+{
+    const int len = mHist.getNumSamples();
+    if (len <= 0 || mHistSr <= 0.0) return false;
+    int w = 0, fill = 0; double beat = 0.0, bpm = 120.0;
+    for (int tries = 0; tries < 50; ++tries)   // a consistent set (the audio thread may be writing)
+    {
+        const int s0 = mHistSeq.load();
+        if (s0 & 1) continue;
+        w = mHistW.load(); fill = mHistFill.load(); beat = mHistBeat.load(); bpm = mHistBpm.load();
+        if (mHistSeq.load() == s0) break;
+    }
+    const double bpb = Params::barBeatsFor ((int) apvts.getRawParameterValue ("timeSig")->load());
+    const double spBeat = mHistSr * 60.0 / juce::jmax (20.0, bpm);
+    // end on the last downbeat; the oldest 2 s stay out (the audio thread writes over them next)
+    const double back = (beat - std::floor (beat / bpb + 1.0e-9) * bpb) * spBeat;
+    const double room = fill - back - mHistSr * 2.0;
+    int nb = bars;
+    while (nb > 1 && nb * bpb * spBeat > room) nb /= 2;
+    const int count = (int) std::llround (nb * bpb * spBeat);
+    if (count <= 0 || count > room) return false;
+    const int start = (int) (((juce::int64) w - (juce::int64) std::llround (back) - count) % len + len) % len;
+    out.setSize (2, count);
+    const int first = juce::jmin (count, len - start);
+    for (int c = 0; c < 2; ++c)
+    {
+        out.copyFrom (c, 0, mHist, c, start, first);
+        if (first < count) out.copyFrom (c, first, mHist, c, 0, count - first);
+    }
+    rate = mHistSr;
+    if (gotBars != nullptr) *gotBars = nb;
+    return out.getMagnitude (0, count) > 1.0e-4f;   // silence is not worth a file
 }
 
 //==============================================================================
