@@ -2169,6 +2169,43 @@ int main (int argc, char** argv)
         }
         if (sk == 0)
         {
+            // compact card: CUES <-> SEQ switches the pad row to the sequence tabs; a tab picks that pattern
+            std::function<juce::TextButton* (juce::Component*, const juce::String&)> findBtn = [&] (juce::Component* c, const juce::String& t) -> juce::TextButton*
+            {
+                if (! c->isVisible() && c != ed.get()) return nullptr;
+                if (auto* b = dynamic_cast<juce::TextButton*> (c); b != nullptr && b->getWidth() > 0 && b->getButtonText() == t) return b;
+                for (auto* ch : c->getChildren()) if (auto* r = findBtn (ch, t)) return r;
+                return nullptr;
+            };
+            auto* modeBtn = findBtn (ed.get(), "CUES");
+            juce::TextButton* tabB = nullptr;
+            int deckOf = -1;
+            if (modeBtn != nullptr)
+            {
+                modeBtn->triggerClick();
+                pump (60);
+                tabB = findBtn (modeBtn->getParentComponent(), "B");
+            }
+            int befores[Params::numDecks];
+            for (int d = 0; d < Params::numDecks; ++d) { proc.getKit (d).selectPattern (0, false); befores[d] = 0; }
+            const int before = 0;
+            if (tabB != nullptr) { tabB->triggerClick(); pump (60); }
+            for (int d = 0; d < Params::numDecks; ++d) if (proc.getKit (d).editPat.load() != befores[d]) deckOf = d;
+            check (modeBtn != nullptr && tabB != nullptr && deckOf >= 0 && proc.getKit (deckOf).editPat.load() == 1,
+                   "card: CUES -> SEQ shows the sequence tabs; clicking B picks pattern B (mode " + juce::String ((int) (modeBtn != nullptr)) + " tab " + juce::String ((int) (tabB != nullptr)) + " deck " + juce::String (deckOf) + ", was " + juce::String (before) + ")");
+            if (deckOf >= 0) proc.getKit (deckOf).selectPattern (juce::jmax (0, before), false);
+            if (modeBtn != nullptr) { modeBtn->triggerClick(); pump (60); }
+            // cables bend away from the mouse: nothing of the cable is left inside the ring
+            if (auto* me = dynamic_cast<MeltdeckEditor*> (ed.get()))
+            {
+                const juce::Point<float> a (100.f, 100.f), b (100.f, 400.f), m (180.f, 250.f);
+                auto p = me->testBentCable (a, b, m);
+                float closest = 1.0e9f;
+                juce::PathFlatteningIterator it (p);
+                while (it.next()) closest = juce::jmin (closest, juce::Point<float> (it.x2, it.y2).getDistanceFrom (m));
+                juce::Point<float> st; p.getNearestPoint (a, st);
+                check (closest > 60.f && st.getDistanceFrom (a) < 0.5f, "cables bend around the mouse (closest " + juce::String (closest, 1) + " px), the sockets stay put");
+            }
             // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
             std::function<ui::KitPage* (juce::Component*)> findKp = [&] (juce::Component* c) -> ui::KitPage*
             {

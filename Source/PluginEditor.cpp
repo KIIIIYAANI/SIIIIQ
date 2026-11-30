@@ -4737,6 +4737,46 @@ void DeckStrip::paintOverChildren (juce::Graphics& g)
     }
 }
 
+void DeckStrip::applyCardMode()
+{
+    if (cardModeBtn.getParentComponent() == nullptr)
+    {
+        cardSeq = (bool) proc.apvts.state.getProperty ("cardSeq" + juce::String (deck), false);
+        addChildComponent (cardModeBtn);
+        cardModeBtn.setColour (juce::TextButton::buttonOnColourId, col);
+        cardModeBtn.setTooltip ("Switch the pad row between the 8 HOT CUES and the kit's SEQUENCE tabs A - D");
+        cardModeBtn.onClick = [this]
+        {
+            cardSeq = ! cardSeq;
+            proc.apvts.state.setProperty ("cardSeq" + juce::String (deck), cardSeq, nullptr);
+            applyCardMode();
+        };
+        for (int q = 0; q < bd::numPats; ++q)
+        {
+            auto& b = seqTabs[q];
+            b.setButtonText (juce::String::charToString ((juce::juce_wchar) ('A' + q)));
+            b.setColour (juce::TextButton::buttonOnColourId, col);
+            b.setColour (juce::TextButton::textColourOnId, ck::inkC);
+            b.setTooltip ("Sequence " + b.getButtonText() + ": click to play it. While the kit plays it is cued (it takes over at the kit's CUE length). "
+                          "Lit = playing, blinking = cued, dim = empty");
+            b.onClick = [this, q]
+            {
+                auto& kit = proc.getKit (deck);
+                kit.selectPattern (q, kit.uiStep.load() >= 0);
+                refresh();
+            };
+            addChildComponent (b);
+        }
+    }
+    const bool seq = collapsed && cardSeq;
+    cardModeBtn.setVisible (collapsed);
+    cardModeBtn.setButtonText (cardSeq ? "SEQ" : "CUES");
+    cardModeBtn.setToggleState (cardSeq, juce::dontSendNotification);
+    for (auto* p : pads) p->setVisible (! seq);
+    for (auto& b : seqTabs) b.setVisible (seq);
+    resized();
+}
+
 void DeckStrip::setCollapsed (bool c)
 {
     collapsed = c;
@@ -4760,6 +4800,7 @@ void DeckStrip::setCollapsed (bool c)
     for (auto* k : stemMutes) k->setVisible (false);
     vis.compact = c;
     vis.setLabel (c ? juce::String() : "VIS-" + juce::String (deck + 1) + "  SIGNAL MONITOR");
+    applyCardMode();
     setFocus (focus);   // page controls follow, and relayout
     setScreenMode (eq.mode);
 }
@@ -4938,7 +4979,13 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     outJack.setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, 24));
     r.removeFromRight (6);
     auto padRow = r.removeFromRight (Params::numCues * 40).withSizeKeepingCentre (Params::numCues * 40, juce::jmin (32, h));
+    {
+        auto sr = padRow;
+        for (auto& b : seqTabs) b.setBounds (sr.removeFromLeft (Params::numCues * 40 / bd::numPats).reduced (3, 2));
+    }
     for (auto* p : pads) p->setBounds (padRow.removeFromLeft (40));
+    r.removeFromRight (4);
+    cardModeBtn.setBounds (r.removeFromRight (44).withSizeKeepingCentre (44, juce::jmin (24, h)));
     r.removeFromRight (10);
     wave.setBounds (r.reduced (2, 3));
 }
@@ -5300,6 +5347,22 @@ void DeckStrip::refresh()
         else if (uiMouseMoved && art.isMouseOver (true)) art.repaint();
     }
     for (auto* p : pads) p->tick();
+    if (collapsed && cardSeq)
+    {
+        // sequence tabs: lit = playing, blinking = cued, dim = empty
+        auto& kit = proc.getKit (deck);
+        const bool running = kit.uiStep.load() >= 0;
+        const int playing = running ? kit.uiPat.load() : kit.playPat.load(), cued = kit.cuedPat.load();
+        const bool blink = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
+        for (int q = 0; q < bd::numPats; ++q)
+        {
+            auto& b = seqTabs[q];
+            const bool on = q == playing || (q == cued && blink);
+            if (b.getToggleState() != on) b.setToggleState (on, juce::dontSendNotification);
+            const float a = kit.patternHasNotes (q) ? 1.f : 0.45f;
+            if (std::abs (b.getAlpha() - a) > 0.01f) b.setAlpha (a);
+        }
+    }
 }
 
 void DeckStrip::chooseFile()
@@ -7271,30 +7334,103 @@ void MeltdeckEditor::wire (bool fromFx, int index, juce::Point<int> screenPos, b
     board.repaint();
 }
 
+juce::Path MeltdeckEditor::bentCable (juce::Point<float> a, juce::Point<float> b, float amount) const
+{
+    // hangs out to the right of the sockets, like a patch cable
+    const float reach = juce::jlimit (40.f, 160.f, std::abs (b.y - a.y) * 0.45f + 30.f);
+    const juce::Point<float> c1 (a.x + reach, a.y + 18.f), c2 (b.x + reach, b.y - 18.f);
+    juce::Path p;
+    if (amount < 0.002f)
+    {
+        p.startNewSubPath (a);
+        p.cubicTo (c1, c2, b);
+        return p;
+    }
+    // bent: every point inside the ring around the mouse is pushed out to its edge (the sockets stay put)
+    constexpr int n = 96;
+    for (int s = 0; s <= n; ++s)
+    {
+        const float t = (float) s / n, u = 1.f - t;
+        auto q = a * (u * u * u) + c1 * (3.f * u * u * t) + c2 * (3.f * u * t * t) + b * (t * t * t);
+        const auto v = q - repelAt;
+        const float d = v.getDistanceFromOrigin();
+        if (d < repelR)
+        {
+            const float pin = juce::jlimit (0.f, 1.f, juce::jmin (t, u) * 8.f);
+            const auto dir = d > 0.5f ? v / d : juce::Point<float> (1.f, 0.f);
+            const float k = 1.f - d / repelR;
+            q += dir * ((repelR - d) * amount * pin * (1.f - 0.15f * k * k));
+        }
+        if (s == 0) p.startNewSubPath (q); else p.lineTo (q);
+    }
+    return p;
+}
+
+void MeltdeckEditor::tickCables()
+{
+    const auto m = board.getMouseXYRelative().toFloat();
+    const bool shift = juce::ModifierKeys::currentModifiers.isShiftDown();
+    bool moved = m.getDistanceFrom (repelAt) > 0.5f;
+    juce::Rectangle<float> dirty;
+    for (int i = 0; i < Params::numDecks; ++i)
+    {
+        float target = 0.f;
+        if (! cableRest[i].isEmpty() && ! shift && ! wireLive)
+        {
+            juce::Point<float> near;
+            cableRest[i].getNearestPoint (m, near);
+            target = near.getDistanceFrom (m) < repelR + 24.f ? 1.f : 0.f;
+        }
+        const float was = cableRepel[i];
+        cableRepel[i] += (target - cableRepel[i]) * 0.35f;
+        if (std::abs (cableRepel[i] - target) < 0.01f) cableRepel[i] = target;
+        if (! cableRest[i].isEmpty() && (std::abs (cableRepel[i] - was) > 0.001f || (cableRepel[i] > 0.f && moved)))
+            dirty = dirty.isEmpty() ? cableRest[i].getBounds() : dirty.getUnion (cableRest[i].getBounds());
+        // DUCK tag: leans toward the mouse when it is near (and holds still once the mouse is on it)
+        auto& t = duckTags[i];
+        if (! duckTagRect[i].isEmpty() && ! t.dragging && ! t.isMouseOverOrDragging())
+        {
+            const auto c = duckTagRect[i].getCentre();
+            const auto v = m - c;
+            const float d = v.getDistanceFromOrigin();
+            juce::Point<float> want;
+            if (d < 110.f)
+            {
+                want = v * 0.6f;
+                if (const float l = want.getDistanceFromOrigin(); l > 46.f) want = want * (46.f / l);
+            }
+            const auto old = tagOff[i];
+            tagOff[i] += (want - tagOff[i]) * 0.4f;
+            if (tagOff[i].getDistanceFrom (want) < 0.3f) tagOff[i] = want;
+            if (tagOff[i].getDistanceFrom (old) > 0.05f)
+            {
+                const auto r = duckTagRect[i].getUnion (duckTagRect[i] + old).getUnion (duckTagRect[i] + tagOff[i]);
+                dirty = dirty.isEmpty() ? r : dirty.getUnion (r);
+            }
+        }
+        else if (duckTagRect[i].isEmpty()) tagOff[i] = {};
+    }
+    repelAt = m;
+    if (! dirty.isEmpty()) board.repaint (dirty.expanded (repelR + 12.f).getSmallestIntegerContainer());
+}
+
 void MeltdeckEditor::drawCables (juce::Graphics& g)
 {
     auto socket = [this] (ui::RouteJack& j) { return board.getLocalPoint (&j, j.socketCentre()); };
-    auto cable = [&g] (juce::Point<float> a, juce::Point<float> b, juce::Colour c, bool live)
+    auto stroke = [&g] (const juce::Path& p, juce::Colour c, bool live)
     {
-        // hangs out to the right of the sockets, like a patch cable
-        const float reach = juce::jlimit (40.f, 160.f, std::abs (b.y - a.y) * 0.45f + 30.f);
-        juce::Path p;
-        p.startNewSubPath (a);
-        p.cubicTo (a.x + reach, a.y + 18.f, b.x + reach, b.y - 18.f, b.x, b.y);
         g.setColour (ui::ck::inkC.withAlpha (0.85f));
         g.strokePath (p, juce::PathStrokeType (live ? 5.f : 6.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
         ui::ck::glowStroke (g, p, c, live ? 1.8f : 2.4f, live ? 0.7f : 1.f);
     };
+    auto cable = [&] (juce::Point<float> a, juce::Point<float> b, juce::Colour c, bool live) { stroke (bentCable (a, b, 0.f), c, live); };
     for (int i = 0; i < strips.size(); ++i)
         if (const int d = proc.routeOf (i); d >= 0)
         {
             const auto a = socket (strips[i]->outJack), b = socket (strips[d]->outJack);
-            cable (a, b, ui::deckCol[i], false);   // the colour of the deck it comes from
-            {
-                const float reach = juce::jlimit (40.f, 160.f, std::abs (b.y - a.y) * 0.45f + 30.f);
-                cablePath[i].clear(); cablePath[i].startNewSubPath (a);
-                cablePath[i].cubicTo (a.x + reach, a.y + 18.f, b.x + reach, b.y - 18.f, b.x, b.y);
-            }
+            cableRest[i] = bentCable (a, b, 0.f);
+            cablePath[i] = bentCable (a, b, cableRepel[i]);
+            stroke (cablePath[i], ui::deckCol[i], false);   // the colour of the deck it comes from
             // duck signal: the source is pressed under the target. The cable flares with the gain reduction.
             const float gr = -proc.uiDuckDb[i].load();
             const bool duckOn = proc.apvts.getRawParameterValue (Params::d (i, "duck"))->load() > 0.001f;
@@ -7332,11 +7468,7 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
                     }
                 }
                 if (k > 0.02f)
-                {
-                    juce::Path p; p.startNewSubPath (a);
-                    p.cubicTo (a.x + reach, a.y + 18.f, b.x + reach, b.y - 18.f, b.x, b.y);
-                    ui::ck::glowStroke (g, p, ui::deckCol[i], 1.f + 4.f * k, 0.25f + 0.6f * k);
-                }
+                    ui::ck::glowStroke (g, cablePath[i], ui::deckCol[i], 1.f + 4.f * k, 0.25f + 0.6f * k);
                 // the tag: drag up / down for the amount (while dragging it shows the amount)
                 const float amt = proc.apvts.getRawParameterValue (Params::d (i, "duck"))->load();
                 const uint32_t rm = proc.duckRowMask[i].load();
@@ -7347,14 +7479,20 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
                 g.setFont (bold (10.f));
                 juce::Rectangle<float> r (mid.x - 4.f, mid.y - 8.f, juce::jmax (82.f, 16.f + 6.4f * (float) txt.length()), 16.f);
                 if (r.getRight() > (float) board.getWidth() - 4.f) r.setX ((float) board.getWidth() - 4.f - r.getWidth());
-                duckTagRect[i] = r;
+                duckTagRect[i] = r;   // its resting place (on the cable); drawn where the mouse pulls it
+                if (tagOff[i].getDistanceFromOrigin() > 2.f)
+                {
+                    g.setColour (ui::deckCol[i].withAlpha (0.55f));
+                    g.drawLine ({ r.getCentre(), r.getCentre() + tagOff[i] }, 1.2f);   // a short leash back to the cable
+                }
+                r += tagOff[i];
                 g.setColour (ui::ck::inkC.withAlpha (0.85f)); g.fillRoundedRectangle (r, 4.f);
                 g.setColour (ui::deckCol[i].withAlpha (0.6f + 0.4f * k)); g.drawRoundedRectangle (r, 4.f, 1.f);
                 fitText (g, txt, r, juce::Justification::centred);
             }
         }
     for (int i = 0; i < Params::numDecks; ++i)
-        if (proc.routeOf (i) < 0) { duckTagRect[i] = {}; cablePath[i].clear(); }
+        if (proc.routeOf (i) < 0) { duckTagRect[i] = {}; cablePath[i].clear(); cableRest[i].clear(); }
     if (wireLive && wireSrc >= 0)
     {
         auto& j = wireFx ? fxUnits[wireSrc]->outJack : strips[wireSrc]->outJack;
@@ -7382,9 +7520,12 @@ void MeltdeckEditor::duckRowsMenu (int i)
     menu.addSeparator();
     menu.addItem (2, "Drums (kick, snare, clap, perc, hat, cymbal)");
     menu.addItem (3, "Low end (sub bass, kick, mid bass, bassline)");
+    menu.addSeparator();
+    menu.addItem (4, "Unplug this cable (deck " + juce::String (i + 1) + " back to the master)");
     menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, i] (int res)
     {
         if (res <= 0) return;
+        if (res == 4) { if (cableHit.cut) cableHit.cut (i); return; }
         uint32_t mm = proc.duckRowMask[i].load();
         if (res == 1) mm = 0;
         else if (res == 2) mm = (1u << bd::kick) | (1u << bd::snare) | (1u << bd::clap) | (1u << bd::perc) | (1u << bd::hat) | (1u << bd::cym);
@@ -8082,6 +8223,7 @@ void MeltdeckEditor::timerCallback()
         }
         if (sliding) layoutFxRow (false);
     }
+    tickCables();
     for (int i = 0; i < Params::numDecks; ++i)
     {
         auto& t = duckTags[i];
@@ -8089,7 +8231,7 @@ void MeltdeckEditor::timerCallback()
         if (! t.dragging)
         {
             t.setVisible (! duckTagRect[i].isEmpty());
-            if (t.isVisible()) t.setBounds (duckTagRect[i].toNearestInt());
+            if (t.isVisible()) t.setBounds ((duckTagRect[i] + tagOff[i]).toNearestInt());
         }
     }
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)

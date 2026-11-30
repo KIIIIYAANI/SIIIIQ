@@ -334,7 +334,8 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 ![Compact decks with a routing cable](img/13-compact-decks.png)
 
 - Each card has **PLAY** and **STOP** on the far left, in the same column as the open deck's PLAY / STOP, so every transport is in one line down the window. Then **M**, **S**, **OPEN**, the art and tempo, the waveform, 8 pads, volume and a small screen.
-- **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). **Right-click anywhere on a cable to unplug it.**
+- **CUES / SEQ** (left of the pads on a card): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence. While the kit plays, it is cued and takes over at the kit's CUE length. Lit = playing, blinking = cued, dim = empty.
+- **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). Cables bend away from the mouse, so you can see and use the controls under them. The DUCK tag leans toward the mouse when you come near it. **To unplug:** hold **Shift** (the cable comes back) and right-click it, or right-click the DUCK tag > Unplug.
 - Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip to unhook it.
 - Drop a track on a card to load it. Click a card to open it.
 

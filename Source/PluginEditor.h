@@ -882,6 +882,11 @@ private:
     ActionButton playBtn, stopBtn;
     Waveform wave;
     juce::OwnedArray<CuePad> pads;
+    // compact card: the pad row shows the 8 HOT CUES or the kit's SEQUENCE tabs A-D (the CUES / SEQ key switches)
+    juce::TextButton cardModeBtn { "CUES" };
+    juce::TextButton seqTabs[bd::numPats];
+    bool cardSeq = false;
+    void applyCardMode();
     juce::OwnedArray<ParamControl> stemKnobs, stemMutes;
     juce::String stemWhy { "-" };
     juce::Rectangle<int> deckStripe;
@@ -1082,6 +1087,8 @@ private:
     std::unique_ptr<juce::DocumentWindow> bankWin;
 public:
     void showBankBrowser();
+    // tests: a cable from a to b, bent around a mouse at m
+    juce::Path testBentCable (juce::Point<float> a, juce::Point<float> b, juce::Point<float> m) { const auto o = repelAt; repelAt = m; auto p = bentCable (a, b, 1.f); repelAt = o; return p; }
 private:
     void updateTextBoost();   // TEXT SIZE: Auto (bigger when the window is small) / Normal / Large / Larger
     void releaseAllKeys();
@@ -1140,6 +1147,15 @@ private:
     };
     CableHit cableHit;
     juce::Path cablePath[Params::numDecks];
+    // cables bend away from the mouse (a ring of repelR px) so you can see and use what is under them. Hold SHIFT to
+    // let them come back (to right-click one off). The DUCK tag does the opposite: it leans toward a nearby mouse
+    juce::Path cableRest[Params::numDecks];            // the unbent curves (hover tests)
+    float cableRepel[Params::numDecks] {};             // 0 .. 1, eased
+    juce::Point<float> repelAt { -1.0e6f, -1.0e6f };   // the mouse on the board
+    juce::Point<float> tagOff[Params::numDecks];       // DUCK tag pull toward the mouse
+    static constexpr float repelR = 64.f;
+    juce::Path bentCable (juce::Point<float> a, juce::Point<float> b, float amount) const;
+    void tickCables();
     void duckRowsMenu (int deck);
     juce::Rectangle<float> duckTagRect[Params::numDecks];
     ui::TopPlate topPlate { skin, proc };
