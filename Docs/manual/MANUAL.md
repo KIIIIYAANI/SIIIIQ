@@ -170,6 +170,15 @@ Right-click a rank name or its slice name to open the slice bank menu.
 - A dot in the slice name box means the slice is in the bank. A star means it is a favourite.
 - With **BANDS** on, the saved slice goes through the rank's band, as you hear it in the kit.
 
+**Slice bank browser** (MENU > Slice bank browser, or the slice right-click menu)
+
+- **ALL** / **★ FAVOURITES** at the top, a search box (song or slice name), and the categories at the left with how many slices each has.
+- **Click** a slice to hear it. You hear it only in your speakers: it is not recorded and not sent to virtual out. **STOP** stops it.
+- **Click the star** to make it a favourite (or not).
+- **Drag** a slice into your DAW or Finder, or onto a deck (it loads there).
+- **Right-click** a slice: hear it, favourite, load onto deck 1-4, show in Finder, move to the Trash.
+- **OPEN FOLDER** opens the bank in Finder. **REFRESH** reads the folder again (if you changed files in Finder).
+
 **The grid**
 
 - Click an empty step to place a hit. Click a lit step to clear it.

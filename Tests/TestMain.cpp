@@ -1554,6 +1554,32 @@ int main (int argc, char** argv)
                 if (auto os = spng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img, *os); }
                 proc.setSliceStart (0, r0, 0, -1.0);
             }
+            {
+                // BANK BROWSER (in a scratch bank folder): saved slices and favourites are listed, a click plays the preview
+                auto tmpBank = png.getSiblingFile ("bank_test");
+                tmpBank.deleteRecursively();
+                setenv ("SIIQ_BANK_DIR", tmpBank.getFullPathName().toRawUTF8(), 1);
+                auto f0 = proc.saveSliceToBank (0, r0, 0, false);
+                const bool two = kb->rows[r0].size() > 1;
+                if (two) proc.saveSliceToBank (0, r0, 1, true);
+                {
+                    ui::BankBrowser bb (proc);
+                    check (bb.numAll() == (two ? 2 : 1) && bb.numFav() == (two ? 1 : 0), "bank browser lists the saved slices and the favourite once each");
+                    bb.showFavourites (true);
+                    check (bb.numShown() == (two ? 1 : 0), "bank browser FAVOURITES shows only favourites");
+                    bb.showFavourites (false);
+                    auto img = bb.createComponentSnapshot (bb.getLocalBounds(), true, 1.f);
+                    juce::File bpng (png.getSiblingFile ("bank_browser.png"));
+                    bpng.deleteFile();
+                    if (auto os = bpng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img, *os); }
+                    proc.previewBankFile (f0);
+                    rms (proc, 1);
+                    check (proc.uiBankPreview.load() > 0.f, "bank preview plays (" + juce::String (proc.uiBankPreview.load(), 3) + ")");
+                }
+                proc.previewBankFile ({});
+                unsetenv ("SIIQ_BANK_DIR");
+                tmpBank.deleteRecursively();
+            }
             auto bf = proc.sliceBankFile (0, r0, 0, false), ff = proc.sliceBankFile (0, r0, 0, true);
             check (bf.getParentDirectory().getFileName() == proc.bankSongName (0) && bf.getParentDirectory().getParentDirectory().getFileName() == bd::rowTitle (r0)
                        && bf.getFileName().startsWith (proc.bankSongName (0) + " - " + bd::rowTitle (r0) + " 01")

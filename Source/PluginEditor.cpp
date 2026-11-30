@@ -2467,6 +2467,298 @@ void SliceStartPanel::mouseWheelMove (const juce::MouseEvent& e, const juce::Mou
     repaint();
 }
 
+//==============================================================================
+// SLICE BANK BROWSER
+struct BankBrowser::Row : public juce::Component
+{
+    BankBrowser& owner;
+    int idx = -1;   // into owner.all
+    bool sel = false;
+    explicit Row (BankBrowser& o) : owner (o) {}
+    juce::Rectangle<float> star() const { return { 4.f, 0.f, 22.f, (float) getHeight() }; }
+    void paint (juce::Graphics& g) override
+    {
+        if (idx < 0 || idx >= (int) owner.all.size()) return;
+        const auto& it = owner.all[(size_t) idx];
+        auto r = getLocalBounds().toFloat();
+        if (sel) { g.setColour (ck::phos.withAlpha (0.14f)); g.fillRect (r); }
+        if (owner.playing == idx)
+        {
+            const float pr = juce::jmax (0.f, owner.proc.uiBankPreview.load());
+            g.setColour (ck::lime.withAlpha (0.18f)); g.fillRect (r.withWidth (r.getWidth() * pr));
+        }
+        juce::Path st; st.addStar (star().getCentre(), 5, 3.f, 7.f, 0.f);
+        g.setColour (it.fav ? ck::phos : ck::stencil.withAlpha (0.35f));
+        if (it.fav) g.fillPath (st); else g.strokePath (st, juce::PathStrokeType (1.f));
+        const int ri = [&] { for (int q = 0; q < bd::numRows; ++q) if (bd::rowTitle (q) == it.cat) return q; return -1; }();
+        g.setColour (ri >= 0 ? kitRowCol[ri] : ck::stencil);
+        g.setFont (ck::mono (10.f));
+        g.drawText (it.cat.toUpperCase(), juce::Rectangle<float> (30.f, 0.f, 92.f, r.getHeight()), juce::Justification::centredLeft);
+        g.setColour (ck::paper);
+        g.setFont (ck::mono (11.f));
+        g.drawText (it.label, juce::Rectangle<float> (124.f, 0.f, r.getWidth() - 124.f - 230.f, r.getHeight()), juce::Justification::centredLeft);
+        g.setColour (ck::stencil);
+        g.setFont (ck::mono (10.f));
+        g.drawText (it.song, juce::Rectangle<float> (r.getWidth() - 226.f, 0.f, 170.f, r.getHeight()), juce::Justification::centredLeft);
+        g.drawText (juce::String (it.secs, it.secs < 10.0 ? 2 : 1) + " s", juce::Rectangle<float> (r.getWidth() - 56.f, 0.f, 50.f, r.getHeight()), juce::Justification::centredRight);
+        g.setColour (ck::slate); g.drawHorizontalLine (getHeight() - 1, 0.f, r.getWidth());
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        const int row = owner.list.getRowNumberOfComponent (this);
+        owner.list.selectRow (row);
+        if (e.mods.isPopupMenu()) { owner.rowMenu (idx); return; }
+        if (star().contains (e.position)) { owner.toggleFav (idx); return; }
+        owner.hear (idx);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (e.getDistanceFromDragStart() < 6 || idx < 0 || idx >= (int) owner.all.size()) return;
+        // into a DAW, Finder, or onto a deck (it loads there)
+        juce::DragAndDropContainer::performExternalDragDropOfFiles ({ owner.all[(size_t) idx].file.getFullPathName() }, false, this);
+    }
+};
+
+BankBrowser::BankBrowser (MeltdeckProcessor& p) : proc (p)
+{
+    list.setRowHeight (24);
+    list.setColour (juce::ListBox::backgroundColourId, ck::screen);
+    addAndMakeVisible (list);
+    search.setTextToShowWhenEmpty ("search song or slice name", ck::stencil.withAlpha (0.6f));
+    search.setColour (juce::TextEditor::backgroundColourId, ck::inkC);
+    search.setColour (juce::TextEditor::textColourId, ck::paper);
+    search.setColour (juce::TextEditor::outlineColourId, ck::slate);
+    search.onTextChange = [this] { filter(); };
+    addAndMakeVisible (search);
+    for (auto* b : { &allTab, &favTab }) { b->setClickingTogglesState (false); b->setColour (juce::TextButton::buttonOnColourId, ck::phos.darker (0.4f)); addAndMakeVisible (b); }
+    allTab.onClick = [this] { favOnly = false; filter(); };
+    favTab.onClick = [this] { favOnly = true; filter(); };
+    for (auto* b : { &folderBtn, &refreshBtn, &stopBtn }) addAndMakeVisible (b);
+    folderBtn.onClick = [this] { auto d = proc.getSliceBankFolder(); d.createDirectory(); d.revealToUser(); };
+    refreshBtn.onClick = [this] { rescan(); };
+    stopBtn.onClick = [this] { proc.previewBankFile ({}); playing = -1; list.repaint(); };
+    setSize (760, 480);
+    rescan();
+    startTimerHz (20);
+}
+
+BankBrowser::~BankBrowser() { proc.previewBankFile ({}); }
+
+juce::File BankBrowser::favFileFor (const Item& it) const
+{
+    return proc.getSliceBankFolder().getChildFile ("Favourites").getChildFile (it.cat).getChildFile (it.song).getChildFile (it.file.getFileName());
+}
+
+void BankBrowser::rescan()
+{
+    all.clear();
+    const auto root = proc.getSliceBankFolder();
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    auto addFrom = [&] (const juce::File& base, bool favFolder)
+    {
+        for (auto& cd : base.findChildFiles (juce::File::findDirectories, false))
+        {
+            if (! favFolder && cd.getFileName() == "Favourites") continue;
+            for (auto& sd : cd.findChildFiles (juce::File::findDirectories, false))
+                for (auto& f : sd.findChildFiles (juce::File::findFiles, false, "*.wav;*.aif;*.aiff"))
+                {
+                    Item it;
+                    it.file = f; it.cat = cd.getFileName(); it.song = sd.getFileName();
+                    // "<Song> - <Category> 03 [KICK 3]" -> "<Category> 03 [KICK 3]"
+                    auto nm = f.getFileNameWithoutExtension();
+                    it.label = nm.startsWith (it.song + " - ") ? nm.fromFirstOccurrenceOf (it.song + " - ", false, false) : nm;
+                    if (std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f)); r != nullptr && r->sampleRate > 0)
+                        it.secs = (double) r->lengthInSamples / r->sampleRate;
+                    if (favFolder)
+                    {
+                        // a favourite is in the bank too: show it once (its bank copy), unless that one was removed
+                        const auto bankTwin = root.getChildFile (it.cat).getChildFile (it.song).getChildFile (f.getFileName());
+                        if (bankTwin.existsAsFile()) continue;
+                    }
+                    all.push_back (it);
+                }
+        }
+    };
+    addFrom (root, false);
+    addFrom (root.getChildFile ("Favourites"), true);
+    for (auto& it : all) it.fav = favFileFor (it).existsAsFile();
+    std::sort (all.begin(), all.end(), [] (const Item& a, const Item& b)
+    {
+        if (a.cat != b.cat) return a.cat < b.cat;
+        if (a.song != b.song) return a.song < b.song;
+        return a.label < b.label;
+    });
+    playing = -1;
+    filter();
+}
+
+void BankBrowser::filter()
+{
+    shown.clear();
+    for (auto& c : catCount) c = 0;
+    const auto q = search.getText().trim().toLowerCase();
+    for (int i = 0; i < (int) all.size(); ++i)
+    {
+        const auto& it = all[(size_t) i];
+        if (favOnly && ! it.fav) continue;
+        if (q.isNotEmpty() && ! (it.song.toLowerCase().contains (q) || it.label.toLowerCase().contains (q) || it.cat.toLowerCase().contains (q))) continue;
+        int ci = -1;
+        for (int r = 0; r < bd::numRows; ++r) if (bd::rowTitle (r) == it.cat) ci = r;
+        if (ci >= 0) ++catCount[ci];
+        if (cat >= 0 && ci != cat) continue;
+        shown.push_back (i);
+    }
+    allTab.setToggleState (! favOnly, juce::dontSendNotification);
+    favTab.setToggleState (favOnly, juce::dontSendNotification);
+    list.updateContent();
+    list.repaint();
+    repaint();
+}
+
+juce::Component* BankBrowser::refreshComponentForRow (int row, bool selected, juce::Component* existing)
+{
+    auto* rc = dynamic_cast<Row*> (existing);
+    if (rc == nullptr) { delete existing; rc = new Row (*this); }
+    rc->idx = row >= 0 && row < (int) shown.size() ? shown[(size_t) row] : -1;
+    rc->sel = selected;
+    rc->repaint();
+    return rc;
+}
+
+void BankBrowser::hear (int idx)
+{
+    if (idx < 0 || idx >= (int) all.size()) return;
+    playing = idx;
+    proc.previewBankFile (all[(size_t) idx].file);
+    list.repaint();
+}
+
+void BankBrowser::toggleFav (int idx)
+{
+    if (idx < 0 || idx >= (int) all.size()) return;
+    auto& it = all[(size_t) idx];
+    const auto ff = favFileFor (it);
+    if (it.fav)
+    {
+        // the bank copy stays; if the favourite is the only copy, it goes back into the bank first
+        const auto bank = proc.getSliceBankFolder().getChildFile (it.cat).getChildFile (it.song).getChildFile (it.file.getFileName());
+        if (! bank.existsAsFile()) { bank.getParentDirectory().createDirectory(); ff.copyFileTo (bank); it.file = bank; }
+        ff.deleteFile();
+        it.fav = false;
+    }
+    else
+    {
+        ff.getParentDirectory().createDirectory();
+        it.fav = it.file.copyFileTo (ff);
+    }
+    if (favOnly) filter(); else list.repaint();
+}
+
+void BankBrowser::rowMenu (int idx)
+{
+    if (idx < 0 || idx >= (int) all.size()) return;
+    const auto it = all[(size_t) idx];
+    juce::PopupMenu m, load;
+    m.addSectionHeader (it.cat.toUpperCase() + " / " + it.song);
+    m.addItem ("Hear it", [this, idx] { hear (idx); });
+    m.addItem (it.fav ? "Remove from favourites" : "Add to favourites", [this, idx] { toggleFav (idx); });
+    for (int d = 0; d < Params::numDecks; ++d)
+        load.addItem ("Deck " + juce::String (d + 1), [this, d, f = it.file] { proc.loadFile (d, f); });
+    m.addSubMenu ("Load onto a deck", load);
+    m.addItem ("Show in Finder", [f = it.file] { f.revealToUser(); });
+    m.addSeparator();
+    m.addItem ("Move to the Trash", [this, idx]
+    {
+        auto& x = all[(size_t) idx];
+        if (playing == idx) { proc.previewBankFile ({}); playing = -1; }
+        favFileFor (x).moveToTrash();
+        x.file.moveToTrash();
+        rescan();
+    });
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+void BankBrowser::timerCallback()
+{
+    const float pr = proc.uiBankPreview.load();
+    if (pr != lastProg) { lastProg = pr; if (pr < 0.f && playing >= 0) playing = -1; list.repaint(); }
+}
+
+void BankBrowser::resized()
+{
+    auto r = getLocalBounds().reduced (10);
+    auto top = r.removeFromTop (28);
+    allTab.setBounds (top.removeFromLeft (70).reduced (2, 1));
+    favTab.setBounds (top.removeFromLeft (130).reduced (2, 1));
+    top.removeFromLeft (10);
+    refreshBtn.setBounds (top.removeFromRight (80).reduced (2, 1));
+    folderBtn.setBounds (top.removeFromRight (110).reduced (2, 1));
+    stopBtn.setBounds (top.removeFromRight (60).reduced (2, 1));
+    top.removeFromRight (8);
+    search.setBounds (top.reduced (2, 1));
+    r.removeFromTop (8);
+    r.removeFromBottom (18);
+    auto left = r.removeFromLeft (130);
+    catRects.clear();
+    const float h = juce::jmin (22.f, left.getHeight() / (float) (bd::numRows + 1));
+    for (int i = 0; i <= bd::numRows; ++i) catRects.push_back ({ (float) left.getX(), left.getY() + i * h, (float) left.getWidth() - 6.f, h - 2.f });
+    list.setBounds (r);
+}
+
+void BankBrowser::paint (juce::Graphics& g)
+{
+    g.fillAll (ck::slateLo);
+    for (int i = 0; i < (int) catRects.size(); ++i)
+    {
+        const int c = i - 1;   // -1 = ALL
+        const auto& rr = catRects[(size_t) i];
+        const bool on = cat == c;
+        int n = 0;
+        if (c < 0) for (auto x : catCount) n += x; else n = catCount[c];
+        g.setColour (on ? ck::slate : ck::inkC.withAlpha (0.5f));
+        g.fillRoundedRectangle (rr, 3.f);
+        g.setColour (c < 0 ? ck::paper : kitRowCol[c].withAlpha (n > 0 ? 1.f : 0.35f));
+        g.setFont (ck::mono (10.f));
+        g.drawText (c < 0 ? juce::String ("ALL") : bd::rowTitle (c).toUpperCase(), rr.reduced (6.f, 0.f), juce::Justification::centredLeft);
+        g.setColour (ck::stencil.withAlpha (n > 0 ? 0.9f : 0.35f));
+        g.drawText (juce::String (n), rr.reduced (6.f, 0.f), juce::Justification::centredRight);
+    }
+    g.setColour (ck::stencil);
+    g.setFont (ck::mono (9.5f));
+    g.drawText (all.empty() ? juce::String ("The bank is empty. In the kit, right-click a rank or slice name > Save to the bank.")
+                            : juce::String (shown.size()) + " of " + juce::String (all.size()) + " slices   |   click = hear (speakers only)   star = favourite   drag = into your DAW or onto a deck   right-click = more",
+                getLocalBounds().reduced (10, 4).removeFromBottom (14), juce::Justification::centredLeft);
+}
+
+void BankBrowser::mouseDown (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < (int) catRects.size(); ++i)
+        if (catRects[(size_t) i].contains (e.position)) { cat = i - 1; filter(); return; }
+}
+
+void MeltdeckEditor::showBankBrowser()
+{
+    if (bankWin == nullptr)
+    {
+        struct Win : public juce::DocumentWindow
+        {
+            Win() : juce::DocumentWindow ("Slice Bank", ck::slateLo, juce::DocumentWindow::closeButton) {}
+            void closeButtonPressed() override { setVisible (false); if (auto* b = dynamic_cast<BankBrowser*> (getContentComponent())) b->rescan(); }
+        };
+        auto w = std::make_unique<Win>();
+        w->setUsingNativeTitleBar (true);
+        w->setLookAndFeel (&getLookAndFeel());
+        w->setContentOwned (new BankBrowser (proc), true);
+        w->setResizable (true, false);
+        w->setResizeLimits (560, 320, 1600, 1200);
+        w->centreAroundComponent (this, w->getWidth(), w->getHeight());
+        bankWin = std::move (w);
+    }
+    else if (auto* b = dynamic_cast<BankBrowser*> (bankWin->getContentComponent())) b->rescan();
+    bankWin->setVisible (true);
+    bankWin->toFront (true);
+}
+
 void KitPage::refreshBankMarks (bool force)
 {
     auto k = proc.getKit (deck).getKitForGui();
@@ -2510,6 +2802,7 @@ void KitPage::sliceMenu (int r)
     m.addItem (5, "Show this slice in Finder", inBank || isFav);
     m.addItem (6, "Open the slice bank folder");
     m.addItem (7, "Open the favourites folder");
+    m.addItem (9, "Open the slice bank browser...");
     auto c = cols();
     auto area = juce::Rectangle<float> (c.name, rowRect (r).getY(), c.hitR + 14.f - c.name, (float) rowH);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (area.toNearestInt())),
@@ -2519,6 +2812,11 @@ void KitPage::sliceMenu (int r)
                          auto& pr = safe->proc;
                          const int d = safe->deck;
                          auto say = [&] (const juce::String& t) { safe->note = t; safe->noteUntil = juce::Time::getMillisecondCounter() + 4000; };
+                         if (res == 9)
+                         {
+                             if (auto* ed = safe->findParentComponentOfClass<MeltdeckEditor>()) ed->showBankBrowser();
+                             return;
+                         }
                          if (res == 8)
                          {
                              auto* kp = safe.getComponent();
@@ -6533,6 +6831,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
 MeltdeckEditor::~MeltdeckEditor()
 {
     stopTimer();
+    if (bankWin != nullptr) { bankWin->setLookAndFeel (nullptr); bankWin.reset(); }
     proc.autosave (true);   // the session is kept when the window closes
     KitPage::laptopKeysOn = nullptr;
     removeMouseListener (this);
@@ -7327,6 +7626,7 @@ void MeltdeckEditor::showFilesMenu()
             ts.addItem (tn[i], true, cur == i, [this, i] { proc.apvts.state.setProperty ("textSize", i, nullptr); updateTextBoost(); });
         m.addSubMenu ("Text size", ts);
     }
+    m.addItem ("Slice bank browser...", [this] { showBankBrowser(); });
     m.addItem ("Clear MIDI map (in MIDI LEARN: the selected control only)", [this] { clearMapBtn.onClick(); });
     m.addItem ("Virtual out (send audio to other apps)", true, proc.getExternalIO().isEnabled(),
                [this] { proc.setExternalIOEnabled (! proc.getExternalIO().isEnabled()); virtBtn.setToggleState (proc.getExternalIO().isEnabled(), juce::dontSendNotification); });

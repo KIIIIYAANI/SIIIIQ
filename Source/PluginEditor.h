@@ -299,6 +299,47 @@ private:
     juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" }, resetBtn { "BACK TO CUT" };
 };
 
+// SLICE BANK BROWSER: every slice you saved, by category and song. Click = hear it (your speakers only), the star =
+// favourite, drag a row into your DAW or onto a deck, right-click for more.
+class BankBrowser : public juce::Component, private juce::ListBoxModel, private juce::Timer
+{
+public:
+    explicit BankBrowser (MeltdeckProcessor&);
+    ~BankBrowser() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void rescan();
+    struct Item { juce::File file; juce::String cat, song, label; double secs = 0.0; bool fav = false; };
+    int numAll() const { return (int) all.size(); }
+    int numShown() const { return (int) shown.size(); }
+    int numFav() const { int n = 0; for (auto& i : all) n += i.fav ? 1 : 0; return n; }
+    void showFavourites (bool f) { favOnly = f; filter(); }
+private:
+    int getNumRows() override { return (int) shown.size(); }
+    void paintListBoxItem (int, juce::Graphics&, int, int, bool) override {}
+    juce::Component* refreshComponentForRow (int row, bool selected, juce::Component* existing) override;
+    void timerCallback() override;
+    void filter();
+    void toggleFav (int idx);
+    void rowMenu (int idx);
+    void hear (int idx);
+    juce::File favFileFor (const Item&) const;
+    struct Row;
+    MeltdeckProcessor& proc;
+    std::vector<Item> all;
+    std::vector<int> shown;
+    int cat = -1;                  // -1 = all categories
+    bool favOnly = false;
+    int playing = -1;              // index into all
+    juce::ListBox list { {}, this };
+    juce::TextEditor search;
+    juce::TextButton allTab { "ALL" }, favTab { juce::CharPointer_UTF8 ("\xe2\x98\x85 FAVOURITES") }, folderBtn { "OPEN FOLDER" }, refreshBtn { "REFRESH" }, stopBtn { "STOP" };
+    std::vector<juce::Rectangle<float>> catRects;   // the category list at the left (painted)
+    int catCount[bd::numRows] {};
+    float lastProg = -2.f;
+};
+
 // Top bar: a labelled frame around a group of controls (does not take clicks)
 class GroupBox : public juce::Component
 {
@@ -1015,6 +1056,10 @@ private:
     void stackAnimStep();
     juce::Rectangle<int> deckArea;
     void applyBoardTransform();
+    std::unique_ptr<juce::DocumentWindow> bankWin;
+public:
+    void showBankBrowser();
+private:
     void updateTextBoost();   // TEXT SIZE: Auto (bigger when the window is small) / Normal / Large / Larger
     void releaseAllKeys();
     bool keysOn() const { return keysBtn.getToggleState(); }

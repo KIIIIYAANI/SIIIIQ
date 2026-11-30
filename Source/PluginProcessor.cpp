@@ -1148,6 +1148,34 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     // ---- Virtual output ----
     externalIO.pushOutput (buffer.getReadPointer (0), buffer.getReadPointer (juce::jmin (1, buffer.getNumChannels() - 1)), n);
 
+    // ---- Bank preview: only in your speakers ----
+    {
+        if (const juce::SpinLock::ScopedTryLockType sl (bankPrevLock); sl.isLocked() && bankPrevNew.load())
+        {
+            bankPrevNew.store (false);
+            std::swap (bankPrevAudio, bankPrev);   // the old buffer is freed on the message thread
+            bankPrevPos = 0.0;
+            bankPrevStep = bankPrevRateNew / sr;
+            if (bankPrevAudio != nullptr && bankPrevAudio->getNumSamples() == 0) bankPrevAudio = nullptr;
+        }
+        if (auto* pv = bankPrevAudio.get())
+        {
+            float* L = buffer.getWritePointer (0);
+            float* R = buffer.getWritePointer (juce::jmin (1, buffer.getNumChannels() - 1));
+            const int len = pv->getNumSamples(), pc = pv->getNumChannels();
+            const float* a = pv->getReadPointer (0);
+            const float* b = pv->getReadPointer (juce::jmin (1, pc - 1));
+            for (int i = 0; i < n && bankPrevPos < len - 1; ++i)
+            {
+                const int k = (int) bankPrevPos; const float f = (float) (bankPrevPos - k);
+                L[i] += a[k] + (a[k + 1] - a[k]) * f;
+                if (R != L) R[i] += b[k] + (b[k + 1] - b[k]) * f;
+                bankPrevPos += bankPrevStep;
+            }
+            uiBankPreview.store (bankPrevPos >= len - 1 ? -1.f : (float) (bankPrevPos / len));
+        }
+    }
+
     // ---- Metronome (CLICK): only in your speakers, after recording and the virtual out ----
     {
         const int sig = juce::jlimit (0, 6, (int) apvts.getRawParameterValue ("timeSig")->load());
@@ -1429,6 +1457,28 @@ void MeltdeckProcessor::startRankPreview (int deck, int row)
         rankPrevNew[deck].store (true);
     }
     uiRankPreview[deck].store (row);
+}
+
+void MeltdeckProcessor::previewBankFile (const juce::File& f)
+{
+    auto buf = std::make_shared<juce::AudioBuffer<float>>();   // empty = stop
+    double rate = 44100.0;
+    if (f.existsAsFile())
+    {
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        if (std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f)); r != nullptr && r->lengthInSamples < (juce::int64) (r->sampleRate * 120))
+        {
+            buf->setSize ((int) juce::jmax (1u, r->numChannels), (int) r->lengthInSamples + 1);
+            buf->clear();
+            r->read (buf.get(), 0, (int) r->lengthInSamples, 0, true, true);
+            rate = r->sampleRate;
+        }
+    }
+    const juce::SpinLock::ScopedLockType sl (bankPrevLock);
+    bankPrev = buf;
+    bankPrevRateNew = rate;
+    bankPrevNew.store (true);
+    uiBankPreview.store (buf->getNumSamples() > 0 ? 0.f : -1.f);
 }
 
 void MeltdeckProcessor::stopRankPreview (int deck)
@@ -2080,6 +2130,7 @@ void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
 
 juce::File MeltdeckProcessor::getSliceBankFolder() const
 {
+    if (const auto t = juce::SystemStats::getEnvironmentVariable ("SIIQ_BANK_DIR", {}); t.isNotEmpty()) return juce::File (t);   // (tests)
     return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ").getChildFile ("Slice Bank");
 }
 

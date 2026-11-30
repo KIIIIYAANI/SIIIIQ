@@ -120,7 +120,14 @@ public:
     std::shared_ptr<juce::AudioBuffer<float>> rankPrev[Params::numDecks], rankPrevAudio[Params::numDecks];
     int rankPrevPos[Params::numDecks] {};
     std::atomic<bool> rankPrevNew[Params::numDecks] {};
-    juce::SpinLock rankPrevLock;   // message thread: start / stop the tap to match the record source
+    juce::SpinLock rankPrevLock;
+    // BANK PREVIEW: a slice file from the bank browser, played once in your speakers (not recorded, not virtual out)
+    void previewBankFile (const juce::File& f);   // message thread; an empty File stops it
+    std::atomic<float> uiBankPreview { -1.f };     // 0..1 through the preview, -1 = none
+    std::shared_ptr<juce::AudioBuffer<float>> bankPrev, bankPrevAudio;
+    double bankPrevPos = 0.0, bankPrevStep = 1.0, bankPrevRateNew = 1.0;
+    std::atomic<bool> bankPrevNew { false };
+    juce::SpinLock bankPrevLock;   // message thread: start / stop the tap to match the record source
     std::atomic<int> encodeState { 0 }; // 0 none, 1 encoding, 2 done, 3 failed
     ScopeBuffer masterScope;
     juce::File getRecordingsFolder() const;
