@@ -187,7 +187,7 @@ void Knob::ValueTip::paint (juce::Graphics& g)
     g.setColour (ck::daylight ? ck::inkC : ck::lime.withAlpha (0.85f)); g.drawRoundedRectangle (r, 4.f, 1.2f);
     g.setFont (ck::mono (11.5f));
     g.setColour (ck::daylight ? ck::inkC : ck::phos);
-    g.drawText (text, r.reduced (6.f, 0.f), juce::Justification::centred);
+    fitText (g, text, r.reduced (6.f, 0.f), juce::Justification::centred);
 }
 
 void Knob::showTip()
@@ -305,7 +305,7 @@ ParamControl::ParamControl (MeltdeckProcessor& p, const juce::String& id, const 
     label.setFont (bold (9.f));
     label.setColour (juce::Label::textColourId, dim);
     label.setInterceptsMouseClicks (false, false);
-    label.setMinimumHorizontalScale (0.6f);
+    label.setMinimumHorizontalScale (0.5f);   // (squeeze, never cut, when TEXT SIZE is up)
 
     if (dynamic_cast<juce::AudioParameterBool*> (prm) != nullptr)
     {
@@ -477,9 +477,9 @@ void ArtView::paint (juce::Graphics& g)
             }
             g.setColour (ink);
             g.setFont (bold (36.f));
-            g.drawText (juce::String (deck + 1), r.translated (2.f * ck::sx(), 2.f), juce::Justification::centred);
+            fitText (g, juce::String (deck + 1), r.translated (2.f * ck::sx(), 2.f), juce::Justification::centred);
             g.setColour (juce::Colours::white);
-            g.drawText (juce::String (deck + 1), r, juce::Justification::centred);
+            fitText (g, juce::String (deck + 1), r, juce::Justification::centred);
         }
     }
     drawHolo (g, r, 6.f, skin, 2.2f, 31 + deck * 5); // trading-card foil, strongest on the art
@@ -578,7 +578,7 @@ void Waveform::paintLive (juce::Graphics& g, juce::Rectangle<float> r)
     g.setFont (bold (9.f));
     g.setColour (juce::Colours::white.withAlpha (0.55f));
     const double sb = spanBeats[juce::jlimit (0, 5, liveZoom)];
-    g.drawText ("KIT    LIVE  " + (sb >= 4.0 ? juce::String ((int) (sb / 4.0)) + (sb >= 8.0 ? " BARS" : " BAR") : juce::String (sb, 1) + " BEAT" + (sb == 1.0 ? "" : "S")),
+    fitText (g, "KIT    LIVE  " + (sb >= 4.0 ? juce::String ((int) (sb / 4.0)) + (sb >= 8.0 ? " BARS" : " BAR") : juce::String (sb, 1) + " BEAT" + (sb == 1.0 ? "" : "S")),
                 r.reduced (6.f, 3.f), juce::Justification::topLeft);
 }
 
@@ -712,7 +712,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
     {
         g.setColour (dim);
         g.setFont (bold (12.f));
-        g.drawText ("DROP AUDIO HERE / LOAD / RECORD INTO THIS DECK", r, juce::Justification::centred);
+        fitText (g, "DROP AUDIO HERE / LOAD / RECORD INTO THIS DECK", r, juce::Justification::centred);
         g.setColour (juce::Colour (0xff3a3f4a));
         g.drawRoundedRectangle (r, 5.f, 1.f);
         return;
@@ -748,7 +748,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
             {
                 g.setFont (bold (8.5f));
                 g.setColour (juce::Colours::white.withAlpha (0.35f));
-                g.drawText (juce::String (k / 4 + 1), juce::Rectangle<float> (x + 2.f, r.getY() + 1.f, 30.f, 10.f), juce::Justification::left);
+                fitText (g, juce::String (k / 4 + 1), juce::Rectangle<float> (x + 2.f, r.getY() + 1.f, 30.f, 10.f), juce::Justification::left);
             }
         }
     }
@@ -765,7 +765,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
             g.drawLine (juce::jmax (x, cr.getX()), juce::jmin (cr.getBottom(), cr.getBottom() - (cr.getX() - x)),
                         juce::jmin (x + cr.getHeight(), cr.getRight()), juce::jmax (cr.getY(), cr.getBottom() - (juce::jmin (x + cr.getHeight(), cr.getRight()) - x)), 1.f);
         g.setFont (bold (9.f));
-        g.drawText ("CHOP", cr.reduced (3.f, 1.f), juce::Justification::topRight);
+        fitText (g, "CHOP", cr.reduced (3.f, 1.f), juce::Justification::topRight);
     }
     // glitch window: same idea, cross-hatched in cyan/magenta, labelled at the bottom
     const double gs = d.uiGlitchStart.load(), ge = d.uiGlitchEnd.load();
@@ -780,7 +780,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
         for (float x = gr.getX() + 3.f; x < gr.getRight(); x += 9.f)
             g.drawVerticalLine ((int) x, gr.getBottom() - 6.f, gr.getBottom());
         g.setFont (bold (9.f));
-        g.drawText (mash > 0.01f ? "GLITCH  MASH" : "GLITCH", gr.reduced (3.f, 1.f), juce::Justification::bottomRight);
+        fitText (g, mash > 0.01f ? "GLITCH  MASH" : "GLITCH", gr.reduced (3.f, 1.f), juce::Justification::bottomRight);
     }
     const double ls = d.uiLoopStart.load(), ll = d.uiLoopLen.load();
     if (ls >= 0.0 && ll > 0.0)
@@ -915,7 +915,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
             g.fillRect (tag);
             g.setColour (lit ? ink : deckCol[deck]);
             g.setFont (bold (9.f));
-            g.drawText (juce::String (k + 1), tag, juce::Justification::centred);
+            fitText (g, juce::String (k + 1), tag, juce::Justification::centred);
         }
     }
 
@@ -931,7 +931,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
         g.fillRect (tag);
         g.setColour (ink);
         g.setFont (bold (10.f));
-        g.drawText (juce::String (cIdx + 1), tag, juce::Justification::centred);
+        fitText (g, juce::String (cIdx + 1), tag, juce::Justification::centred);
     }
 
     // START marker: a green flag (Alt-click the wave to move it)
@@ -946,7 +946,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
             flag.addTriangle (x + 1.f, r.getBottom() - 16.f, x + 13.f, r.getBottom() - 11.f, x + 1.f, r.getBottom() - 6.f);
             g.fillPath (flag);
             g.setFont (bold (9.f));
-            g.drawText ("START", juce::Rectangle<float> (x + 14.f, r.getBottom() - 17.f, 40.f, 12.f), juce::Justification::centredLeft);
+            fitText (g, "START", juce::Rectangle<float> (x + 14.f, r.getBottom() - 17.f, 40.f, 12.f), juce::Justification::centredLeft);
         }
     }
 
@@ -968,7 +968,7 @@ void Waveform::paintTrack (juce::Graphics& g, juce::Rectangle<float> r)
     {
         g.setColour (dim.withAlpha (0.55f));
         g.setFont (bold (9.f));
-        g.drawText ("FREQ COLOUR", r.reduced (5.f, 2.f), juce::Justification::topRight);
+        fitText (g, "FREQ COLOUR", r.reduced (5.f, 2.f), juce::Justification::topRight);
     }
     g.setColour (juce::Colour (0xff3a3f4a));
     g.drawRoundedRectangle (r, 5.f, 1.f);
@@ -1210,7 +1210,7 @@ void BigBpm::paint (juce::Graphics& g)
 
     g.setFont (bold (9.f));
     g.setColour (dim);
-    g.drawText (deck < 0 ? "BPM" : (synced ? "MASTER" : "TRACK BPM"), r.reduced (5.f, 2.f).removeFromTop (12.f), juce::Justification::left);
+    fitText (g, deck < 0 ? "BPM" : (synced ? "MASTER" : "TRACK BPM"), r.reduced (5.f, 2.f).removeFromTop (12.f), juce::Justification::left);
     const float shown = showsMaster() ? master : v;
     g.setColour (numCol.withAlpha (0.25f));
     g.setFont (bold (juce::jmin (30.f, r.getHeight() * 0.52f)));
@@ -1218,14 +1218,14 @@ void BigBpm::paint (juce::Graphics& g)
     // under the number, in dark grey: the track's own (native) BPM; empty deck or master: ghost segments
     const bool native = deck >= 0 && proc.getDeck (deck).getSampleForGui() != nullptr;
     if (native) g.setColour (juce::Colour (0xff59605e).withAlpha (0.55f));
-    g.drawText (native ? juce::String (proc.apvts.getRawParameterValue (Params::d (deck, "sbpm"))->load(), 1) : juce::String ("888.8"),
+    fitText (g, native ? juce::String (proc.apvts.getRawParameterValue (Params::d (deck, "sbpm"))->load(), 1) : juce::String ("888.8"),
                 numArea.translated (2.f * ck::sx(), 3.f), juce::Justification::centred);
     g.setColour (numCol);
-    g.drawText (juce::String (shown, 1), numArea, juce::Justification::centred);
+    fitText (g, juce::String (shown, 1), numArea, juce::Justification::centred);
     g.setFont (bold (8.5f));
     g.setColour (deck >= 0 && sub.contains ("ON GRID") ? stemCol[0].withAlpha (0.85f) : dim);
     if (deck >= 0 && synced) g.setColour (dim.brighter (0.3f));
-    g.drawText (sub, r.reduced (4.f, 2.f).removeFromBottom (11.f), juce::Justification::centred);
+    fitText (g, sub, r.reduced (4.f, 2.f).removeFromBottom (11.f), juce::Justification::centred);
 
     if (deck >= 0)
     {
@@ -1236,7 +1236,7 @@ void BigBpm::paint (juce::Graphics& g)
         g.drawRoundedRectangle (lamp, 3.f, 1.2f);
         g.setFont (bold (8.5f));
         g.setColour (synced ? ink : dim);
-        g.drawText ("SYNC", lamp, juce::Justification::centred);
+        fitText (g, "SYNC", lamp, juce::Justification::centred);
     }
     g.setColour (accent.withAlpha (0.6f));
     g.drawRoundedRectangle (r, 5.f, 1.4f);
@@ -1334,7 +1334,7 @@ void InputMeter::paint (juce::Graphics& g)
     const bool silent = db < -70.f;
     g.setColour (silent ? rec : dim);
     const juce::String srcName = src == 0 ? "INPUT" : (src == 1 ? "EXT IN" : "MASTER");
-    g.drawText (srcName + (silent ? "  NO SIGNAL" : "  " + juce::String (juce::roundToInt (db)) + " dB"), r.reduced (3.f, 0.f).removeFromBottom (r.getHeight() * 0.55f),
+    fitText (g, srcName + (silent ? "  NO SIGNAL" : "  " + juce::String (juce::roundToInt (db)) + " dB"), r.reduced (3.f, 0.f).removeFromBottom (r.getHeight() * 0.55f),
                 juce::Justification::centredLeft);
 }
 
@@ -1371,7 +1371,7 @@ void CuePad::paintOverChildren (juce::Graphics& g)
         g.fillRoundedRectangle (r.getX() + 2.f, r.getY() + 2.f, 11.f, 10.f, 2.f);
         g.setColour (deckCol[deck].brighter (0.5f));
         g.setFont (bold (8.f));
-        g.drawText ("S", juce::Rectangle<float> (r.getX() + 2.f, r.getY() + 2.f, 11.f, 10.f), juce::Justification::centred);
+        fitText (g, "S", juce::Rectangle<float> (r.getX() + 2.f, r.getY() + 2.f, 11.f, 10.f), juce::Justification::centred);
     }
     const auto key = padKeyLabel (proc, deck, cue);
     if (key.isNotEmpty())
@@ -1381,7 +1381,7 @@ void CuePad::paintOverChildren (juce::Graphics& g)
         g.fillRoundedRectangle (kb, 2.f);
         g.setColour (juce::Colours::white.withAlpha (0.85f));
         g.setFont (bold (8.f));
-        g.drawText (key, kb, juce::Justification::centred);
+        fitText (g, key, kb, juce::Justification::centred);
     }
 }
 
@@ -1421,7 +1421,7 @@ void CuePad::paint (juce::Graphics& g)
             drawCockpitKey (g, r, c, set, isMouseOver(), down);
             g.setColour (set ? ink : ck::stencil);
             g.setFont (ck::mono (13.f));
-            g.drawText (juce::String (cue + 1), r.translated (down ? 1.f : 0.f, down ? 1.f : 0.f), juce::Justification::centred);
+            fitText (g, juce::String (cue + 1), r.translated (down ? 1.f : 0.f, down ? 1.f : 0.f), juce::Justification::centred);
             drawLearnOverlay (g, *this, proc, (int) getProperties()["lt"]);
             return;
         }
@@ -1443,7 +1443,7 @@ void CuePad::paint (juce::Graphics& g)
     g.drawRoundedRectangle (r, 4.f, 1.8f);
     g.setColour (set ? ink : dim);
     g.setFont (bold (13.f));
-    g.drawText (juce::String (cue + 1), r, juce::Justification::centred);
+    fitText (g, juce::String (cue + 1), r, juce::Justification::centred);
     drawLearnOverlay (g, *this, proc, (int) getProperties()["lt"]);
 }
 
@@ -1494,7 +1494,7 @@ void DragOut::paint (juce::Graphics& g)
     if (label.isNotEmpty())
     {
         g.setFont (ck::mono (9.5f));
-        g.drawText (label, b.withTrimmedRight (3.f), juce::Justification::centredLeft, false);
+        fitText (g, label, b.withTrimmedRight (3.f), juce::Justification::centredLeft, false);
     }
 }
 
@@ -1527,7 +1527,7 @@ void RouteJack::paint (juce::Graphics& g)
     {
         g.setColour (plugged ? col : (hot ? ck::paper : ck::stencil));
         g.setFont (ck::mono (9.5f));
-        g.drawText (label, juce::Rectangle<float> (d + 5.f, 0.f, getWidth() - d - 5.f, (float) getHeight()), juce::Justification::centredLeft, false);
+        fitText (g, label, juce::Rectangle<float> (d + 5.f, 0.f, getWidth() - d - 5.f, (float) getHeight()), juce::Justification::centredLeft, false);
     }
 }
 
@@ -2676,13 +2676,13 @@ void KitPage::paint (juce::Graphics& g)
         else { g.setColour (ck::slateHi.withAlpha (0.6f)); g.drawRoundedRectangle (b.reduced (0.5f), 3.f, 1.f); }
         g.setColour (p == ep ? ink : (isPlay ? ck::phos : ck::stencil));
         g.setFont (ck::mono (12.f));
-        g.drawText (juce::String::charToString ((juce::juce_wchar) ('A' + p)), b.withTrimmedBottom (4.f), juce::Justification::centred);
+        fitText (g, juce::String::charToString ((juce::juce_wchar) ('A' + p)), b.withTrimmedBottom (4.f), juce::Justification::centred);
         if (kit.patternHasNotes (p)) { g.setColour ((p == ep ? ink : col).withAlpha (0.8f)); g.fillRect (b.getX() + 6.f, b.getBottom() - 4.f, b.getWidth() - 12.f, 2.f); }
         if (kit.chain.load())
         {
             g.setFont (ck::mono (7.5f));
             g.setColour (p == ep ? ink : ck::lime);
-            g.drawText (juce::String::charToString (0xd7) + juce::String (kit.reps[p].load()), b.reduced (2.f, 1.f), juce::Justification::topRight);
+            fitText (g, juce::String::charToString (0xd7) + juce::String (kit.reps[p].load()), b.reduced (2.f, 1.f), juce::Justification::topRight);
         }
     }
 
@@ -2708,14 +2708,14 @@ void KitPage::paint (juce::Graphics& g)
     {
         const int nk = fxBank ? numFxKnobs : 7;
         const float kw = knobBankW / nk;
-        for (int kk = 0; kk < nk; ++kk) g.drawText ((fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (c.knobs + kk * kw, ly - 2.f, kw, 11.f), juce::Justification::centred);
+        for (int kk = 0; kk < nk; ++kk) fitText (g, (fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (c.knobs + kk * kw, ly - 2.f, kw, 11.f), juce::Justification::centred);
     }
-    g.drawText ("REV", juce::Rectangle<float> (c.rv - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
-    g.drawText ("SW", juce::Rectangle<float> (c.sw - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
-    g.drawText ("DK", juce::Rectangle<float> (c.dk - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
-    g.drawText ("M", juce::Rectangle<float> (c.m, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
-    g.drawText ("S", juce::Rectangle<float> (c.s, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
-    g.drawText ("HIT", juce::Rectangle<float> (c.hitL, ly - 2.f, 60.f, 11.f), juce::Justification::centredLeft);
+    fitText (g, "REV", juce::Rectangle<float> (c.rv - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
+    fitText (g, "SW", juce::Rectangle<float> (c.sw - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
+    fitText (g, "DK", juce::Rectangle<float> (c.dk - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
+    fitText (g, "M", juce::Rectangle<float> (c.m, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
+    fitText (g, "S", juce::Rectangle<float> (c.s, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
+    fitText (g, "HIT", juce::Rectangle<float> (c.hitL, ly - 2.f, 60.f, 11.f), juce::Justification::centredLeft);
 
     bool anySolo = false;
     for (auto& q : kit.rs) anySolo |= q.solo.load();
@@ -2733,7 +2733,7 @@ void KitPage::paint (juce::Graphics& g)
         if (lvl > 0.02f && audible) ck::glowRect (g, nm.withWidth (nm.getWidth() * lvl), rc, 0.5f * lvl + 0.2f);
         g.setColour (has ? (audible ? rc : rc.withAlpha (0.45f)) : ck::stencil.withAlpha (0.35f));
         g.setFont (ck::mono (9.5f));
-        g.drawText (bd::rowNames[r], nm.reduced (4.f, 0.f), juce::Justification::centredLeft);
+        fitText (g, bd::rowNames[r], nm.reduced (4.f, 0.f), juce::Justification::centredLeft);
         if (proc.uiRankPreview[deck].load() == r) { g.setColour (rc); g.drawRoundedRectangle (nm, 3.f, 1.6f); }   // playing through
         // hit selector: < name >   (click the name for the whole list)
         auto lcd = juce::Rectangle<float> (c.hitName, rr.getY() + 2.f, c.hitR - c.hitName, rr.getHeight() - 4.f);
@@ -2741,17 +2741,17 @@ void KitPage::paint (juce::Graphics& g)
         g.setColour (ck::slateLo); g.drawRect (lcd, 1.f);
         g.setColour (has ? ck::stencil : ck::stencil.withAlpha (0.25f));
         g.setFont (ck::mono (11.f));
-        g.drawText ("<", juce::Rectangle<float> (c.hitL, rr.getY(), 14.f, rr.getHeight()), juce::Justification::centred);
-        g.drawText (">", juce::Rectangle<float> (c.hitR, rr.getY(), 14.f, rr.getHeight()), juce::Justification::centred);
+        fitText (g, "<", juce::Rectangle<float> (c.hitL, rr.getY(), 14.f, rr.getHeight()), juce::Justification::centred);
+        fitText (g, ">", juce::Rectangle<float> (c.hitR, rr.getY(), 14.f, rr.getHeight()), juce::Justification::centred);
         g.setFont (ck::mono (9.5f));
         if (has)
         {
             const int sel = juce::jlimit (0, (int) k->rows[r].size() - 1, kit.rs[r].sel.load());
             g.setColour (ck::phos);
-            g.drawText (k->rows[r][(size_t) sel].name, lcd.reduced (4.f, 0.f), juce::Justification::centredLeft);
+            fitText (g, k->rows[r][(size_t) sel].name, lcd.reduced (4.f, 0.f), juce::Justification::centredLeft);
             g.setColour (ck::phos.withAlpha (0.5f));
             const auto cnt = juce::String (sel + 1) + "/" + juce::String (k->rows[r].size());
-            g.drawText (cnt, lcd.reduced (4.f, 0.f), juce::Justification::centredRight);
+            fitText (g, cnt, lcd.reduced (4.f, 0.f), juce::Justification::centredRight);
             // SLICE BANK marks, left of the count: a star = favourite, a dot = in the bank
             const float mx = lcd.getRight() - 6.f - ck::mono (9.5f).getStringWidthFloat (cnt) - 6.f, my = lcd.getCentreY();
             if (favMarks.count (r * 100 + sel) > 0)
@@ -2765,7 +2765,7 @@ void KitPage::paint (juce::Graphics& g)
         else
         {
             g.setColour (ck::stencil.withAlpha (0.3f));
-            g.drawText (kit.uiState.load() == 1 ? "..." : "--", lcd.reduced (4.f, 0.f), juce::Justification::centredLeft);
+            fitText (g, kit.uiState.load() == 1 ? "..." : "--", lcd.reduced (4.f, 0.f), juce::Justification::centredLeft);
         }
         if (padView) continue;
         // steps: brightness = velocity, the number = which hit plays
@@ -2811,7 +2811,7 @@ void KitPage::paint (juce::Graphics& g)
                 {
                     g.setColour (ck::inkC);
                     g.setFont (ck::mono (juce::jlimit (7.f, 13.f, cw * 0.5f)));
-                    g.drawText (juce::String (v), cell.withTrimmedBottom (2.f), juce::Justification::centred);
+                    fitText (g, juce::String (v), cell.withTrimmedBottom (2.f), juce::Justification::centred);
                 }
             }
             if (st == playing)
@@ -2877,7 +2877,7 @@ void KitPage::paint (juce::Graphics& g)
         g.setFont (ck::mono (9.5f));
         auto tip = juce::Rectangle<float> (juce::jmax (4.f, end.x - 230.f), end.y - 8.f, 200.f, 16.f);
         g.setColour (ck::inkC.withAlpha (0.92f)); g.fillRoundedRectangle (tip, 3.f);
-        g.setColour (ok ? kitRowCol[tr] : ck::stencil); g.drawText (t, tip, juce::Justification::centred);
+        g.setColour (ok ? kitRowCol[tr] : ck::stencil); fitText (g, t, tip, juce::Justification::centred);
     }
 
     if (! padView)
@@ -2909,7 +2909,7 @@ void KitPage::paint (juce::Graphics& g)
             if (tip.getY() < headH) tip.setY (cr.getBottom() + 3.f);
             g.setColour (ck::inkC.withAlpha (0.92f)); g.fillRoundedRectangle (tip, 3.f);
             g.setColour (ck::phos); g.setFont (ck::mono (9.5f));
-            g.drawText (dragInfo, tip, juce::Justification::centred);
+            fitText (g, dragInfo, tip, juce::Justification::centred);
         }
         return;
     }
@@ -2936,15 +2936,15 @@ void KitPage::paint (juce::Graphics& g)
         if (pd == padSel) ck::brackets (g, b.expanded (2.f), 7.f, 1.5f);
         g.setFont (ck::mono (10.f));
         g.setColour (ck::stencil);
-        g.drawText (juce::String (pd + 1), face.reduced (6.f, 4.f), juce::Justification::topLeft);
+        fitText (g, juce::String (pd + 1), face.reduced (6.f, 4.f), juce::Justification::topLeft);
         if (padKeysOn (proc))
         {
             g.setColour (ck::phos.withAlpha (0.8f));
-            g.drawText (juce::String::charToString ((juce::juce_wchar) padKeys[pd]).toUpperCase(), face.reduced (6.f, 4.f), juce::Justification::topRight);
+            fitText (g, juce::String::charToString ((juce::juce_wchar) padKeys[pd]).toUpperCase(), face.reduced (6.f, 4.f), juce::Justification::topRight);
         }
         g.setColour (has ? rc : rc.withAlpha (0.4f));
         g.setFont (ck::mono (11.f));
-        g.drawText (bd::rowNames[r], face.withTrimmedTop (face.getHeight() * 0.28f).withHeight (face.getHeight() * 0.22f), juce::Justification::centred);
+        fitText (g, bd::rowNames[r], face.withTrimmedTop (face.getHeight() * 0.28f).withHeight (face.getHeight() * 0.22f), juce::Justification::centred);
         g.setColour (ck::phos.withAlpha (has ? 0.9f : 0.3f));
         g.setFont (ck::mono (9.f));
         juce::String hn = "--";
@@ -2958,11 +2958,11 @@ void KitPage::paint (juce::Graphics& g)
                 if (hi >= 0 && hi < (int) k->rows[r].size()) hn = k->rows[r][(size_t) hi].name + (hsel < 0 ? " *" : "");
             }
         }
-        g.drawText (hn, face.withTrimmedTop (face.getHeight() * 0.5f).withHeight (face.getHeight() * 0.2f), juce::Justification::centred);
+        fitText (g, hn, face.withTrimmedTop (face.getHeight() * 0.5f).withHeight (face.getHeight() * 0.2f), juce::Justification::centred);
         const bool learning = kit.padLearn.load() == sl;
         g.setColour (learning ? (((now / 250) % 2 == 0) ? learn : ck::stencil) : ck::stencil.withAlpha (0.7f));
         g.setFont (ck::mono (8.f));
-        g.drawText (learning ? juce::String ("HIT A PAD...") : midiNoteText (kit.padMidi[sl].load()), face.reduced (5.f, 4.f), juce::Justification::bottomRight);
+        fitText (g, learning ? juce::String ("HIT A PAD...") : midiNoteText (kit.padMidi[sl].load()), face.reduced (5.f, 4.f), juce::Justification::bottomRight);
         if (dropHover && b.contains (getMouseXYRelative().toFloat())) { g.setColour (ck::orange); g.drawRoundedRectangle (b.expanded (2.f), 8.f, 2.f); }
     }
     // the selected pad + help, right of the pads
@@ -2972,7 +2972,7 @@ void KitPage::paint (juce::Graphics& g)
     {
         const int ps = slotOf (padSel);
         const int r = juce::jlimit (0, bd::numRows - 1, kit.padRow[ps].load());
- g.drawText ("BANK " + bankLabel (ps / bd::numPads) + "  PAD " + juce::String (padSel + 1) + "  " + bd::rowNames[r] + "  " + midiNoteText (kit.padMidi[ps].load()), info, juce::Justification::centredLeft);
+ fitText (g, "BANK " + bankLabel (ps / bd::numPads) + "  PAD " + juce::String (padSel + 1) + "  " + bd::rowNames[r] + "  " + midiNoteText (kit.padMidi[ps].load()), info, juce::Justification::centredLeft);
     }
     g.setColour (ck::stencil); g.setFont (ck::mono (9.f));
     const char* help[] { "Click a pad: higher on the pad = harder hit.", "Right-click a pad: pick its rank and hit.",
@@ -3326,8 +3326,8 @@ void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
     {
         const char* sn[8] { "APP IN", "EXT IN", "MASTER", "COMPUTER", "DECK 1", "DECK 2", "DECK 3", "DECK 4" };
         g.setColour (cyan.withAlpha (0.85f));
-        g.drawText ("SAMPLER  <  " + juce::String (sn[juce::jlimit (0, 7, src)]), juce::Rectangle<float> (x, y, f.getWidth() - 8.f, 12.f), juce::Justification::centredLeft);
-        if (val0 ("rec") > 0.5f) { g.setColour (rec); g.drawText ("REC " + juce::String (proc.uiRecSeconds.load(), 1) + "s", juce::Rectangle<float> (x, y, f.getWidth() - 12.f, 12.f), juce::Justification::centredRight); }
+        fitText (g, "SAMPLER  <  " + juce::String (sn[juce::jlimit (0, 7, src)]), juce::Rectangle<float> (x, y, f.getWidth() - 8.f, 12.f), juce::Justification::centredLeft);
+        if (val0 ("rec") > 0.5f) { g.setColour (rec); fitText (g, "REC " + juce::String (proc.uiRecSeconds.load(), 1) + "s", juce::Rectangle<float> (x, y, f.getWidth() - 12.f, 12.f), juce::Justification::centredRight); }
         y -= 12.f;
     }
     else
@@ -3339,12 +3339,12 @@ void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
         juce::Rectangle<float> tr (x, y, w, 12.f);
         g.setColour (lit ? c.withAlpha (0.25f) : juce::Colours::transparentBlack); g.fillRoundedRectangle (tr, 2.f);
         g.setColour (lit ? c : stencil.withAlpha (0.7f)); g.drawRoundedRectangle (tr, 2.f, 0.8f);
-        g.drawText (t, tr, juce::Justification::centred);
+        fitText (g, t, tr, juce::Justification::centred);
         tags.push_back ({ tr, id });
         x += w + 3.f;
     };
     g.setColour (cyan.withAlpha (0.85f));
-    g.drawText ("SAMPLER", juce::Rectangle<float> (x, y, 50.f, 12.f), juce::Justification::centredLeft);
+    fitText (g, "SAMPLER", juce::Rectangle<float> (x, y, 50.f, 12.f), juce::Justification::centredLeft);
     x += 52.f;
     const char* sn[8] { "APP IN", "EXT IN", "MASTER", "COMPUTER", "D1", "D2", "D3", "D4" };
     y += 15.f; x = f.getX() + 4.f;
@@ -3391,7 +3391,7 @@ void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
     g.setColour (lv > 0.97f ? rec : phos.withAlpha (0.8f)); g.fillRect (meter.withWidth (meter.getWidth() * lv));
     g.setFont (mono (8.f)); g.setColour (stencil);
     juce::String info = src == 3 ? proc.systemAudio.getStatus() : (src == 1 ? juce::String ("External input: pick the device in AUDIO I/O") : juce::String ("Live: what REC will take"));
-    g.drawText (info, juce::Rectangle<float> (sc.getX(), f.getBottom() - 12.f, sc.getWidth() - 64.f, 10.f), juce::Justification::centredLeft);
+    fitText (g, info, juce::Rectangle<float> (sc.getX(), f.getBottom() - 12.f, sc.getWidth() - 64.f, 10.f), juce::Justification::centredLeft);
 }
 
 void EqScreen::set (const char* id, float v)
@@ -3426,7 +3426,7 @@ void StemSlide::paint (juce::Graphics& g)
     g.setColour (muted ? col.withAlpha (0.4f) : col); g.drawRoundedRectangle (r, 4.f, 1.2f);
     g.setColour (muted ? juce::Colours::white.withAlpha (0.4f) : juce::Colours::white);
     g.setFont (juce::FontOptions (11.f, juce::Font::bold));
-    g.drawText (juce::String (Params::stemShort[stem]).toUpperCase() + (muted ? "  OFF" : "  " + juce::String (juce::roundToInt (v * 100.f)) + "%"), r, juce::Justification::centred);
+    fitText (g, juce::String (Params::stemShort[stem]).toUpperCase() + (muted ? "  OFF" : "  " + juce::String (juce::roundToInt (v * 100.f)) + "%"), r, juce::Justification::centred);
 }
 void StemSlide::mouseDown (const juce::MouseEvent&)
 {
@@ -3534,7 +3534,7 @@ void EqScreen::paint (juce::Graphics& g)
             auto tr = modeTag (m);
             g.setColour (juce::Colours::black.withAlpha (0.65f)); g.fillRoundedRectangle (tr, 2.f);
             g.setColour (mode == m ? rubyHi : cyan.withAlpha (0.7f)); g.drawRoundedRectangle (tr, 2.f, mode == m ? 1.2f : 0.8f);
-            g.drawText (mn[m], tr, juce::Justification::centred);
+            fitText (g, mn[m], tr, juce::Justification::centred);
         }
     };
     if (mode == 2) { modeTabs(); return; }
@@ -3559,7 +3559,7 @@ void EqScreen::paint (juce::Graphics& g)
         if (hz != 30.f && hz != 20000.f)
         {
             g.setColour (cyan.withAlpha (0.6f));
-            g.drawText (hz >= 1000.f ? juce::String ((int) (hz / 1000.f)) + "k" : juce::String ((int) hz), juce::Rectangle<float> (x - 14.f, pl.getBottom() + 2.f, 28.f, 9.f), juce::Justification::centred);
+            fitText (g, hz >= 1000.f ? juce::String ((int) (hz / 1000.f)) + "k" : juce::String ((int) hz), juce::Rectangle<float> (x - 14.f, pl.getBottom() + 2.f, 28.f, 9.f), juce::Justification::centred);
         }
     }
     for (float db : { -12.f, -6.f, 0.f, 6.f, 12.f })
@@ -3567,7 +3567,7 @@ void EqScreen::paint (juce::Graphics& g)
         const float y = yOf (db);
         g.setColour (cyan.withAlpha (db == 0.f ? 0.35f : 0.12f)); g.drawHorizontalLine ((int) y, pl.getX(), pl.getRight());
         g.setColour (cyan.withAlpha (0.6f));
-        g.drawText ((db > 0 ? "+" : "") + juce::String ((int) db), juce::Rectangle<float> (f.getX() + 1.f, y - 5.f, 20.f, 10.f), juce::Justification::centredLeft);
+        fitText (g, (db > 0 ? "+" : "") + juce::String ((int) db), juce::Rectangle<float> (f.getX() + 1.f, y - 5.f, 20.f, 10.f), juce::Justification::centredLeft);
     }
 
     // spectrum: ruby neon bars with a soft glow (kept low so the curve stays on top) ...
@@ -3629,7 +3629,7 @@ void EqScreen::paint (juce::Graphics& g)
         g.setColour (juce::Colours::black.withAlpha (bon ? 0.85f : 0.5f)); g.fillEllipse (hr.expanded (1.f));
         g.setColour ((on && bon) ? (hot ? paper : phos) : stencil.withAlpha (bon ? 0.8f : 0.45f));
         g.drawEllipse (hr.reduced (0.5f), hot ? 2.f : 1.3f);
-        g.setFont (mono (8.f)); g.drawText (juce::String (b + 1), hr, juce::Justification::centred);
+        g.setFont (mono (8.f)); fitText (g, juce::String (b + 1), hr, juce::Justification::centred);
         if (hot)
         {
             const float hz = val (eqId (b, "Hz").toRawUTF8()), db = val (eqId (b, "Db").toRawUTF8());
@@ -3639,7 +3639,7 @@ void EqScreen::paint (juce::Graphics& g)
             t << " Q" << juce::String (val (eqId (b, "Q").toRawUTF8()), 1) << (bon ? "" : " OFF");
             auto tip = juce::Rectangle<float> (juce::jlimit (pl.getX(), pl.getRight() - 160.f, h.x - 80.f), h.y < pl.getCentreY() ? h.y + 10.f : h.y - 22.f, 160.f, 12.f);
             g.setColour (juce::Colours::black.withAlpha (0.85f)); g.fillRect (tip);
-            g.setColour (paper); g.drawText (t, tip, juce::Justification::centred);
+            g.setColour (paper); fitText (g, t, tip, juce::Justification::centred);
         }
     }
     // out meter (right edge): the loop's level after the EQ
@@ -3664,12 +3664,12 @@ void EqScreen::paint (juce::Graphics& g)
         juce::Rectangle<float> tr (x, f.getY() + 2.f, w, 12.f);
         g.setColour (lit ? c.withAlpha (0.22f) : juce::Colours::transparentBlack); g.fillRoundedRectangle (tr, 2.f);
         g.setColour (lit ? c : stencil.withAlpha (0.7f)); g.drawRoundedRectangle (tr, 2.f, 0.8f);
-        g.drawText (t, tr, juce::Justification::centred);
+        fitText (g, t, tr, juce::Justification::centred);
         tags.push_back ({ tr, id });
         x += w + 3.f;
     };
     g.setColour (cyan.withAlpha (0.85f));
-    g.drawText ("TRACK EQ", juce::Rectangle<float> (x, f.getY() + 2.f, 52.f, 12.f), juce::Justification::centredLeft);
+    fitText (g, "TRACK EQ", juce::Rectangle<float> (x, f.getY() + 2.f, 52.f, 12.f), juce::Justification::centredLeft);
     x += 54.f;
     tag (tgOn, on ? "ON" : "BYP", on, phos);
     tag (tgFlat, "FLAT", false, phos);
@@ -3684,7 +3684,7 @@ void EqScreen::paint (juce::Graphics& g)
             juce::Rectangle<float> tr (bx - w, pl.getY() + 2.f, w, 12.f);
             g.setColour (juce::Colours::black.withAlpha (0.7f)); g.fillRoundedRectangle (tr, 2.f);
             g.setColour (dragTag == id ? paper : cyan); g.drawRoundedRectangle (tr, 2.f, 0.8f);
-            g.drawText (t, tr, juce::Justification::centred);
+            fitText (g, t, tr, juce::Justification::centred);
             tags.push_back ({ tr, id });
             bx -= w + 3.f;
         };
@@ -3697,7 +3697,7 @@ void EqScreen::paint (juce::Graphics& g)
             juce::Rectangle<float> cr (cx, pl.getY() + 2.f, 13.f, 12.f);
             g.setColour (bon ? phos.withAlpha (0.25f) : juce::Colours::black.withAlpha (0.7f)); g.fillRoundedRectangle (cr, 2.f);
             g.setColour (bon ? phos : stencil.withAlpha (0.6f)); g.drawRoundedRectangle (cr, 2.f, 0.8f);
-            g.drawText (juce::String (b + 1), cr, juce::Justification::centred);
+            fitText (g, juce::String (b + 1), cr, juce::Justification::centred);
             tags.push_back ({ cr, tgBand + b });
             cx += 15.f;
         }
@@ -3709,7 +3709,7 @@ void EqScreen::paint (juce::Graphics& g)
     else
     {
         g.setFont (mono (8.5f)); g.setColour (cyan.withAlpha (0.85f));
-        g.drawText ("TRACK EQ", f.reduced (6.f, 3.f).removeFromTop (12.f), juce::Justification::centredLeft);
+        fitText (g, "TRACK EQ", f.reduced (6.f, 3.f).removeFromTop (12.f), juce::Justification::centredLeft);
     }
     modeTabs();
 
@@ -4219,7 +4219,7 @@ void DeckStrip::paint (juce::Graphics& g)
         for (auto& l : fxLabelRows)
         {
             g.setColour (ck::orange.withAlpha (0.85f));
-            g.drawText (en[juce::jlimit (0, 5, l.page)], l.r.toFloat(), juce::Justification::centredLeft);
+            fitText (g, en[juce::jlimit (0, 5, l.page)], l.r.toFloat(), juce::Justification::centredLeft);
         }
     }
     if (! collapsed && ! fxTabArea.isEmpty())
@@ -4229,7 +4229,7 @@ void DeckStrip::paint (juce::Graphics& g)
         g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (a, 4.f);
         g.setColour (ck::orange.withAlpha (0.45f)); g.drawRoundedRectangle (a.reduced (0.5f), 4.f, 1.f);
         g.setFont (ck::mono (9.5f)); g.setColour (ck::orange.withAlpha (0.85f));
-        g.drawText ("EFFECTS", a.withWidth (58.f), juce::Justification::centred);
+        fitText (g, "EFFECTS", a.withWidth (58.f), juce::Justification::centred);
     }
     if (skin.skin != cockpit) return;
     drawScreenBezel (g, wave.getBounds().toFloat(), collapsed ? 3.f : 5.f);
@@ -4999,17 +4999,17 @@ void XyPad::paint (juce::Graphics& g)
     g.setFont (ck::mono (8.5f));
     g.setColour (ck::stencil.withAlpha (0.8f));
     const auto n = [this] (int i) { return i < labels.size() ? labels[i].toUpperCase() : juce::String(); };
-    g.drawText (n (1) + " >", r.removeFromBottom (11.f).reduced (3.f, 0.f), juce::Justification::centredRight);
+    fitText (g, n (1) + " >", r.removeFromBottom (11.f).reduced (3.f, 0.f), juce::Justification::centredRight);
     {
         juce::Graphics::ScopedSaveState ss (g);
         auto lr = getLocalBounds().toFloat().reduced (3.f);
         g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, lr.getX() + 6.f, lr.getY() + 6.f));
-        g.drawText (n (2) + " >", juce::Rectangle<float> (lr.getX() + 6.f - lr.getHeight() + 12.f, lr.getY(), lr.getHeight() - 12.f, 11.f), juce::Justification::centredRight);
+        fitText (g, n (2) + " >", juce::Rectangle<float> (lr.getX() + 6.f - lr.getHeight() + 12.f, lr.getY(), lr.getHeight() - 12.f, 11.f), juce::Justification::centredRight);
     }
     auto top = getLocalBounds().toFloat().reduced (5.f, 3.f).removeFromTop (11.f);
-    if (learnStep > 0) { g.setColour (ck::lime); g.drawText (learnStep == 1 ? "MIDI: MOVE X" : "MIDI: MOVE Y", top, juce::Justification::centredRight); }
-    else if (latch()) { g.setColour (col); g.drawText ("LATCH", top, juce::Justification::centredRight); }
-    else if (! holding) { g.setColour (ck::stencil.withAlpha (0.55f)); g.drawText ("HOLD", top, juce::Justification::centredRight); }
+    if (learnStep > 0) { g.setColour (ck::lime); fitText (g, learnStep == 1 ? "MIDI: MOVE X" : "MIDI: MOVE Y", top, juce::Justification::centredRight); }
+    else if (latch()) { g.setColour (col); fitText (g, "LATCH", top, juce::Justification::centredRight); }
+    else if (! holding) { g.setColour (ck::stencil.withAlpha (0.55f)); fitText (g, "HOLD", top, juce::Justification::centredRight); }
 }
 
 void FxUnit::refresh()
@@ -5195,7 +5195,7 @@ void SeqGrid::paint (juce::Graphics& g)
         {
             g.setColour (light ? juce::Colour (0xff5b5248) : dim);
             g.setFont (bold (juce::jmin (10.f, lh * 0.62f)));
-            g.drawText (names[ln], juce::Rectangle<float> (r.getX(), y, (float) labelW - 4.f, lh), juce::Justification::centredRight);
+            fitText (g, names[ln], juce::Rectangle<float> (r.getX(), y, (float) labelW - 4.f, lh), juce::Justification::centredRight);
         }
         const uint32_t m = masks[ln].load();
         for (int st = 0; st < Params::numSteps; ++st)
@@ -5474,7 +5474,7 @@ void SeqStrip::paint (juce::Graphics& g)
         auto br = juce::Rectangle<float> (238.f, 1.f, 54.f, getHeight() * 0.5f - 2.f);
         g.setColour (light ? juce::Colour (0xff5b5248) : dim);
         g.setFont (bold (9.f));
-        g.drawText (autoBrush ? juce::String ("AUTO") : "PAD " + juce::String (brush (0)), br, juce::Justification::centred);
+        fitText (g, autoBrush ? juce::String ("AUTO") : "PAD " + juce::String (brush (0)), br, juce::Justification::centred);
     }
 
     // whole pattern: one cell per bar, filled where this lane has steps
@@ -5515,7 +5515,7 @@ void SeqStrip::paint (juce::Graphics& g)
             {
                 g.setColour (ink);
                 g.setFont (ck::mono (juce::jlimit (8.f, 13.f, cw * 0.55f)));
-                g.drawText (juce::String (v), cell, juce::Justification::centred);
+                fitText (g, juce::String (v), cell, juce::Justification::centred);
             }
         }
         else
@@ -5532,7 +5532,7 @@ void SeqStrip::paint (juce::Graphics& g)
             {
                 g.setColour (ink);
                 g.setFont (bold (juce::jlimit (8.f, 13.f, cw * 0.55f)));
-                g.drawText (juce::String (v), cell, juce::Justification::centred);
+                fitText (g, juce::String (v), cell, juce::Justification::centred);
             }
         }
         }
@@ -5555,7 +5555,7 @@ void SeqStrip::paint (juce::Graphics& g)
     // bar number of the page
     g.setColour (light ? juce::Colour (0xff5b5248) : dim);
     g.setFont (bold (9.f));
-    g.drawText ("BAR " + juce::String (first / perBar + 1) + (count > perBar ? "-" + juce::String ((first + count - 1) / perBar + 1) : juce::String())
+    fitText (g, "BAR " + juce::String (first / perBar + 1) + (count > perBar ? "-" + juce::String ((first + count - 1) / perBar + 1) : juce::String())
                     + " / " + juce::String (nBars),
                 juce::Rectangle<float> (238.f, getHeight() * 0.5f, 54.f, getHeight() * 0.5f), juce::Justification::centred);
     juce::ignoreUnused (lane);
@@ -5641,7 +5641,7 @@ void DeckLaneGrid::paint (juce::Graphics& g)
         const float y = r.getY() + ln * lh;
         g.setColour (light ? juce::Colour (0xff5b5248) : (ln == strip.lane ? col : dim));
         g.setFont (bold (juce::jmin (10.f, lh * 0.62f)));
-        g.drawText (Params::laneNames[ln], juce::Rectangle<float> (r.getX(), y, (float) labelW - 4.f, lh), juce::Justification::centredRight);
+        fitText (g, Params::laneNames[ln], juce::Rectangle<float> (r.getX(), y, (float) labelW - 4.f, lh), juce::Justification::centredRight);
         for (int k = 0; k < count; ++k)
         {
             const int st = first + k;
@@ -5862,7 +5862,7 @@ void SquashUnit::paintOverChildren (juce::Graphics& g)
         g.setColour (bc[k].withAlpha (on ? 1.f : 0.5f));
         juce::String rd = (trims[k] >= 0.f ? "+" : "") + juce::String (trims[k], 1);
         if (gr > 0.05f) rd << "  -" << juce::String (gr, 1);
-        g.drawText (rd, juce::Rectangle<float> (band.getX(), sc.getBottom() - 11.f, band.getWidth(), 10.f), juce::Justification::centred);
+        fitText (g, rd, juce::Rectangle<float> (band.getX(), sc.getBottom() - 11.f, band.getWidth(), 10.f), juce::Justification::centred);
     }
     // crossovers (drag them)
     for (int l = 0; l < 2; ++l)
@@ -5872,17 +5872,17 @@ void SquashUnit::paintOverChildren (juce::Graphics& g)
         g.drawVerticalLine ((int) x, meter.getY(), meter.getBottom());
         g.fillEllipse (x - 3.f, meter.getY() - 3.f, 6.f, 6.f);
         g.setColour (ck::stencil);
-        g.drawText (hz >= 1000.f ? juce::String (hz / 1000.f, 1) + "k" : juce::String ((int) hz), juce::Rectangle<float> (x - 22.f, meter.getBottom() - 10.f, 44.f, 9.f), juce::Justification::centred);
+        fitText (g, hz >= 1000.f ? juce::String (hz / 1000.f, 1) + "k" : juce::String ((int) hz), juce::Rectangle<float> (x - 22.f, meter.getBottom() - 10.f, 44.f, 9.f), juce::Justification::centred);
     }
     // top line: what Amount means right now, and the clipper
     g.setColour (on ? ck::phos : ck::stencil.withAlpha (0.6f));
-    g.drawText ("THR " + juce::String ((int) thrDb) + "dB  " + juce::String (ratio, 1) + ":1" + (clip > 0.01f ? "  CLIP +" + juce::String ((int) (18.f * clip)) + "dB" : juce::String()),
+    fitText (g, "THR " + juce::String ((int) thrDb) + "dB  " + juce::String (ratio, 1) + ":1" + (clip > 0.01f ? "  CLIP +" + juce::String ((int) (18.f * clip)) + "dB" : juce::String()),
                 sc.withHeight (11.f).reduced (3.f, 0.f), juce::Justification::centredLeft);
     const float out = proc.squash.uiOut.load();
     if (out > -60.f)
     {
         g.setColour (out > -0.5f ? rec : ck::phos.withAlpha (0.7f));
-        g.drawText ("OUT " + juce::String (out, 1), sc.withHeight (11.f).reduced (3.f, 0.f), juce::Justification::centredRight);
+        fitText (g, "OUT " + juce::String (out, 1), sc.withHeight (11.f).reduced (3.f, 0.f), juce::Justification::centredRight);
     }
     if (clip > 0.01f) { g.setColour (rec.withAlpha (0.25f + 0.5f * clip)); g.fillRect (meter.getX(), meter.getY(), meter.getWidth(), 2.f); }
 }
@@ -6086,7 +6086,7 @@ void Board::cacheCockpit (float pixelScale)
 {
     // made at the screen's real pixel scale, so drawing it is a straight copy (no resampling)
     const float sc = juce::jlimit (0.5f, 4.f, pixelScale);
-    const juce::int64 key = (juce::int64) getWidth() * 4 + (juce::int64) getHeight() * 100000 + (ck::daylight ? 1 : 0) + (juce::int64) std::round (sc * 10000.f) * 1000000000LL;
+    const juce::int64 key = (juce::int64) getWidth() * 4 + (juce::int64) getHeight() * 100000 + (ck::daylight ? 1 : 0) + (juce::int64) std::round (sc * 10000.f) * 1000000000LL + (juce::int64) textBoostGen * 7919LL;
     if (key == bgKey && bgImg.isValid()) return;
     bgKey = key;
     const auto all = getLocalBounds().toFloat();
@@ -6384,7 +6384,30 @@ MeltdeckEditor::~MeltdeckEditor()
 
 void MeltdeckEditor::paint (juce::Graphics& g) { g.fillAll (ink); }
 
-void MeltdeckEditor::resized() { applyBoardTransform(); }
+void MeltdeckEditor::resized() { updateTextBoost(); applyBoardTransform(); }
+
+void MeltdeckEditor::updateTextBoost()
+{
+    const float s = juce::jmin (getWidth() / (float) designW, getHeight() / (float) designH);
+    const int mode = (int) proc.apvts.state.getProperty ("textSize", 0);
+    float b = mode == 1 ? 1.f : mode == 2 ? 1.15f : mode == 3 ? 1.3f
+            : juce::jlimit (1.f, 1.3f, std::pow (1.f / juce::jmax (0.3f, s), 0.75f));   // Auto: makes up for most of the shrink
+    b = std::round (b * 20.f) / 20.f;   // steps of 5%, so a window drag does not redo it all the time
+    if (std::abs (b - textBoost) < 0.001f) return;
+    const float ratio = b / textBoost;
+    textBoost = b;
+    ++textBoostGen;
+    // labels keep the font they were given: scale them with the change (new fonts come out boosted already)
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+    {
+        if (auto* l = dynamic_cast<juce::Label*> (&c)) l->setFont (l->getFont().withHeight (l->getFont().getHeight() * ratio));
+        for (auto* ch : c.getChildren()) walk (*ch);
+    };
+    walk (board);
+    if (getWidth() > 0) layoutBoard();
+    std::function<void (juce::Component&)> rp = [&] (juce::Component& c) { c.repaint(); for (auto* ch : c.getChildren()) rp (*ch); };
+    rp (board);
+}
 
 void MeltdeckEditor::applyBoardTransform()
 {
@@ -6752,7 +6775,7 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
                 duckTagRect[i] = r;
                 g.setColour (ui::ck::inkC.withAlpha (0.85f)); g.fillRoundedRectangle (r, 4.f);
                 g.setColour (ui::deckCol[i].withAlpha (0.6f + 0.4f * k)); g.drawRoundedRectangle (r, 4.f, 1.f);
-                g.drawText (txt, r, juce::Justification::centred);
+                fitText (g, txt, r, juce::Justification::centred);
             }
         }
     for (int i = 0; i < Params::numDecks; ++i)
@@ -7139,6 +7162,12 @@ void MeltdeckEditor::showFilesMenu()
         sk.addItem ("Cyber City (dark)", true, ! day, [this] { proc.apvts.state.setProperty ("daylight", false, nullptr); applySkin(); });
         sk.addItem ("Skinny Cream (daylight)", true, day, [this] { proc.apvts.state.setProperty ("daylight", true, nullptr); applySkin(); });
         m.addSubMenu ("Skin", sk);
+        juce::PopupMenu ts;
+        const int cur = (int) proc.apvts.state.getProperty ("textSize", 0);
+        const char* tn[] { "Auto (bigger on a small screen)", "Normal", "Large", "Larger" };
+        for (int i = 0; i < 4; ++i)
+            ts.addItem (tn[i], true, cur == i, [this, i] { proc.apvts.state.setProperty ("textSize", i, nullptr); updateTextBoost(); });
+        m.addSubMenu ("Text size", ts);
     }
     m.addItem ("Clear MIDI map (in MIDI LEARN: the selected control only)", [this] { clearMapBtn.onClick(); });
     m.addItem ("Virtual out (send audio to other apps)", true, proc.getExternalIO().isEnabled(),

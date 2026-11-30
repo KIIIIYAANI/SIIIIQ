@@ -66,6 +66,8 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 **CLEAR MAP** and **VIRTUAL OUT** are in **MENU** now.
 
+**Text size.** On a small screen (for example a 13" laptop) the whole board shrinks to fit the window. With **MENU > Text size > Auto** (the default) the text gets bigger to make up for most of that. You can also pick **Normal**, **Large** or **Larger**. Long names squeeze a little to fit instead of being cut.
+
 > **Why does PLAY not start at once?** The launch grid (LAUNCH, top right) is set to 1 bar by default.
 > PLAY waits for the next bar of the master clock, so the deck always comes in on the one.
 > Set LAUNCH to **Off** to start the moment you press PLAY.

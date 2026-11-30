@@ -167,6 +167,7 @@ inline float hash (int a, int b)
 inline juce::Font cachedFont (int kind, float size, bool b)
 {
     static std::map<std::tuple<int, int, bool>, juce::Font> cache;
+    size *= boostFor (size);   // TEXT SIZE (see textBoost)
     const auto key = std::make_tuple (kind, juce::roundToInt (size * 8.f), b);
     auto it = cache.find (key);
     if (it != cache.end()) return it->second;
@@ -355,7 +356,7 @@ inline void renderCockpitPlate (juce::Graphics& g, juce::Rectangle<float> r, juc
     screw (g, { r.getX() + 4.f, r.getBottom() - 4.f }, 2.4f, 1.3f + seed);
     g.setColour (stencil.withAlpha (0.75f));
     g.setFont (ck::mono (7.f));
-    g.drawText (code (seed), juce::Rectangle<float> (r.getX() + 14.f, r.getBottom() - 6.5f, 160.f, 7.f), juce::Justification::centredLeft);
+    fitText (g, code (seed), juce::Rectangle<float> (r.getX() + 14.f, r.getBottom() - 6.5f, 160.f, 7.f), juce::Justification::centredLeft);
 }
 
 // Live lamps on the bottom bezel: a red beat LED cluster and lime level dashes, with bloom
@@ -452,7 +453,7 @@ public:
         {
             g.setFont (mono (compact ? 7.f : 9.f));
             g.setColour (cyan.withAlpha (0.85f));
-            g.drawText (label, f.reduced (5.f, 2.f).removeFromTop (compact ? 9.f : 11.f), juce::Justification::centredLeft);
+            fitText (g, label, f.reduced (5.f, 2.f).removeFromTop (compact ? 9.f : 11.f), juce::Justification::centredLeft);
         }
         // CRT: scanlines, vignette, glass glint
         g.setColour (juce::Colours::black.withAlpha (0.18f));
@@ -548,7 +549,7 @@ private:
                     if (p1.getDistanceFrom (p2) > 22.f)
                     {
                         g.setColour (spec.withAlpha (0.85f * a));
-                        g.drawText (juce::String::charToString (base[(int) (hash ((int) t, seed) * 4.f) & 3]),
+                        fitText (g, juce::String::charToString (base[(int) (hash ((int) t, seed) * 4.f) & 3]),
                                     juce::Rectangle<float> (8.f, 9.f).withCentre (p1 + (p2 - p1) * 0.3f), juce::Justification::centred);
                     }
                 }
@@ -616,7 +617,7 @@ private:
                 {
                     juce::Rectangle<float> t (r.getX() + 6.f + r.getWidth() * 0.5f * i, r.getY() + 4.f + r.getHeight() * 0.55f * hash (i, seed + 50), 38.f, 14.f);
                     g.setColour (juce::Colours::black.withAlpha (a)); g.fillRect (t);
-                    g.setColour (red.withAlpha (a)); g.drawText (tags[(i + seed) % 4], t, juce::Justification::centred);
+                    g.setColour (red.withAlpha (a)); fitText (g, tags[(i + seed) % 4], t, juce::Justification::centred);
                 }
                 if (L.v[vPing] > 0.03f)   // ping-pong: a marker bouncing wall to wall at the echo time
                 {
@@ -673,9 +674,9 @@ private:
                 for (int i = 0; i < 4; ++i)
                 {
                     const float an = ang + i * juce::MathConstants<float>::halfPi;
-                    g.drawText (juce::String::charToString (nesw[i]), juce::Rectangle<float> (12.f, 12.f).withCentre ({ c.x + std::sin (an) * R * 1.2f, c.y - std::cos (an) * R * 1.2f }), juce::Justification::centred);
+                    fitText (g, juce::String::charToString (nesw[i]), juce::Rectangle<float> (12.f, 12.f).withCentre ({ c.x + std::sin (an) * R * 1.2f, c.y - std::cos (an) * R * 1.2f }), juce::Justification::centred);
                 }
-                g.drawText ((L.semis >= 0 ? "+" : "") + juce::String (L.semis, 1) + " ST", r.reduced (4.f).removeFromBottom (12.f), juce::Justification::centredRight);
+                fitText (g, (L.semis >= 0 ? "+" : "") + juce::String (L.semis, 1) + " ST", r.reduced (4.f).removeFromBottom (12.f), juce::Justification::centredRight);
                 break;
             }
             case 6:   // code table: a red box steps through the cells on 16ths
@@ -693,7 +694,7 @@ private:
                     {
                         juce::String s3;
                         for (int k = 0; k < 3; ++k) s3 << nt[(int) (hash (i * 9 + j * 3 + k, seed) * 4.f) & 3];
-                        g.drawText (s3, juce::Rectangle<float> (r.getX() + i * cw, r.getY() + j * rh, cw, rh), juce::Justification::centred);
+                        fitText (g, s3, juce::Rectangle<float> (r.getX() + i * cw, r.getY() + j * rh, cw, rh), juce::Justification::centred);
                     }
                 const int st = (int) std::floor (beat * 4.0);
                 const int cell = (int) (hash (st, seed + 60) * cols * rows) % (cols * rows);
@@ -746,11 +747,11 @@ private:
             g.addTransform (juce::AffineTransform::rotation (-0.1f, f.getCentreX(), f.getCentreY()));
             g.setColour (stencil.withAlpha (0.6f));
             g.setFont (juce::Font (juce::FontOptions (compact ? 11.f : 24.f, juce::Font::bold)).withExtraKerningFactor (0.1f));
-            g.drawText ("STAND BY", f.reduced (compact ? 6.f : 14.f).withTrimmedBottom (f.getHeight() * 0.4f), juce::Justification::centredLeft);
+            fitText (g, "STAND BY", f.reduced (compact ? 6.f : 14.f).withTrimmedBottom (f.getHeight() * 0.4f), juce::Justification::centredLeft);
             if (! compact)
             {
                 g.setFont (mono (17.f));
-                g.drawText (juce::String::formatted ("%03d", ((int) std::floor (beat / 4.0) % 1000 + 1000) % 1000) + "  EF",
+                fitText (g, juce::String::formatted ("%03d", ((int) std::floor (beat / 4.0) % 1000 + 1000) % 1000) + "  EF",
                             f.reduced (14.f).withTrimmedTop (f.getHeight() * 0.36f).withTrimmedBottom (f.getHeight() * 0.22f), juce::Justification::centredLeft);
             }
         }
@@ -772,7 +773,7 @@ private:
         {
             const int s2 = st - n + 1 + i;
             g.setColour (spec.withAlpha (0.35f + 0.5f * (float) i / (float) n));
-            g.drawText (juce::String::charToString (glyph[(int) (hash (s2, seed) * 4.f) & 3]), juce::Rectangle<float> (f.getX() + 8.f + i * cw, y, cw, 10.f), juce::Justification::centred);
+            fitText (g, juce::String::charToString (glyph[(int) (hash (s2, seed) * 4.f) & 3]), juce::Rectangle<float> (f.getX() + 8.f + i * cw, y, cw, 10.f), juce::Justification::centred);
         }
         g.setColour (spec.withAlpha (0.5f));
         g.drawHorizontalLine ((int) (y + 11.f), f.getX() + 8.f, f.getX() + 8.f + n * cw);

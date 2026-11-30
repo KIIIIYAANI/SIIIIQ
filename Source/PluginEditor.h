@@ -987,6 +987,7 @@ private:
     void stackAnimStep();
     juce::Rectangle<int> deckArea;
     void applyBoardTransform();
+    void updateTextBoost();   // TEXT SIZE: Auto (bigger when the window is small) / Normal / Large / Larger
     void releaseAllKeys();
     bool keysOn() const { return keysBtn.getToggleState(); }
     int heldKeyCode[32] {};       // keyboard key code held per pad key (0 = up)

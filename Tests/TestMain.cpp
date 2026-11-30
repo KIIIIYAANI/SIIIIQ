@@ -1890,6 +1890,13 @@ int main (int argc, char** argv)
         shot ("_more.png", 9, 1, false);
         proc.apvts.state.setProperty ("fxDrawer", -1, nullptr);   // all tucked away
         shot ("_loop_cream.png", 0, 0, true);
+        proc.apvts.state.setProperty ("textSize", 2, nullptr);    // TEXT SIZE Large (about what Auto gives on a 13" screen)
+        proc.apvts.state.setProperty ("fxDrawer", 3, nullptr);
+        shot ("_bigtext.png", 0, 0, false);
+        shot ("_bigkit.png", 8, 0, false);
+        check (ui::textBoost > 1.1f, "TEXT SIZE Large makes the fonts bigger");
+        proc.apvts.state.setProperty ("textSize", 0, nullptr);
+        proc.apvts.state.setProperty ("fxDrawer", -1, nullptr);
         shot ("_kit_cream_eq.png", 8, 0, true);
         proc.apvts.state.setProperty ("focus0", 8, nullptr);
         proc.apvts.state.setProperty ("scr0", 0, nullptr);

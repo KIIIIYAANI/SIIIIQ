@@ -71,10 +71,39 @@ struct SkinState
     bool lightUi() const { return skin == gonzo; }   // dark text on light paper
 };
 
+// TEXT SIZE: every app font is this much bigger. On a small screen the board is shrunk to fit, so the text is
+// made bigger to make up for part of it (MENU > Text size; Auto by default). Message thread.
+inline float textBoost = 1.f;
+inline int textBoostGen = 0;   // goes up each time textBoost changes (cached pictures with text are made again)
+
+// the boost for one font size: full for small text, none for big readouts (20 px and up are easy to read already)
+inline float boostFor (float size) { return 1.f + (textBoost - 1.f) * juce::jlimit (0.f, 1.f, (20.f - size) / 8.f); }
+
+// drawText that squeezes a long text to fit (down to 60% wide) instead of cutting it to "TEX...", while TEXT SIZE
+// is up; at normal size it is the plain drawText (cheaper)
+template <typename R>
+inline void fitText (juce::Graphics& g, const juce::String& t, R r, juce::Justification j, bool ellipsis = true)
+{
+    if (textBoost <= 1.001f) { g.drawText (t, r, j, ellipsis); return; }
+    g.drawFittedText (t, r.toFloat().toNearestInt(), j, 1, 0.6f);
+}
+
+inline juce::Font boldRaw (float size)   // not boosted: for menus and windows outside the board
+{
+    static std::map<int, juce::Font> cache;
+    const int key = juce::roundToInt (size * 8.f);
+    auto it = cache.find (key);
+    if (it != cache.end()) return it->second;
+    juce::Font f (juce::FontOptions (size, juce::Font::bold));
+    f.getTypefacePtr();
+    return cache.emplace (key, f).first->second;
+}
+
 inline juce::Font bold (float size)
 {
     // cached: see ck::cachedFont (a new Font per call means a typeface lookup per call)
     static std::map<int, juce::Font> cache;
+    size *= boostFor (size);
     const int key = juce::roundToInt (size * 8.f);
     auto it = cache.find (key);
     if (it != cache.end()) return it->second;
@@ -205,7 +234,7 @@ public:
         const float scale = skin.skin == cockpit
                           ? juce::jlimit (1.f, 4.f, g.getInternalContext().getPhysicalPixelScaleFactor()) : 2.f;
         if (cache.getWidth() != (int) std::ceil (getWidth() * scale) || cache.getHeight() != (int) std::ceil (getHeight() * scale)
-            || cachedSkin != skin.skin + (ck::daylight ? 100 : 0) || std::abs (cacheScale - scale) > 1.0e-4f)
+            || cachedSkin != skin.skin + (ck::daylight ? 100 : 0) || std::abs (cacheScale - scale) > 1.0e-4f || cachedGen != textBoostGen)
             renderCache (scale);
         if (skin.skin == cockpit)
         {
@@ -293,6 +322,7 @@ private:
     {
         cachedSkin = skin.skin + (ck::daylight ? 100 : 0);
         cacheScale = scale;
+        cachedGen = textBoostGen;
         cache = juce::Image (juce::Image::ARGB, juce::jmax (1, (int) std::ceil (getWidth() * scale)), juce::jmax (1, (int) std::ceil (getHeight() * scale)), true);
         juce::Graphics g (cache);
         g.addTransform (juce::AffineTransform::scale (scale));
@@ -382,7 +412,7 @@ private:
         g.drawRoundedRectangle (r.reduced (2.5f), 6.5f, 1.f);
     }
 
-    juce::Image cache; float cacheScale = 0.f;
+    juce::Image cache; float cacheScale = 0.f; int cachedGen = -1;
     int cachedSkin = -1;
 };
 
@@ -788,6 +818,6 @@ public:
         l.setFont (getComboBoxFont (box));
         l.setMinimumHorizontalScale (0.55f);
     }
-    juce::Font getPopupMenuFont() override { return bold (13.f); }
+    juce::Font getPopupMenuFont() override { return boldRaw (13.f); }
 };
 } // namespace ui
