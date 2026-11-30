@@ -1090,7 +1090,7 @@ void KitPlayer::resetAll()
         q.vol = 1.f; q.pitch = 0.f; q.attack = 0.f; q.sustain = susNatural; q.low = q.mid = q.high = 0.f;
         q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f; q.chop = 0.f; q.glitch = 0.f;
         q.mute = false; q.solo = false; q.backward = false; q.swing = false; q.sel = 0;
-        q.duckSrc = -1; q.duckAmt = 0.7f; q.duckRel = 0.35f;
+        q.duckSrc = -1; q.duckAmt = 0.7f; q.duckRel = 0.35f; q.duckAtk = 0.16f; q.duckHold = 0.f; q.duckKnee = 0.f;
     }
     bands.store (true);
     swing.store (0.62f);
@@ -1124,6 +1124,7 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
             x->store (y->load());
         a.mute.store (b.mute.load()); a.solo.store (b.solo.load()); a.backward.store (b.backward.load()); a.swing.store (b.swing.load()); a.sel.store (b.sel.load());
         a.duckSrc.store (b.duckSrc.load()); a.duckAmt.store (b.duckAmt.load()); a.duckRel.store (b.duckRel.load());
+        a.duckAtk.store (b.duckAtk.load()); a.duckHold.store (b.duckHold.load()); a.duckKnee.store (b.duckKnee.load());
     }
     for (int pd = 0; pd < numPadSlots; ++pd) { padRow[pd].store (o.padRow[pd].load()); padHit[pd].store (o.padHit[pd].load()); }
     padBank.store (o.padBank.load()); padLen.store (o.padLen.load()); sliceSrc.store (o.sliceSrc.load());
@@ -1240,18 +1241,22 @@ void KitPlayer::randomizeRow (int r, int steps, juce::Random& rnd)
 
 void KitPlayer::audition (int row, int hit) { pendingAudition.store (row * 256 + hit); }
 
-void duckCurve (float& env, int& atk, const std::vector<int>& srcAt, float amt, float rel01, double rate, float* g, int n)
+void duckCurve (DuckEnv& st, const std::vector<int>& srcAt, const RowSettings& rs, double rate, float* g, int n)
 {
-    const int atkN = juce::jmax (1, (int) (0.003 * rate));   // ~3 ms down
-    const float rel = (float) std::exp (-1.0 / ((0.04 + 0.56 * juce::jlimit (0.f, 1.f, rel01)) * rate * 0.35));
-    amt = juce::jlimit (0.f, 1.f, amt);
+    const int atkN = juce::jmax (1, (int) (duckAtkMs (juce::jlimit (0.f, 1.f, rs.duckAtk.load())) * 0.001 * rate));
+    const int holdN = (int) (duckHoldMs (juce::jlimit (0.f, 1.f, rs.duckHold.load())) * 0.001 * rate);
+    const float rel = (float) std::exp (-1.0 / (duckRelMs (juce::jlimit (0.f, 1.f, rs.duckRel.load())) * 0.001 * rate * 0.35));
+    const float amt = juce::jlimit (0.f, 1.f, rs.duckAmt.load()), knee = juce::jlimit (0.f, 1.f, rs.duckKnee.load());
     size_t k = 0;
     for (int i = 0; i < n; ++i)
     {
-        while (k < srcAt.size() && srcAt[k] <= i) { atk = atkN; ++k; }
-        if (atk > 0) { env += (1.f - env) / (float) atk; --atk; }
-        else env *= rel;
-        g[i] = 1.f - amt * env;
+        while (k < srcAt.size() && srcAt[k] <= i) { st.atk = atkN; st.hold = holdN; ++k; }
+        if (st.atk > 0) { st.env += (1.f - st.env) / (float) st.atk; --st.atk; }
+        else if (st.hold > 0) --st.hold;
+        else st.env *= rel;
+        // KNEE: soft = the dip eases in and out (an S curve) instead of following the envelope straight
+        const float e = st.env, soft = e * e * (3.f - 2.f * e);
+        g[i] = 1.f - amt * (e + (soft - e) * knee);
     }
 }
 
@@ -1478,7 +1483,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             // DUCK: render this rank on its own, dip it on each hit of the source rank (if that rank is heard), then mix it in
             static const std::vector<int> none;
             const bool srcOn = rowGain (ds, anySolo) > 0.f;
-            duckCurve (duckEnv[r], duckAtk[r], srcOn ? trigAt[ds] : none, rs[r].duckAmt.load(), rs[r].duckRel.load(), outRate, duckG.data(), n);
+            duckCurve (duckSt[r], srcOn ? trigAt[ds] : none, rs[r], outRate, duckG.data(), n);
             std::fill (duckL.begin(), duckL.begin() + n, 0.f);
             std::fill (duckR.begin(), duckR.begin() + n, 0.f);
             rows[r].render (*kit, r, rs[r], duckL.data(), duckR.data(), n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
@@ -1493,7 +1498,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         else if (keyRow)
         {
             // a DUCK KEY row: render it on its own, so it also goes to the key
-            duckEnv[r] = 0.f; duckAtk[r] = 0; uiDuck[r].store (0.f);
+            duckSt[r].reset(); uiDuck[r].store (0.f);
             std::fill (duckL.begin(), duckL.begin() + n, 0.f);
             std::fill (duckR.begin(), duckR.begin() + n, 0.f);
             rows[r].render (*kit, r, rs[r], duckL.data(), duckR.data(), n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
@@ -1505,7 +1510,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         }
         else
         {
-            duckEnv[r] = 0.f; duckAtk[r] = 0; uiDuck[r].store (0.f);
+            duckSt[r].reset(); uiDuck[r].store (0.f);
             rows[r].render (*kit, r, rs[r], L, R, n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
         }
         uiRowLevel[r].store (rows[r].level);
@@ -1527,8 +1532,7 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
     for (int r = 0; r < numRows; ++r) eng[(size_t) r].prepareFx (sampleRate, block);
     std::vector<float> sl ((size_t) block), sr2 ((size_t) block), dg ((size_t) block);
     std::vector<int> at[numRows], hit[numRows];
-    float dEnv[numRows] {};
-    int dAtk[numRows] {};
+    DuckEnv dSt[numRows];
     bool anySolo = false;
     for (auto& s : rs) anySolo |= s.solo.load();
     // two passes over the loop: the first lets tails ring into the start, the second is written
@@ -1583,7 +1587,7 @@ void KitPlayer::renderOffline (int rowMask, int p, double bpm, double sampleRate
                                     if (const int o = (int) std::round ((st + 0.5 * half) * spStep) - pos; o >= 0 && o < n) srcAt.push_back (o);
                         std::sort (srcAt.begin(), srcAt.end());
                     }
-                    duckCurve (dEnv[r], dAtk[r], srcAt, rs[r].duckAmt.load(), rs[r].duckRel.load(), sampleRate, dg.data(), n);
+                    duckCurve (dSt[r], srcAt, rs[r], sampleRate, dg.data(), n);
                     juce::AudioBuffer<float> one (2, n);
                     one.clear();
                     eng[(size_t) r].render (*k, r, rs[r], one.getWritePointer (0), one.getWritePointer (1), n, sampleRate, spStep, g, g, at[r], hit[r], sl.data(), sr2.data());

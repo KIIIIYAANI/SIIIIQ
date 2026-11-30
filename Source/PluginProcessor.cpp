@@ -799,7 +799,11 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                 if (mode > 0)
                 {
                     const float amt = apvts.getRawParameterValue (Params::d (i, "lkDuckAmt"))->load();
-                    const float at = (float) (1.0 - std::exp (-1.0 / (0.004 * sr))), rl = (float) (1.0 - std::exp (-1.0 / (0.15 * sr)));
+                    auto pv = [&] (const char* id) { return apvts.getRawParameterValue (Params::d (i, id))->load(); };
+                    const float at = (float) (1.0 - std::exp (-1.0 / (pv ("dkAtk") * 0.001 * sr))), rl = (float) (1.0 - std::exp (-1.0 / (pv ("dkRel") * 0.001 * sr)));
+                    const int holdN = (int) (pv ("dkHold") * 0.001 * sr);
+                    const float kn = juce::jlimit (0.f, 1.f, pv ("dkKnee") / 24.f);
+                    int& hl = lkHold[i];
                     auto& ko = kitOnly[(size_t) i];
                     float* xL = db.getWritePointer (0); float* xR = db.getWritePointer (1);
                     float* kL = ko.getWritePointer (0); float* kR = ko.getWritePointer (1);
@@ -808,8 +812,11 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                     {
                         const float lL = xL[k] - kL[k], lR = xR[k] - kR[k];
                         const float key = mode == 1 ? juce::jmax (std::abs (kL[k]), std::abs (kR[k])) : juce::jmax (std::abs (lL), std::abs (lR));
-                        e += (key - e) * (key > e ? at : rl);
-                        red = amt * juce::jlimit (0.f, 1.f, e * 4.f);
+                        if (key > e) { e += (key - e) * at; hl = holdN; }
+                        else if (hl > 0) --hl;
+                        else e += (key - e) * rl;
+                        const float x = juce::jlimit (0.f, 1.f, e * 4.f), soft = x * x * (3.f - 2.f * x);
+                        red = amt * (x + (soft - x) * kn);   // KNEE: soft = the dip eases in
                         const float g = 1.f - red;
                         if (mode == 1) { xL[k] = lL * g + kL[k]; xR[k] = lR * g + kR[k]; }
                         else { kL[k] *= g; kR[k] *= g; xL[k] = lL + kL[k]; xR[k] = lR + kR[k]; }
@@ -1404,7 +1411,8 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
             for (float v : { q.vol.load(), q.pitch.load(), q.attack.load(), q.sustain.load(), q.low.load(), q.mid.load(), q.high.load(),
                              q.rev.load(), q.revSize.load(), q.dly.load(), q.dlyTime.load(), q.drive.load(), q.crush.load(), q.filt.load(),
                              q.chop.load(), q.glitch.load(), q.mute.load() ? 1.f : 0.f, q.solo.load() ? 1.f : 0.f, q.backward.load() ? 1.f : 0.f,
-                             (float) q.sel.load(), q.swing.load() ? 1.f : 0.f, (float) q.duckSrc.load(), q.duckAmt.load(), q.duckRel.load() })
+                             (float) q.sel.load(), q.swing.load() ? 1.f : 0.f, (float) q.duckSrc.load(), q.duckAmt.load(), q.duckRel.load(),
+                             q.duckAtk.load(), q.duckHold.load(), q.duckKnee.load() })
                 u.kitVals.push_back (v);
     }
     return u;
@@ -1457,7 +1465,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
             for (int r = 0; r < bd::numRows; ++r)
                 for (int st = 0; st < bd::maxSteps; ++st, ++i)
                     if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); if (i < u.sub.size()) k.split[p][r][st].store (u.sub[i]); }
-        if (kv + 2 * bd::numPats + 2 + bd::numRows * 24 > u.kitVals.size()) break;
+        if (kv + 2 * bd::numPats + 2 + bd::numRows * 27 > u.kitVals.size()) break;
         for (int p = 0; p < bd::numPats; ++p) { k.lenIdx[p].store ((int) u.kitVals[kv++]); k.reps[p].store ((int) u.kitVals[kv++]); }
         k.chain.store (u.kitVals[kv++] > 0.5f);
         k.swing.store (u.kitVals[kv++]);
@@ -1470,6 +1478,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
             q.sel.store ((int) u.kitVals[kv++]);
             q.swing.store (u.kitVals[kv++] > 0.5f);
             q.duckSrc.store ((int) u.kitVals[kv++]); q.duckAmt.store (u.kitVals[kv++]); q.duckRel.store (u.kitVals[kv++]);
+            q.duckAtk.store (u.kitVals[kv++]); q.duckHold.store (u.kitVals[kv++]); q.duckKnee.store (u.kitVals[kv++]);
         }
     }
 }
@@ -1625,7 +1634,8 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                             juce::String (q.dly.load()), juce::String (q.dlyTime.load()), juce::String (q.drive.load()),
                                             juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()),
                                             juce::String (q.chop.load()), juce::String (q.glitch.load()), juce::String ((int) q.swing.load()), juce::String (q.duckSrc.load()),
-                                            juce::String (q.duckAmt.load()), juce::String (q.duckRel.load()) }.joinIntoString (","));
+                                            juce::String (q.duckAmt.load()), juce::String (q.duckRel.load()),
+                                            juce::String (q.duckAtk.load()), juce::String (q.duckHold.load()), juce::String (q.duckKnee.load()) }.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
@@ -1837,6 +1847,9 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     if (q.duckSrc.load() == r) q.duckSrc = -1;
                     q.duckAmt = v.size() >= 24 ? juce::jlimit (0.f, 1.f, v[22].getFloatValue()) : 0.7f;
                     q.duckRel = v.size() >= 24 ? juce::jlimit (0.f, 1.f, v[23].getFloatValue()) : 0.35f;
+                    q.duckAtk = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[24].getFloatValue()) : 0.16f;
+                    q.duckHold = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[25].getFloatValue()) : 0.f;
+                    q.duckKnee = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[26].getFloatValue()) : 0.f;
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));
@@ -1884,7 +1897,10 @@ void MeltdeckProcessor::duckUnder (int src, juce::AudioBuffer<float>& b, const j
     const float amt = apvts.getRawParameterValue (Params::d (src, "duck"))->load();
     if (amt < 0.001f) { for (auto& g : ds.gr) g = 1.f; uiDuckDb[src].store (0.f); return; }
     // a sidechain compressor per band: threshold -36 dB, ratio up to 8:1, up to 24 dB of reduction (more in the lows)
-    const float atk = (float) (1.0 - std::exp (-1.0 / (0.004 * sr))), rel = (float) (1.0 - std::exp (-1.0 / (0.18 * sr)));
+    auto pv = [&] (const char* id) { return apvts.getRawParameterValue (Params::d (src, id))->load(); };
+    const float atk = (float) (1.0 - std::exp (-1.0 / (pv ("dkAtk") * 0.001 * sr))), rel = (float) (1.0 - std::exp (-1.0 / (pv ("dkRel") * 0.001 * sr)));
+    const int holdN = (int) (pv ("dkHold") * 0.001 * sr);
+    const float knee = pv ("dkKnee");
     const float gs = (float) (1.0 - std::exp (-1.0 / (0.003 * sr)));
     const float ratio = 1.f + 7.f * amt, maxDb = 24.f * amt, weight[3] { 1.f, 0.85f, 0.6f };
     float* L = b.getWritePointer (0); float* R = b.getWritePointer (1);
@@ -1901,9 +1917,16 @@ void MeltdeckProcessor::duckUnder (int src, juce::AudioBuffer<float>& b, const j
         const float mid[2] { L[i] - lo[0] - hi[0], R[i] - lo[1] - hi[1] };
         for (int bnd = 0; bnd < 3; ++bnd)
         {
-            ds.envK[bnd] += (kv[bnd] - ds.envK[bnd]) * (kv[bnd] > ds.envK[bnd] ? atk : rel);
+            // HOLD: after the key falls, the dip stays this long before the release starts
+            if (kv[bnd] > ds.envK[bnd]) { ds.envK[bnd] += (kv[bnd] - ds.envK[bnd]) * atk; ds.hold[bnd] = holdN; }
+            else if (ds.hold[bnd] > 0) --ds.hold[bnd];
+            else ds.envK[bnd] += (kv[bnd] - ds.envK[bnd]) * rel;
             const float db = juce::Decibels::gainToDecibels (ds.envK[bnd], -100.f);
-            const float red = juce::jmin (maxDb, juce::jmax (0.f, db + 36.f) * (1.f - 1.f / ratio)) * weight[bnd];
+            // KNEE (dB): a soft knee eases into the ratio around the -36 dB threshold
+            const float over = db + 36.f;
+            float o = over > 0.f ? over : 0.f;
+            if (knee > 0.01f && 2.f * std::abs (over) <= knee) o = (over + knee * 0.5f) * (over + knee * 0.5f) / (2.f * knee);
+            const float red = juce::jmin (maxDb, o * (1.f - 1.f / ratio)) * weight[bnd];
             const float target = juce::Decibels::decibelsToGain (-red);
             ds.gr[bnd] += (target - ds.gr[bnd]) * gs;
             minG = juce::jmin (minG, ds.gr[bnd]);

@@ -109,10 +109,16 @@ struct RowSettings
     // DUCK (pickwhip): this rank dips each time rank duckSrc plays (-1 = off). duckAmt = depth 0..1, duckRel = release 0..1 (40 .. 600 ms)
     std::atomic<int> duckSrc { -1 };
     std::atomic<float> duckAmt { 0.7f }, duckRel { 0.35f };
+    // duckAtk 0..1 = 1 .. 80 ms down; duckHold 0..1 = 0 .. 250 ms held low before the release; duckKnee 0..1 = hard .. soft
+    std::atomic<float> duckAtk { 0.16f }, duckHold { 0.f }, duckKnee { 0.f };
 };
+inline double duckAtkMs (float v)  { return 1.0 + 79.0 * (double) v * v; }
+inline double duckHoldMs (float v) { return 250.0 * (double) v; }
+inline double duckRelMs (float v)  { return 40.0 + 560.0 * (double) v; }
+struct DuckEnv { float env = 0.f; int atk = 0, hold = 0; void reset() { env = 0.f; atk = hold = 0; } };
 
 // DUCK: the gain curve for one block. env/atk carry over between blocks. srcAt = the source rank's trigger offsets.
-void duckCurve (float& env, int& atk, const std::vector<int>& srcAt, float amt, float rel01, double rate, float* g, int n);
+void duckCurve (DuckEnv& st, const std::vector<int>& srcAt, const RowSettings& rs, double rate, float* g, int n);
 
 struct Biquad
 {
@@ -278,8 +284,7 @@ public:
     std::vector<float> keyL, keyR;
     int keyN = 0;
 private:
-    float duckEnv[numRows] {};
-    int duckAtk[numRows] {};
+    DuckEnv duckSt[numRows];
 public:
     std::atomic<float> uiDuck[numRows] {};   // how far each rank is ducked now (0..1, for the GUI)
 private:

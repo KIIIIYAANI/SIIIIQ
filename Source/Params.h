@@ -224,7 +224,12 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         ch (d (i, "lkDuck"), p + "Loop / Kit Duck", juce::StringArray { "Off", "Loop under Kit", "Kit under Loop" }, 0);
         fl (d (i, "lkDuckAmt"), p + "Loop / Kit Duck Amount", 0.f, 1.f, 0.6f);
         bl (d (i, "kitFx"), p + "FX Rack On Kit", true);
-        fl (d (i, "duck"), p + "Duck Under Target", 0.f, 1.f, 0.6f);   // pickwhip: this deck is pressed under the deck it feeds (3 bands)            // Master, or into another deck's inserts
+        fl (d (i, "duck"), p + "Duck Under Target", 0.f, 1.f, 0.6f);
+        // duck SHAPE (the cable duck and the LOOP / KIT duck): attack, hold, release (ms) and knee (dB)
+        fl (d (i, "dkAtk"),  p + "Duck Attack",  0.5f, 100.f, 4.f, 10.f);
+        fl (d (i, "dkHold"), p + "Duck Hold",    0.f, 500.f, 0.f, 80.f);
+        fl (d (i, "dkRel"),  p + "Duck Release", 20.f, 1000.f, 160.f, 200.f);
+        fl (d (i, "dkKnee"), p + "Duck Knee",    0.f, 24.f, 6.f);   // pickwhip: this deck is pressed under the deck it feeds (3 bands)            // Master, or into another deck's inserts
         bl (d (i, "tdist"),   p + "Time Distort", false);
         ch (d (i, "tdMode"),  p + "Time Distort Mode", tdModes, 0);
         fl (d (i, "tdDepth"), p + "Time Distort Depth", 0.f, 1.f, 0.5f);

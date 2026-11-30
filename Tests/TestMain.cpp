@@ -1212,10 +1212,10 @@ int main (int argc, char** argv)
                 kit.rs[kr].glitch.store (0.f);
                 {
                     // DUCK (pickwhip): the rank dips on each hit of the rank it is whipped to
-                    float env = 0.f; int atk = 0;
+                    bd::DuckEnv de0; bd::RowSettings r0; r0.duckAmt = 0.8f; r0.duckRel = 0.f;
                     std::vector<float> gc (4410);
                     std::vector<int> src { 100 };
-                    bd::duckCurve (env, atk, src, 0.8f, 0.f, 44100.0, gc.data(), 4410);
+                    bd::duckCurve (de0, src, r0, 44100.0, gc.data(), 4410);
                     check (gc[50] > 0.99f && gc[240] < 0.4f && gc[4000] > 0.95f, "duck curve: flat, dips 80% on the hit, comes back (" + juce::String (gc[240], 2) + ")");
                     const int sR = (kr + 1) % bd::numRows;
                     std::vector<int> sh, sv;
@@ -1505,6 +1505,19 @@ int main (int argc, char** argv)
         auto rowWav = proc.renderKitToFile (0, 1 << bd::kick, "kick");
         check (rowWav.existsAsFile(), "single-row drag-out renders");
         rowWav.deleteFile();
+        {
+            // DUCK SHAPE: HOLD keeps the dip down before the release; a slow ATTACK reaches it later; KNEE softens the start
+            bd::RowSettings rq; rq.duckAmt = 1.f; rq.duckRel = 0.f; rq.duckAtk = 0.f; rq.duckHold = 0.4f;   // 100 ms hold
+            bd::DuckEnv de; std::vector<float> gg (9600); std::vector<int> at { 0 };
+            bd::duckCurve (de, at, rq, 48000.0, gg.data(), (int) gg.size());
+            check (gg[480] < 0.01f && gg[4000] < 0.01f && gg[9000] > 0.5f, "duck HOLD keeps the dip down for its time, then releases");
+            rq.duckHold = 0.f; rq.duckAtk = 1.f; de.reset();   // 80 ms attack
+            bd::duckCurve (de, at, rq, 48000.0, gg.data(), (int) gg.size());
+            check (gg[480] > 0.5f && gg[3800] < 0.1f, "duck ATTACK sets how fast the dip comes");
+            rq.duckKnee = 1.f; de.reset(); std::vector<float> g2 (9600);
+            bd::duckCurve (de, at, rq, 48000.0, g2.data(), (int) g2.size());
+            check (g2[480] > gg[480], "duck KNEE (soft) eases the start of the dip");
+        }
         if (auto kb = kit.getKitForGui())
         {
             // SLICE BANK: a slice renders at its cut length with a fade out; the file goes under <Category>/<Song>/

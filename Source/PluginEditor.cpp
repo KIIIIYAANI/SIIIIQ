@@ -1,5 +1,6 @@
 #include <typeinfo>
 #include "PluginEditor.h"
+#include "Pressure.h"
 #include "BinaryData.h"
 #include "Metadata.h"
 #if JucePlugin_Build_Standalone
@@ -2286,24 +2287,38 @@ void KitPage::duckMenu (int r)
     m.addSubMenu ("Duck under", src);
     m.addItem (1, "Off (no duck)", ds >= 0, false);
     m.addSeparator();
-    juce::PopupMenu depth, rel;
-    const float amts[] { 0.25f, 0.5f, 0.7f, 0.85f, 1.f };
-    for (int i = 0; i < 5; ++i) depth.addItem (200 + i, juce::String (juce::roundToInt (amts[i] * 100)) + "%" + (i == 4 ? " (full gate)" : ""), true, std::abs (q.duckAmt.load() - amts[i]) < 0.01f);
-    const float rels[] { 0.f, 0.15f, 0.35f, 0.6f, 1.f };
-    const char* relN[] { "Tight (40 ms)", "Short (120 ms)", "Medium (240 ms)", "Long (380 ms)", "Pump (600 ms)" };
-    for (int i = 0; i < 5; ++i) rel.addItem (300 + i, relN[i], true, std::abs (q.duckRel.load() - rels[i]) < 0.01f);
-    m.addSubMenu ("Depth", depth);
-    m.addSubMenu ("Release", rel);
+    m.addItem (2, "Shape: depth, attack, hold, release, knee...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
-                     [this, r, amts, rels] (int id)
+                     [safe = juce::Component::SafePointer<KitPage> (this), r] (int id)
                      {
-                         auto& qq = proc.getKit (deck).rs[r];
+                         if (safe == nullptr) return;
+                         auto& qq = safe->proc.getKit (safe->deck).rs[r];
                          if (id == 1) qq.duckSrc.store (-1);
-                         else if (id >= 300) qq.duckRel.store (rels[id - 300]);
-                         else if (id >= 200) qq.duckAmt.store (amts[id - 200]);
+                         else if (id == 2) { safe->showDuckShape (r); return; }
                          else if (id >= 100) qq.duckSrc.store (id - 100);
-                         repaint();
+                         safe->repaint();
                      });
+}
+
+void KitPage::showDuckShape (int r)
+{
+    auto& q = proc.getKit (deck).rs[r];
+    auto row = [] (const char* name, std::atomic<float>& a, std::function<juce::String (float)> fmt) -> DuckPanel::Row
+    { return { name, [&a] { return a.load(); }, [&a] (float v) { a.store (v); }, [&a, fmt] { return fmt (a.load()); } }; };
+    auto ms = [] (double v) { return juce::String (v, v < 10.0 ? 1 : 0) + " ms"; };
+    std::vector<DuckPanel::Row> rows {
+        row ("DEPTH", q.duckAmt, [] (float v) { return juce::String (juce::roundToInt (v * 100.f)) + "%"; }),
+        row ("ATTACK", q.duckAtk, [ms] (float v) { return ms (bd::duckAtkMs (v)); }),
+        row ("HOLD", q.duckHold, [ms] (float v) { return ms (bd::duckHoldMs (v)); }),
+        row ("RELEASE", q.duckRel, [ms] (float v) { return ms (bd::duckRelMs (v)); }),
+        row ("KNEE", q.duckKnee, [] (float v) { return v < 0.02f ? juce::String ("HARD") : juce::String (juce::roundToInt (v * 100.f)) + "% SOFT"; }) };
+    auto shape = [&q] { return DuckPanel::Shape { q.duckAmt.load(), (float) bd::duckAtkMs (q.duckAtk.load()), (float) bd::duckHoldMs (q.duckHold.load()),
+                                                  (float) bd::duckRelMs (q.duckRel.load()), q.duckKnee.load() }; };
+    const int ds = q.duckSrc.load();
+    auto panel = std::make_unique<DuckPanel> (juce::String ("DUCK  ") + bd::rowNames[r] + (ds >= 0 ? juce::String (" UNDER ") + bd::rowNames[ds] : juce::String (" (OFF)")),
+                                              std::move (rows), shape, kitRowCol[r]);
+    auto area = localAreaToGlobal (juce::Rectangle<float> (cols().dk - 4.f, rowRect (r).getY(), 28.f, (float) rowH).toNearestInt());
+    juce::CallOutBox::launchAsynchronously (std::move (panel), area, nullptr);
 }
 
 void KitPage::refreshBankMarks (bool force)
@@ -4081,6 +4096,9 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
         addG (eqCtrls, Params::d (d, "loopVol"), "Loop Vol", col);
         addG (eqCtrls, Params::d (d, "kitVol"), "Kit Vol", col);
         addG (eqCtrls, Params::d (d, "lkDuckAmt"), "Duck Amt", col);
+        addChildComponent (duckShapeBtn);
+        duckShapeBtn.setTooltip ("Duck shape: attack, hold, release and knee (for the LOOP / KIT duck and the cable duck)");
+        duckShapeBtn.onClick = [this] { showDuckShape (false, &duckShapeBtn); };
         for (int b = 0; b < Params::numEqBands; ++b)
         {
             auto* bb = addG (eqBandBtns, Params::d (d, ("eq" + juce::String (b + 1) + "On").toRawUTF8()), "", col);
@@ -4243,6 +4261,33 @@ void DeckStrip::resized()
 }
 
 // Slim card: art, name, transport + mute/solo, waveform, the 8 pads, tempo, mini screen
+void DeckStrip::showDuckShape (bool cable, juce::Component* near)
+{
+    auto P = [this] (const char* id) { return proc.apvts.getParameter (Params::d (deck, id)); };
+    auto row = [&] (const char* name, const char* id, std::function<juce::String (float)> fmt) -> DuckPanel::Row
+    {
+        auto* p = P (id);
+        return { name, [p] { return p != nullptr ? p->getValue() : 0.f; },
+                 [p] (float v) { if (p != nullptr) p->setValueNotifyingHost (v); },
+                 [p, fmt] { return p != nullptr ? fmt (p->convertFrom0to1 (p->getValue())) : juce::String(); } };
+    };
+    auto ms = [] (float v) { return juce::String (v, v < 10.f ? 1 : 0) + " ms"; };
+    const char* depthId = cable ? "duck" : "lkDuckAmt";
+    std::vector<DuckPanel::Row> rows {
+        row ("DEPTH", depthId, [] (float v) { return juce::String (juce::roundToInt (v * 100.f)) + "%"; }),
+        row ("ATTACK", "dkAtk", ms), row ("HOLD", "dkHold", ms), row ("RELEASE", "dkRel", ms),
+        row ("KNEE", "dkKnee", [] (float v) { return v < 0.05f ? juce::String ("HARD") : juce::String (v, 1) + " dB"; }) };
+    auto shape = [this, depthId]
+    {
+        auto v = [this] (const char* id) { return proc.apvts.getRawParameterValue (Params::d (deck, id))->load(); };
+        return DuckPanel::Shape { v (depthId), v ("dkAtk"), v ("dkHold"), v ("dkRel"), v ("dkKnee") / 24.f };
+    };
+    auto panel = std::make_unique<DuckPanel> ((cable ? "DUCK UNDER CABLE TARGET  DECK " : "LOOP / KIT DUCK  DECK ") + juce::String (deck + 1)
+                                              + "   (shape is shared)", std::move (rows), shape, col);
+    auto& box = juce::CallOutBox::launchAsynchronously (std::move (panel), near->getScreenBounds(), nullptr);
+    box.setDismissalMouseClicksAreAlwaysConsumed (false);
+}
+
 void DeckStrip::showDeckMenu()
 {
     juce::PopupMenu m, ex;
@@ -4265,6 +4310,8 @@ void DeckStrip::showDeckMenu()
         for (auto& [nm, v] : amts)
             duck.addItem (nm, true, std::abs (cur - v) < 0.05f, [this, v = v]
             { if (auto* prm = proc.apvts.getParameter (Params::d (deck, "duck"))) prm->setValueNotifyingHost (prm->convertTo0to1 (v)); });
+        duck.addSeparator();
+        duck.addItem ("Shape: attack, hold, release, knee...", [this] { showDuckShape (true, this); });
         m.addSubMenu ("Duck under cable target", duck);
     }
     m.addSeparator();
@@ -4515,6 +4562,7 @@ void DeckStrip::setScreenMode (int m)
     for (int k = 0; k < 3; ++k) { scrTabs[k].setToggleState (k == m, juce::dontSendNotification); scrTabs[k].setVisible (open); }
     for (int k = 0; k < 2; ++k) { fxGroupTabs[k].setToggleState (k == fxGroup, juce::dontSendNotification); fxGroupTabs[k].setVisible (open && m == 2); }
     for (auto* c : eqCtrls) c->setVisible (open && m == 0);
+    duckShapeBtn.setVisible (open && m == 0);
     mixKnobs[3]->setVisible (open && m == 0);   // FILTER sits with the EQ knobs
     for (auto* c : eqBandBtns) c->setVisible (open && m == 0);
     for (auto* c : smpCtrls) c->setVisible (open && m == 1);
@@ -4541,7 +4589,9 @@ void DeckStrip::layoutScreenControls()
         // EQ: switches, band 1-8 on / off, then the knobs
         auto row = r.removeFromTop (30);
         const int w4 = row.getWidth() / 4;
-        for (int k = 0; k < 4; ++k) place (eqCtrls[k], row.removeFromLeft (w4));
+        for (int k = 0; k < 3; ++k) place (eqCtrls[k], row.removeFromLeft (w4));
+        duckShapeBtn.setBounds (row.removeFromRight (50).withSizeKeepingCentre (48, 24));
+        place (eqCtrls[3], row);   // Duck (LOOP / KIT) + its SHAPE
         r.removeFromTop (4);
         auto bands = r.removeFromTop (26);
         const int bw = bands.getWidth() / Params::numEqBands;
@@ -4710,10 +4760,11 @@ void DeckStrip::filesDropped (const juce::StringArray& files, int, int)
 
 //==============================================================================
 FxUnit::FxUnit (MeltdeckProcessor& p, int u, const juce::StringArray& ids, const juce::StringArray& labels, juce::Colour c, const SkinState& s, int seed)
-    : Plate (s, c, seed), proc (p), unit (u), vis (s, c, seed)
+    : Plate (s, c, seed), proc (p), unit (u), vis (s, c, seed), xy (p, u, ids, labels, c)
 {
     vis.compact = true;
     addAndMakeVisible (vis);
+    addChildComponent (xy);
     outJack.col = c;
     outJack.setTooltip ("Pickwhip: drag onto a deck to switch this effect on / off there, or onto the top bar for master");
     addAndMakeVisible (outJack);
@@ -4767,9 +4818,204 @@ FxUnit::FxUnit (MeltdeckProcessor& p, int u, const juce::StringArray& ids, const
     addAndMakeVisible (*lane);
 }
 
+//==============================================================================
+XyPad::XyPad (MeltdeckProcessor& p, int u, juce::StringArray i, juce::StringArray l, juce::Colour c)
+    : proc (p), unit (u), ids (std::move (i)), labels (std::move (l)), col (c)
+{
+    pressure::start();
+    getProperties().set ("overlay", true);   // it lies over the unit's screen on purpose
+    setMouseCursor (juce::MouseCursor::CrosshairCursor);
+    usePressure = (bool) proc.apvts.state.getProperty ("xyPress" + juce::String (unit), true);
+}
+
+XyPad::~XyPad() { stopTimer(); }
+
+juce::RangedAudioParameter* XyPad::prm (int i) const { return i < ids.size() ? proc.apvts.getParameter (ids[i]) : nullptr; }
+void XyPad::refresh()
+{
+    // a MIDI controller (or automation) moved the knobs: move the dot
+    juce::uint64 k = 1469598103934665603ull;
+    for (int i = 0; i < 3; ++i) if (auto* p = prm (i)) k = (k ^ (juce::uint64) (p->getValue() * 4096.f)) * 1099511628211ull;
+    if (k != drawnKey && isShowing()) { drawnKey = k; repaint(); }
+}
+
+bool XyPad::latch() const { return (bool) proc.apvts.state.getProperty ("xyLatch" + juce::String (unit), false); }
+
+void XyPad::setFrom (juce::Point<float> pt, float pres)
+{
+    auto r = getLocalBounds().toFloat().reduced (3.f);
+    const float x = juce::jlimit (0.f, 1.f, (pt.x - r.getX()) / juce::jmax (1.f, r.getWidth()));
+    const float y = juce::jlimit (0.f, 1.f, 1.f - (pt.y - r.getY()) / juce::jmax (1.f, r.getHeight()));
+    if (auto* p = prm (1)) p->setValueNotifyingHost (x);
+    if (auto* p = prm (2)) p->setValueNotifyingHost (y);
+    if (pres >= 0.f && usePressure)
+    {
+        zNow = pres;
+        // pressure takes the 3rd knob from where it was up to full
+        if (auto* p = prm (3)) p->setValueNotifyingHost (prev[3] + (1.f - prev[3]) * pres);
+    }
+    for (int k = trailN < 12 ? trailN++ : 11; k > 0; --k) trail[k] = trail[k - 1];
+    trail[0] = { x, y };
+    repaint();
+}
+
+void XyPad::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu()) { showMenu(); return; }
+    if (proc.learnMode.load())
+    {
+        // MIDI: learn the X knob, then (when it is learned) the Y knob
+        learnStep = 1;
+        learnSeen = proc.lastLearnedTarget.load();
+        proc.setLearnTarget (proc.targetForParam (ids[1]));
+        startTimerHz (15);
+        repaint();
+        return;
+    }
+    holding = true;
+    for (int i = 0; i < 4; ++i)
+        if (auto* p = prm (i)) { prev[i] = p->getValue(); if (i > 0) p->beginChangeGesture(); }
+    turnedOn = false;
+    if (auto* on = prm (0); on != nullptr && on->getValue() < 0.5f) { on->setValueNotifyingHost (1.f); turnedOn = true; }
+    downMs = juce::Time::getMillisecondCounterHiRes();
+    pressAtDown = pressure::lastChangeMs();
+    trailN = 0;
+    zNow = 0.f;
+    setFrom (e.position, e.isPressureValid() ? e.pressure : -1.f);
+    startTimerHz (60);
+}
+
+void XyPad::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! holding) return;
+    setFrom (e.position, e.isPressureValid() ? e.pressure : -1.f);
+}
+
+void XyPad::mouseUp (const juce::MouseEvent&)
+{
+    if (! holding) return;
+    holding = false;
+    stopTimer();
+    if (! latch())
+    {
+        // let go: the knobs and the on switch go back to where they were
+        for (int i = 1; i < 4; ++i) if (auto* p = prm (i)) p->setValueNotifyingHost (prev[i]);
+        if (turnedOn) if (auto* on = prm (0)) on->setValueNotifyingHost (0.f);
+    }
+    for (int i = 1; i < 4; ++i) if (auto* p = prm (i)) p->endChangeGesture();
+    trailN = 0;
+    zNow = 0.f;
+    repaint();
+}
+
+void XyPad::timerCallback()
+{
+    if (learnStep > 0)
+    {
+        const int ll = proc.lastLearnedTarget.load();
+        if (! proc.learnMode.load()) { learnStep = 0; stopTimer(); repaint(); return; }
+        if (ll != learnSeen)
+        {
+            learnSeen = ll;
+            if (learnStep == 1) { learnStep = 2; proc.setLearnTarget (proc.targetForParam (ids[2])); }
+            else { learnStep = 0; stopTimer(); }
+            repaint();
+        }
+        return;
+    }
+    if (! holding) { stopTimer(); return; }
+    // the trackpad's pressure while the finger stays still (JUCE only sends it with a move)
+    if (usePressure && pressure::lastChangeMs() > pressAtDown && pressure::now() >= 0.f)
+    {
+        const float pz = pressure::now();
+        if (std::abs (pz - zNow) > 0.004f)
+        {
+            zNow = pz;
+            if (auto* p = prm (3)) p->setValueNotifyingHost (prev[3] + (1.f - prev[3]) * pz);
+            repaint();
+        }
+    }
+}
+
+void XyPad::showMenu()
+{
+    juce::PopupMenu m;
+    const auto n = [this] (int i) { return i < labels.size() ? labels[i] : juce::String(); };
+    m.addSectionHeader ("XY PAD  " + n (0).toUpperCase());
+    m.addItem (1, "Latch: keep the values when you let go", true, latch());
+    m.addItem (2, "Pressure (Force Touch trackpad) moves " + n (3), true, usePressure);
+    m.addSeparator();
+    m.addItem (3, "MIDI: learn X (" + n (1) + ") then Y (" + n (2) + ")");
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                     [safe = juce::Component::SafePointer<XyPad> (this)] (int res)
+                     {
+                         if (safe == nullptr || res <= 0) return;
+                         auto& st = safe->proc.apvts.state;
+                         const auto u = juce::String (safe->unit);
+                         if (res == 1) st.setProperty ("xyLatch" + u, ! safe->latch(), nullptr);
+                         else if (res == 2) { safe->usePressure = ! safe->usePressure; st.setProperty ("xyPress" + u, safe->usePressure, nullptr); }
+                         else if (res == 3)
+                         {
+                             safe->proc.learnMode = true;
+                             safe->learnStep = 1;
+                             safe->learnSeen = safe->proc.lastLearnedTarget.load();
+                             safe->proc.setLearnTarget (safe->proc.targetForParam (safe->ids[1]));
+                             safe->startTimerHz (15);
+                         }
+                         safe->repaint();
+                     });
+}
+
+void XyPad::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (3.f);
+    g.setColour (ck::screen.withAlpha (holding ? 0.25f : 0.45f));   // a veil over the visual, so the dot and names read
+    g.fillRect (r);
+    const float x = prm (1) != nullptr ? prm (1)->getValue() : 0.5f, y = prm (2) != nullptr ? prm (2)->getValue() : 0.5f;
+    const bool on = prm (0) != nullptr && prm (0)->getValue() > 0.5f;
+    const auto pt = juce::Point<float> (r.getX() + x * r.getWidth(), r.getBottom() - y * r.getHeight());
+    // a faint grid (quarters) so the pad reads as a surface you can touch
+    g.setColour (col.withAlpha (0.10f));
+    for (int k = 1; k < 4; ++k)
+    {
+        g.drawVerticalLine ((int) (r.getX() + r.getWidth() * k / 4.f), r.getY(), r.getBottom());
+        g.drawHorizontalLine ((int) (r.getY() + r.getHeight() * k / 4.f), r.getX(), r.getRight());
+    }
+    // the trail while held
+    for (int k = trailN - 1; k > 0; --k)
+    {
+        const auto a = juce::Point<float> (r.getX() + trail[k].x * r.getWidth(), r.getBottom() - trail[k].y * r.getHeight());
+        const auto b = juce::Point<float> (r.getX() + trail[k - 1].x * r.getWidth(), r.getBottom() - trail[k - 1].y * r.getHeight());
+        g.setColour (col.withAlpha (0.5f * (1.f - k / 12.f)));
+        g.drawLine ({ a, b }, 2.f);
+    }
+    // the dot: the knobs' values now (a MIDI controller moves it too); the ring grows with pressure
+    const float d = holding ? 9.f : 6.f;
+    if (holding && zNow > 0.01f) { g.setColour (col.withAlpha (0.25f)); g.fillEllipse (juce::Rectangle<float> (d + 22.f * zNow, d + 22.f * zNow).withCentre (pt)); }
+    g.setColour (holding ? col.brighter (0.5f) : (on ? col : col.withAlpha (0.55f)));
+    g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (pt));
+    if (holding) { g.setColour (col.withAlpha (0.6f)); g.drawEllipse (juce::Rectangle<float> (d + 6.f, d + 6.f).withCentre (pt), 1.2f); }
+    // axis names: X along the bottom, Y up the left
+    g.setFont (ck::mono (8.5f));
+    g.setColour (ck::stencil.withAlpha (0.8f));
+    const auto n = [this] (int i) { return i < labels.size() ? labels[i].toUpperCase() : juce::String(); };
+    g.drawText (n (1) + " >", r.removeFromBottom (11.f).reduced (3.f, 0.f), juce::Justification::centredRight);
+    {
+        juce::Graphics::ScopedSaveState ss (g);
+        auto lr = getLocalBounds().toFloat().reduced (3.f);
+        g.addTransform (juce::AffineTransform::rotation (-juce::MathConstants<float>::halfPi, lr.getX() + 6.f, lr.getY() + 6.f));
+        g.drawText (n (2) + " >", juce::Rectangle<float> (lr.getX() + 6.f - lr.getHeight() + 12.f, lr.getY(), lr.getHeight() - 12.f, 11.f), juce::Justification::centredRight);
+    }
+    auto top = getLocalBounds().toFloat().reduced (5.f, 3.f).removeFromTop (11.f);
+    if (learnStep > 0) { g.setColour (ck::lime); g.drawText (learnStep == 1 ? "MIDI: MOVE X" : "MIDI: MOVE Y", top, juce::Justification::centredRight); }
+    else if (latch()) { g.setColour (col); g.drawText ("LATCH", top, juce::Justification::centredRight); }
+    else if (! holding) { g.setColour (ck::stencil.withAlpha (0.55f)); g.drawText ("HOLD", top, juce::Justification::centredRight); }
+}
+
 void FxUnit::refresh()
 {
     vis.setLook (getLook());
+    xy.refresh();
     const bool sq = proc.apvts.getRawParameterValue (Params::fxSeqID (unit))->load() > 0.5f;
     lane->setAlpha (sq ? 1.f : 0.35f);
     lane->repaint();
@@ -4825,6 +5071,7 @@ void FxUnit::setDrawerOpen (bool o)
     drawerOpen = o;
     for (int i = 1; i < controls.size(); ++i) controls[i]->setVisible (o);
     for (auto* t : targets) t->setVisible (o);
+    xy.setVisible (o);
     seqBtn->setVisible (o);
     lane->setVisible (o);
     for (int i = 1; i < controls.size(); ++i) controls[i]->setLabelSize (o ? 11.f : 9.f);
@@ -4874,6 +5121,7 @@ void FxUnit::paintOverChildren (juce::Graphics& g)
 void FxUnit::resized()
 {
     auto r = body().toNearestInt().reduced (12, 8);
+    xy.setVisible (drawerOpen && ! spine());
     if (spine())
     {
         auto sp = body().toNearestInt().reduced (4, 6);
@@ -4906,8 +5154,11 @@ void FxUnit::resized()
     }
     lampArea = {};
     // lay out at the full open width: while the drawer slides out, the rack is revealed from the left
-    r.setWidth (juce::jmin (760, juce::jmax (r.getWidth(), openW - (getWidth() - r.getWidth()))));   // a rack, not a stretched row
-    // open: a wide, readable rack. Head: [on key] [M 1 2 3 4] ... [SEQ] [pickwhip] [pull tab]
+    r.setWidth (juce::jmin (1000, juce::jmax (r.getWidth(), openW - (getWidth() - r.getWidth()))));   // a rack, not a stretched row
+    // open: a wide, readable rack. Head: [on key] [M 1 2 3 4] ... [SEQ] [pickwhip] [pull tab]; the XY PAD (the unit's
+    // screen) is a tall column at the right
+    auto padCol = r.removeFromRight (juce::jlimit (120, 240, r.getWidth() / 4));
+    r.removeFromRight (10);
     auto head = r.removeFromTop (24);
     pullTab = head.removeFromRight (24).toFloat().reduced (1.f, 1.f);
     head.removeFromRight (4);
@@ -4923,8 +5174,8 @@ void FxUnit::resized()
     auto laneRow = r.removeFromBottom (13);
     lane->setBounds (laneRow);
     r.removeFromBottom (4);
-    vis.setBounds (r.removeFromRight (juce::jmin (110, r.getWidth() / 4)));
-    r.removeFromRight (8);
+    vis.setBounds (padCol);
+    xy.setBounds (padCol);
     const int w = r.getWidth() / juce::jmax (1, controls.size() - 1);
     for (int i = 1; i < controls.size(); ++i) controls[i]->setBounds (r.removeFromLeft (w).reduced (3, 0));
 }
@@ -6038,14 +6289,16 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     setupBtn.onClick = [this] { openAudioSetup(); };
     KitPage::laptopKeysOn = [this] { return keysOn(); };
     folderBtn.onClick = [this] { showFilesMenu(); };
-    for (auto* b : { &undoBtn, &redoBtn, &allPlayBtn }) topPlate.addAndMakeVisible (b);
+    {
+        const char* gt[] { "PLAY", "MASTER", "RECORD  /  TAKE", "LAPTOP KEYS", "SETUP" };
+        for (int i = 0; i < 5; ++i) { topGroups[i].title = gt[i]; topPlate.addAndMakeVisible (topGroups[i]); topGroups[i].toBack(); }
+    }
+    for (auto* b : std::initializer_list<juce::Component*> { &undoBtn, &redoBtn, &allPlayBtn }) topPlate.addAndMakeVisible (b);
     undoBtn.setTooltip ("Undo (Cmd+Z): knobs, switches, kit patterns and kit rows. Loading a track is not undone (use MENU > SESSION > Restore a backup).");
     redoBtn.setTooltip ("Redo (Shift+Cmd+Z)");
     undoBtn.onClick = [this] { doUndo (false); };
     redoBtn.onClick = [this] { doUndo (true); };
     allPlayBtn.setClickingTogglesState (false);
-    allPlayBtn.setColour (juce::TextButton::buttonOnColourId, ck::phos);
-    allPlayBtn.setColour (juce::TextButton::textColourOnId, ink);
     allPlayBtn.setTooltip ("Master PLAY / PAUSE (Space): starts every loaded deck from its START marker together, on the next Launch boundary. "
                            "Pressed while anything plays: every deck pauses back to its START.");
     allPlayBtn.onClick = [this] { proc.sendCommand (MeltdeckProcessor::CmdType::MasterToggle, 0); };
@@ -6080,8 +6333,10 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
         proc.apvts.state.setProperty ("skin", skin.skin, nullptr);
         applySkin();
     };
-    for (auto* b : std::initializer_list<juce::Component*> { &learnBtn, &clearMapBtn, &virtBtn, &setupBtn, &folderBtn, &saveBtn, &tremorBtn, &magnetBtn, &masterScope, &masterBpm, &inMeter })
+    for (auto* b : std::initializer_list<juce::Component*> { &learnBtn, &setupBtn, &folderBtn, &saveBtn, &tremorBtn, &magnetBtn, &masterBpm, &inMeter })
         topPlate.addAndMakeVisible (b);
+    // CLEAR MAP and VIRTUAL OUT live in MENU now (CLEAR MAP also: right-click MIDI LEARN); the bar keeps what you use while playing
+    learnBtn.addMouseListener (this, false);
 
     status.setFont (bold (11.f));
     status.setColour (juce::Label::textColourId, dim);
@@ -6234,45 +6489,80 @@ void MeltdeckEditor::layoutBoard()
         auto cell = row.removeFromLeft (w).reduced (3, 0);
         c.setBounds (toggle ? cell.withSizeKeepingCentre (cell.getWidth(), 26) : cell);
     };
-    place (rowA, *topControls[0], 100, true);   // host tempo
-    place (rowA, *topControls[1], 58);          // volume
-    rowA.removeFromLeft (8);
-    place (rowA, learnBtn, 104, true);
-    place (rowA, clearMapBtn, 92, true);
-    place (rowA, virtBtn, 108, true);
-    place (rowA, setupBtn, 92, true);
-    place (rowA, folderBtn, 64, true);
-    place (rowA, saveBtn, 52, true);
-    place (rowA, undoBtn, 52, true);
-    place (rowA, redoBtn, 52, true);
-    place (rowA, magnetBtn, 74, true);
-    place (rowA, tremorBtn, 72, true);
-    rowA.removeFromLeft (8);
-    place (rowA, *topControls[11], 64, true);   // TAKE
-    place (rowA, *topControls[12], 50, true);   // Mix in takes
-    // the master drag-out keeps its place at the right end; the TAKE text gets what is left (never under it)
-    masterDragMenu.setBounds (rowA.removeFromRight (20).withSizeKeepingCentre (20, 26));
-    masterDrag.setBounds (rowA.removeFromRight (84).withSizeKeepingCentre (84, 26));
-    rowA.removeFromRight (4);
-    takeStatus.setBounds (rowA.reduced (3, 0));
-
-    place (rowB, *topControls[2], 80);          // rec to
-    place (rowB, *topControls[3], 140);         // rec source
-    place (rowB, *topControls[4], 84, true);    // bar sync
-    place (rowB, *topControls[5], 110);         // format
-    place (rowB, *topControls[6], 64, true);    // REC
-    place (rowB, *topControls[7], 56);          // in monitor
-    place (rowB, inMeter, 110);
-    place (rowB, recStatus, 96);
-    place (rowB, *topControls[8], 70);          // FX lane step
-    place (rowB, keysBtn, 58, true);
-    place (rowB, *topControls[9], 66);          // keys left deck
-    place (rowB, *topControls[10], 66);         // keys right deck
-    rowB.removeFromLeft (6);
-    place (rowB, allPlayBtn, 70, true);         // master PLAY / PAUSE
-    place (rowB, *topControls[13], 64);         // launch grid
-    place (rowB, *topControls[14], 70, true);   // TO START: on by default (PLAY starts from the START marker / loop start)
-    masterScope.setBounds (rowB.reduced (4, 2));
+    // groups, left to right: PLAY | MASTER | RECORD / TAKE | LAPTOP KEYS | SETUP (each a labelled frame, two rows)
+    auto all = rowA.getUnion (rowB);
+    auto group = [&] (int gi, int w)
+    {
+        auto a = w > 0 ? all.removeFromLeft (w) : all;
+        all.removeFromLeft (16);
+        topGroups[gi].setBounds (a.expanded (6, 7));
+        return a;
+    };
+    auto rowsOf = [&] (juce::Rectangle<int> a, juce::Rectangle<int>& ra, juce::Rectangle<int>& rb) { ra = a.removeFromTop (rowA.getHeight()); a.removeFromTop (2); rb = a; };
+    juce::Rectangle<int> ga, gb;
+    // PLAY: the big master PLAY / PAUSE, then LAUNCH (when it starts) and TO START
+    {
+        auto a = group (0, 172);
+        allPlayBtn.setBounds (a.removeFromLeft (88).reduced (2, 3));
+        a.removeFromLeft (4);
+        rowsOf (a, ga, gb);
+        topControls[13]->setBounds (ga.reduced (3, 0));                                     // launch grid
+        topControls[14]->setBounds (gb.reduced (3, 0).withSizeKeepingCentre (gb.getWidth() - 6, 26));   // TO START
+    }
+    // MASTER: host tempo, tremor, volume
+    {
+        auto a = group (1, 152);
+        topControls[1]->setBounds (a.removeFromRight (58));                                // volume (both rows)
+        rowsOf (a, ga, gb);
+        place (ga, *topControls[0], ga.getWidth(), true);                                  // host tempo
+        place (gb, tremorBtn, gb.getWidth(), true);
+    }
+    // the right-hand groups first, so RECORD / TAKE gets the room left in the middle
+    auto setupA = all.removeFromRight (204);
+    all.removeFromRight (16);
+    topGroups[4].setBounds (setupA.expanded (6, 7));
+    auto keysA = all.removeFromRight (134);
+    all.removeFromRight (16);
+    topGroups[3].setBounds (keysA.expanded (6, 7));
+    // RECORD / TAKE: row 1 = REC from an input; row 2 = TAKE of the mix (FORMAT and BAR SYNC apply to both)
+    {
+        auto a = group (2, 0);
+        rowsOf (a, ga, gb);
+        place (ga, *topControls[6], 56, true);      // REC
+        place (ga, *topControls[3], 118);           // rec source
+        place (ga, *topControls[2], 76);            // rec to
+        place (ga, *topControls[7], 46);            // in monitor
+        place (ga, inMeter, 96);
+        takeStatus.setBounds (ga.reduced (3, 0));
+        place (gb, *topControls[11], 60, true);     // TAKE
+        place (gb, *topControls[12], 48, true);     // Mix in takes
+        place (gb, *topControls[5], 104);           // format
+        place (gb, *topControls[4], 78, true);      // bar sync
+        gb.removeFromLeft (4);
+        masterDragMenu.setBounds (gb.removeFromRight (20).withSizeKeepingCentre (20, 26));
+        masterDrag.setBounds (gb.reduced (3, 0).withSizeKeepingCentre (juce::jmin (110, gb.getWidth() - 6), 26).withX (gb.getX() + 3));
+    }
+    recStatus.setBounds ({});
+    masterScope.setBounds ({});
+    // LAPTOP KEYS
+    {
+        rowsOf (keysA, ga, gb);
+        place (ga, keysBtn, 64, true);
+        place (ga, *topControls[8], ga.getWidth());   // FX lane step
+        place (gb, *topControls[9], 67);              // keys left deck
+        place (gb, *topControls[10], gb.getWidth());  // keys right deck
+    }
+    // SETUP
+    {
+        rowsOf (setupA, ga, gb);
+        place (ga, folderBtn, 58, true);
+        place (ga, saveBtn, 48, true);
+        place (ga, undoBtn, 48, true);
+        place (ga, redoBtn, ga.getWidth(), true);
+        place (gb, learnBtn, 84, true);
+        place (gb, setupBtn, 66, true);
+        place (gb, magnetBtn, gb.getWidth(), true);
+    }
 
     r.removeFromTop (6);
     // ---- fx row ----
@@ -6515,6 +6805,7 @@ void MeltdeckEditor::mouseMove (const juce::MouseEvent& e)
 
 void MeltdeckEditor::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.eventComponent == &learnBtn && e.mods.isPopupMenu()) { clearMapBtn.onClick(); status.setText ("MIDI map cleared", juce::dontSendNotification); return; }
     if (! proc.learnMode.load()) return;
     for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
     {
@@ -6849,6 +7140,9 @@ void MeltdeckEditor::showFilesMenu()
         sk.addItem ("Skinny Cream (daylight)", true, day, [this] { proc.apvts.state.setProperty ("daylight", true, nullptr); applySkin(); });
         m.addSubMenu ("Skin", sk);
     }
+    m.addItem ("Clear MIDI map (in MIDI LEARN: the selected control only)", [this] { clearMapBtn.onClick(); });
+    m.addItem ("Virtual out (send audio to other apps)", true, proc.getExternalIO().isEnabled(),
+               [this] { proc.setExternalIOEnabled (! proc.getExternalIO().isEnabled()); virtBtn.setToggleState (proc.getExternalIO().isEnabled(), juce::dontSendNotification); });
     m.addItem ("Matrix admin (every setting)", [this]
     {
         juce::DialogWindow::LaunchOptions lo;
@@ -7240,7 +7534,6 @@ void MeltdeckEditor::timerCallback()
         bool anyRun = false;
         for (int i = 0; i < Params::numDecks; ++i) anyRun |= proc.getDeck (i).uiPlaying.load() || proc.getDeck (i).uiPending.load();
         allPlayBtn.setToggleState (anyRun, juce::dontSendNotification);
-        allPlayBtn.setButtonText (juce::CharPointer_UTF8 (anyRun ? "\xe2\x8f\xb8 ALL" : "\xe2\x96\xb6 ALL"));
     }
     // the safety net: every 5 s the session is written if anything changed; every 5 min a backup copy is kept too
     if (now - lastAutosave > 5.0)
@@ -7385,6 +7678,7 @@ void MeltdeckEditor::timerCallback()
         else if (ts == 2) tt = "TAKE " + juce::String (proc.uiTakeSeconds.load(), 1) + "s";
         else if (ts == 3) tt = "TAKE: FINISHING BAR";
         else if (proc.lastTakeFolder != juce::File()) tt = "SAVED " + juce::String (proc.lastTakeFiles.size()) + " FILES";
+        if (rt.isNotEmpty()) tt = rt;   // REC news first (one status line for the group)
         takeStatus.setText (tt, juce::dontSendNotification);
         takeStatus.setTooltip (proc.lastTakeFolder != juce::File() ? proc.lastTakeFolder.getFullPathName() + "\n" + proc.lastTakeFiles.joinIntoString (", ") : juce::String());
     }

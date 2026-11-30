@@ -190,6 +190,146 @@ private:
     std::unique_ptr<ClickAwayCloser> clickAway;
 };
 
+// DUCK SHAPE: a small panel (in a call-out) with DEPTH, ATTACK, HOLD, RELEASE and KNEE, and a picture of one dip
+class DuckPanel : public juce::Component, private juce::Timer
+{
+public:
+    struct Row { juce::String name; std::function<float()> get; std::function<void (float)> set; std::function<juce::String()> text; };
+    struct Shape { float depth, atkMs, holdMs, relMs, knee01; };
+    DuckPanel (juce::String t, std::vector<Row> r, std::function<Shape()> sh, juce::Colour c) : title (std::move (t)), rows (std::move (r)), shape (std::move (sh)), col (c)
+    {
+        for (auto& rw : rows)
+        {
+            auto* sl = sliders.add (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::NoTextBox));
+            sl->setRange (0.0, 1.0);
+            sl->setValue (rw.get(), juce::dontSendNotification);
+            sl->setColour (juce::Slider::thumbColourId, col);
+            sl->setColour (juce::Slider::trackColourId, col.withAlpha (0.6f));
+            sl->setColour (juce::Slider::backgroundColourId, ck::inkC);
+            sl->setDoubleClickReturnValue (false, 0.0);
+            auto* set = &rw;
+            sl->onValueChange = [this, sl, set] { set->set ((float) sl->getValue()); repaint(); };
+            addAndMakeVisible (sl);
+        }
+        setSize (300, 92 + 26 * (int) rows.size());
+        startTimerHz (10);   // a MIDI controller or the menu may change them too
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced (10).withTrimmedTop (86);
+        for (auto* sl : sliders) sl->setBounds (r.removeFromTop (26).withTrimmedLeft (72).withTrimmedRight (64));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (ck::slateLo);
+        auto r = getLocalBounds().reduced (10);
+        g.setColour (ck::paper); g.setFont (ck::mono (11.f));
+        g.drawText (title, r.removeFromTop (14), juce::Justification::centredLeft);
+        // one dip: gain (top = no dip) over time
+        auto gr = r.removeFromTop (66).reduced (0, 4).toFloat();
+        g.setColour (ck::screen); g.fillRoundedRectangle (gr, 3.f);
+        const auto s = shape();
+        const float span = juce::jmax (60.f, (s.atkMs + s.holdMs + s.relMs * 2.5f) * 1.15f);
+        juce::Path p;
+        for (int i = 0; i <= 120; ++i)
+        {
+            const float t = span * i / 120.f;
+            float e;
+            if (t < s.atkMs) e = t / juce::jmax (0.1f, s.atkMs);
+            else if (t < s.atkMs + s.holdMs) e = 1.f;
+            else e = std::exp (-(t - s.atkMs - s.holdMs) / juce::jmax (1.f, s.relMs * 0.35f));
+            const float soft = e * e * (3.f - 2.f * e);
+            const float gain = 1.f - s.depth * (e + (soft - e) * s.knee01);
+            const float x = gr.getX() + gr.getWidth() * i / 120.f, y = gr.getY() + 4.f + (gr.getHeight() - 8.f) * (1.f - gain);
+            if (i == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
+        }
+        g.setColour (col); g.strokePath (p, juce::PathStrokeType (1.8f));
+        g.setColour (ck::stencil.withAlpha (0.7f)); g.setFont (ck::mono (8.5f));
+        g.drawText (juce::String (juce::roundToInt (span)) + " ms", gr.reduced (4.f, 2.f), juce::Justification::bottomRight);
+        auto lr = getLocalBounds().reduced (10).withTrimmedTop (86);
+        g.setFont (ck::mono (9.5f));
+        for (auto& rw : rows)
+        {
+            auto row = lr.removeFromTop (26);
+            g.setColour (ck::stencil); g.drawText (rw.name, row.removeFromLeft (70), juce::Justification::centredLeft);
+            g.setColour (ck::phos); g.drawText (rw.text(), row.removeFromRight (62), juce::Justification::centredRight);
+        }
+    }
+private:
+    void timerCallback() override
+    {
+        bool ch = false;
+        for (size_t i = 0; i < rows.size(); ++i)
+            if (! sliders[(int) i]->isMouseButtonDown() && std::abs (sliders[(int) i]->getValue() - rows[i].get()) > 1.0e-4)
+            { sliders[(int) i]->setValue (rows[i].get(), juce::dontSendNotification); ch = true; }
+        if (ch) repaint();
+    }
+    juce::String title;
+    std::vector<Row> rows;
+    std::function<Shape()> shape;
+    juce::Colour col;
+    juce::OwnedArray<juce::Slider> sliders;
+};
+
+// Top bar: a labelled frame around a group of controls (does not take clicks)
+class GroupBox : public juce::Component
+{
+public:
+    GroupBox() { setInterceptsMouseClicks (false, false); getProperties().set ("overlay", true); }
+    juce::String title;
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced (0.5f, 4.5f).withTrimmedTop (2.f);
+        const auto f = juce::Font (juce::FontOptions (9.5f, juce::Font::bold)).withExtraKerningFactor (0.12f);
+        const float tw = f.getStringWidthFloat (title) + 10.f;
+        juce::Path p;
+        p.addRoundedRectangle (r, 5.f);
+        g.setColour (ck::stencil.withAlpha (0.28f));
+        g.strokePath (p, juce::PathStrokeType (1.f));
+        // the title sits in a gap in the top edge
+        auto tr = juce::Rectangle<float> (r.getX() + 8.f, 0.f, tw, 12.f);
+        g.setColour (ck::slate); g.fillRect (tr.withHeight (r.getY() + 1.5f).withY (r.getY() - 1.f).reduced (0.f, 0.f));
+        g.setColour (ck::stencil.withAlpha (0.9f)); g.setFont (f);
+        g.drawText (title, tr.translated (0.f, r.getY() - 6.f), juce::Justification::centred);
+    }
+};
+
+// Top bar: the master PLAY / PAUSE, big enough to find at a glance
+class BigPlayButton : public juce::Button
+{
+public:
+    BigPlayButton() : juce::Button ("PLAY ALL") {}
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        const bool on = getToggleState();   // something plays: the button shows PAUSE
+        auto r = getLocalBounds().toFloat().reduced (2.f);
+        if (down) r.translate (1.f, 1.f);
+        const auto lit = juce::Colour (0xff3fd16b);
+        g.setColour (ck::shadowCol().withAlpha (0.6f)); g.fillRoundedRectangle (r.translated (2.f * ck::sx(), 3.f), 7.f);
+        g.setColour (on ? lit.darker (0.15f) : (over ? ck::slateHi : ck::key)); g.fillRoundedRectangle (r, 7.f);
+        g.setColour (on ? lit.brighter (0.4f) : ck::keyEdge); g.drawRoundedRectangle (r.reduced (0.5f), 7.f, 1.2f);
+        const auto ink = on ? juce::Colour (0xff0a1a10) : ck::paper;
+        auto icon = r.withTrimmedBottom (r.getHeight() * 0.32f).reduced (r.getWidth() * 0.3f, r.getHeight() * 0.14f);
+        g.setColour (ink);
+        const float s = juce::jmin (icon.getWidth(), icon.getHeight());
+        icon = icon.withSizeKeepingCentre (s, s);
+        if (on)
+        {
+            const float bw = s * 0.3f;
+            g.fillRoundedRectangle (icon.getX() + s * 0.12f, icon.getY(), bw, s, 2.f);
+            g.fillRoundedRectangle (icon.getRight() - s * 0.12f - bw, icon.getY(), bw, s, 2.f);
+        }
+        else
+        {
+            juce::Path t;
+            t.addTriangle (icon.getX() + s * 0.12f, icon.getY(), icon.getX() + s * 0.12f, icon.getBottom(), icon.getRight(), icon.getCentreY());
+            g.fillPath (t);
+        }
+        g.setFont (juce::Font (juce::FontOptions (12.f, juce::Font::bold)).withExtraKerningFactor (0.08f));
+        g.drawText (on ? "PAUSE ALL" : "PLAY ALL", r.removeFromBottom (r.getHeight() * 0.34f).translated (0.f, -2.f), juce::Justification::centred);
+    }
+};
+
 class InputMeter : public juce::Component
 {
 public:
@@ -471,6 +611,7 @@ private:
     static juce::Path whipPath (juce::Point<float> from, juce::Point<float> to);
     int whipAt (juce::Point<float>) const;      // the rank whose whip line is under the mouse (-1 = none)
     void duckMenu (int r);
+    void showDuckShape (int r);
     Drag drag = Drag::none;
     int dragRow = -1, dragVal = 0, lastStep = -1;
     int cellR = -1, cellSt = -1, startVel = 0, startHit = 0, axis = 0;
@@ -668,6 +809,10 @@ private:
     void setScreenMode (int m);
     void layoutScreenControls();
     DragOut smpWav { juce::Colour (0xffd8475f), "TAKE WAV" };
+    juce::TextButton duckShapeBtn { "SHAPE" };   // LOOP / KIT duck: attack, hold, release, knee
+public:
+    void showDuckShape (bool cable, juce::Component* near);   // cable = the duck under the cable target, else LOOP / KIT
+private:
     struct FxLabel { int page; juce::Rectangle<int> r; };
     juce::Array<FxLabel> fxLabelRows;            // effect names left of their rows (painted)
 public:
@@ -679,6 +824,40 @@ public:
 private:
     void layoutCard (juce::Rectangle<int>);
     void layoutOpen (juce::Rectangle<int>);
+};
+
+// XY PAD (over an FX unit's screen): click and hold to play the effect. X = its 1st knob, Y = its 2nd knob,
+// pressure (Force Touch trackpad) = its 3rd knob. While held the effect is on; let go and everything goes back
+// (unless LATCH). MIDI: in MIDI LEARN click the pad, move your controller's X, then its Y.
+class XyPad : public juce::Component, private juce::Timer
+{
+public:
+    XyPad (MeltdeckProcessor&, int unit, juce::StringArray ids, juce::StringArray labels, juce::Colour);
+    ~XyPad() override;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    bool latch() const;
+    bool held() const { return holding; }
+    void refresh();
+private:
+    void timerCallback() override;
+    juce::RangedAudioParameter* prm (int i) const;   // 0 = on, 1 = X, 2 = Y, 3 = pressure
+    void setFrom (juce::Point<float> p, float pressure);
+    void showMenu();
+    MeltdeckProcessor& proc;
+    int unit;
+    juce::StringArray ids, labels;
+    juce::Colour col;
+    bool holding = false, turnedOn = false, usePressure = true;
+    float prev[4] {};
+    float lastP = -1.f, zNow = 0.f;
+    double downMs = 0.0, pressAtDown = 0.0;
+    int learnStep = 0, learnSeen = -1;      // 1 = waiting for X, 2 = waiting for Y
+    juce::Point<float> trail[12];
+    int trailN = 0;
+    juce::uint64 drawnKey = 0;
 };
 
 // One FX rack unit: name/on, target buttons (M = master bus, 1-4 = deck inserts, any combination),
@@ -708,6 +887,7 @@ private:
     std::unique_ptr<ParamControl> seqBtn;
     std::unique_ptr<SeqGrid> lane;
     VisScreen vis;
+    XyPad xy;
 public:
     RouteJack outJack;                    // drag onto a deck / the top bar to switch that target on or off
     void toggleTarget (int t) { if (auto* b = targets[t]->getButton()) b->triggerClick(); }
@@ -915,8 +1095,10 @@ private:
     juce::String cableKey;
     juce::OwnedArray<ui::ParamControl> topControls;
     juce::TextButton learnBtn { "MIDI LEARN" }, clearMapBtn { "CLEAR MAP" }, virtBtn { "VIRTUAL OUT" }, setupBtn { "AUDIO I/O" },
-        folderBtn { "MENU" }, saveBtn { "SAVE" }, undoBtn { "UNDO" }, redoBtn { "REDO" }, allPlayBtn { juce::CharPointer_UTF8 ("\xe2\x96\xb6 ALL") }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
+        folderBtn { "MENU" }, saveBtn { "SAVE" }, undoBtn { "UNDO" }, redoBtn { "REDO" }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
         keysBtn { "KEYS" };
+    ui::BigPlayButton allPlayBtn;
+    ui::GroupBox topGroups[5];   // PLAY, MASTER, RECORD + TAKE, LAPTOP KEYS, SETUP
     juce::ComboBox skinBox;
     juce::Label status, recStatus, takeStatus;
     ui::Scope masterScope;

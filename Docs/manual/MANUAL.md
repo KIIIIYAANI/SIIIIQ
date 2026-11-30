@@ -46,27 +46,25 @@ From top to bottom:
 
 ![Top bar](img/02-top-bar.png)
 
-| Control | What it does |
-|---|---|
-| **SIIIIQ logo** | The four dots under it are the four decks. A lit dot = that deck plays. |
-| **BPM** | The master tempo. Drag it, or click it and type a value. |
-| **Beat lights** (4 dots under the logo) | Click them for the metronome: a wooden clock tick on each beat and a lower tock on the first beat of the bar. The dots sit in a lit tray while it is on. Click again to stop. You hear it only in your speakers: it is not recorded and not sent to virtual out. |
-| **HOST TEMPO** | In a DAW: follow the DAW tempo. Set the BPM by hand and this goes off. |
-| **VOLUME** | Master volume. |
-| **MIDI LEARN / CLEAR MAP** | Map a controller. Click MIDI LEARN, click a control, move a knob or hit a pad. |
-| **VIRTUAL OUT** | Send the master to a virtual audio device, so other apps can record it. |
-| **AUDIO I/O** | Audio and MIDI device settings. |
-| **MENU** | Sessions, skins, stems folder, stem auto-delete, the user manual. |
-| **SAVE / UNDO / REDO** | Save the session now (Cmd+S). Undo and redo kit and deck edits. |
-| **MAGNET** | Knobs snap to musical values (1/16, 1 bar, 120 BPM ...). Hold Shift to ignore it for one move. |
-| **TREMOR** | Screen shake on hits (a visual effect only). |
-| **TAKE / MIX** | Record the master mix (MIX) and every deck with ARM on, each to its own WAV. |
-| **REC, Rec To, Rec Source, Bar Sync, Format** | Record audio into a deck: from the app input, another input, or the master (resample). |
-| **1/16 (FX STEP)** | The step rate of the SEQ lanes in the effects rack. |
-| **KEYS, Keys L, Keys R** | Play pads from the laptop keyboard. Keys L and Keys R pick the deck for each hand. |
-| **ALL** | Master transport: start or stop all loaded decks together. |
-| **TO START** | On (the default): PLAY always starts from the start: the START marker, or the loop start when LOOP is on (the kit from its first step). Off: PLAY carries on from where you paused. |
-| **LAUNCH** | The launch grid. PLAY waits for the next bar (or beat, or 2 / 4 bars). Set it to **Off** to start at once. |
+The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD / TAKE**, **LAPTOP KEYS**, **SETUP**.
+
+| Group | Control | What it does |
+|---|---|---|
+| | **SIIIIQ logo** | The four dots under it are the four decks. A lit dot = that deck plays. Click the dots for the metronome (you hear it only in your speakers). |
+| | **BPM** | The master tempo. Drag it, or click it and type a value. |
+| **PLAY** | **PLAY ALL / PAUSE ALL** (the big button) | Start or pause every loaded deck together (also Space). |
+| | **LAUNCH** | PLAY waits for the next bar (or beat, or 2 / 4 bars). **Off** = start at once. |
+| | **TO START** | On (the default): PLAY always starts from the START marker (or the loop start). Off: PLAY carries on from where you paused. |
+| **MASTER** | **HOST TEMPO** | In a DAW: follow the DAW tempo. |
+| | **TREMOR** | Screen shake on hits (a visual effect only). |
+| | **VOLUME** | Master volume. |
+| **RECORD / TAKE** | Row 1: **REC, Rec Source, Rec To, In Monitor**, input meter | Record audio into a deck from an input or the master (resample). |
+| | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Drag MASTER into your DAW. Format and Bar Sync apply to REC too. |
+| **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the SEQ lanes in the effects rack. |
+| **SETUP** | **MENU, SAVE, UNDO, REDO** | Sessions, skins, stems, the manual; save (Cmd+S); undo and redo. |
+| | **MIDI LEARN, AUDIO I/O, MAGNET** | Map a controller (right-click MIDI LEARN to clear the map); audio and MIDI devices; knobs snap to musical values. |
+
+**CLEAR MAP** and **VIRTUAL OUT** are in **MENU** now.
 
 > **Why does PLAY not start at once?** The launch grid (LAUNCH, top right) is set to 1 bar by default.
 > PLAY waits for the next bar of the master clock, so the deck always comes in on the one.
@@ -297,6 +295,9 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 1. Open the **EQ** screen (right panel).
 2. In the **DUCK** box, pick **Loop under Kit** (the track dips when the kit hits) or **Kit under Loop**.
 3. Turn **DUCK AMT** for how deep it dips.
+4. Click **SHAPE** (next to the DUCK box) for **ATTACK**, **HOLD**, **RELEASE** and **KNEE**. The panel shows one dip as a curve. The cable duck uses the same shape (deck menu > Duck under cable target > Shape).
+
+**Kit rank duck (DK whips).** Right-click a whip's DK socket > **Shape** for depth, attack, hold, release and knee of that rank.
 
 **Split scope.** With KIT ON, the lower half of the waveform screen is a live scope:
 
@@ -336,6 +337,8 @@ Seven units: **PITCH DIST**, **DISTORT**, **GATE**, **MELT**, **FREEZE**, **PING
 
 - The keys **M 1 2 3 4** on each unit: **M** = on the master; **1 to 4** = an insert on those decks.
 - **SEQ**: the unit is gated by a 16-step lane at the FX STEP rate (top bar).
+- **XY PAD** (the screen at the right of an open drawer): click and hold to play the effect. Left / right moves the 1st knob, down / up the 2nd knob (the names are on the pad). On a Force Touch trackpad, press harder to raise the 3rd knob (often MIX). While you hold, the effect is on. Let go and the knobs and the switch go back.
+  - Right-click the pad: **Latch** (keep the values when you let go), pressure on / off, and **MIDI: learn X then Y**. For MIDI, move your controller's X control, then its Y control. The dot follows the knobs, so it also moves with MIDI.
 - **SQUASH**: a 3-band compressor and clipper on the master. AMOUNT, LOW, MID, HIGH, CLIP. Drag the two lines on its screen to move the crossovers.
 
 ---
