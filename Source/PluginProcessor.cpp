@@ -1750,6 +1750,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
             dx->setAttribute ("kitCueQ", kit.cueQ.load());
             dx->setAttribute ("kitSwing", (double) kit.swing.load());
             dx->setAttribute ("kitEdit", kit.editPat.load());
+            dx->setAttribute ("kitMusic", juce::String (kit.playG[1].load()) + "," + juce::String (kit.editG[1].load()));   // MUSIC's own pattern
             dx->setAttribute ("kitPads", pads.joinIntoString (","));
             dx->setAttribute ("kitPadOpts", juce::String ((int) kit.noteRepeat.load()) + "," + juce::String (kit.nrRate.load()) + ","
                                               + juce::String ((int) kit.fullLevel.load()));
@@ -1924,7 +1925,13 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     kit.cueQ.store (juce::jlimit (0, bd::KitPlayer::numCueQ - 1, dx->getIntAttribute ("kitCueQ", 0)));
                     kit.swing.store (juce::jlimit (0.5f, 0.75f, (float) dx->getDoubleAttribute ("kitSwing", 0.62)));
                     const int ep = juce::jlimit (0, bd::numPats - 1, dx->getIntAttribute ("kitEdit"));
-                    kit.editPat.store (ep); kit.playPat.store (ep);
+                    kit.editPat.store (ep);
+                    for (int g = 0; g < bd::numGroups; ++g) { kit.playG[g].store (ep); kit.editG[g].store (ep); kit.cuedG[g].store (-1); }
+                    if (auto ms = dx->getStringAttribute ("kitMusic"); ms.isNotEmpty())
+                    {
+                        kit.playG[1].store (juce::jlimit (0, bd::numPats - 1, ms.upToFirstOccurrenceOf (",", false, false).getIntValue()));
+                        kit.editG[1].store (juce::jlimit (0, bd::numPats - 1, ms.fromFirstOccurrenceOf (",", false, false).getIntValue()));
+                    }
                 }
                 juce::StringArray kr;
                 kr.addTokens (dx->getStringAttribute ("kitRows"), "|", {});
@@ -2591,6 +2598,7 @@ MeltdeckProcessor::KitOut MeltdeckProcessor::kitOutOptions (int deck) const
     o.wet = (bool) st.getProperty ("kitOutWet" + d, true);
     o.tail = (bool) st.getProperty ("kitOutTail" + d, false);
     o.trim = (bool) st.getProperty ("kitOutTrim" + d, false);
+    o.whole = juce::jlimit (0, 2, (int) st.getProperty ("kitOutWhole" + d, 0));
     return o;
 }
 
@@ -2601,6 +2609,7 @@ void MeltdeckProcessor::setKitOutOptions (int deck, const KitOut& o)
     apvts.state.setProperty ("kitOutWet" + d, o.wet, nullptr);
     apvts.state.setProperty ("kitOutTail" + d, o.tail, nullptr);
     apvts.state.setProperty ("kitOutTrim" + d, o.trim, nullptr);
+    apvts.state.setProperty ("kitOutWhole" + d, o.whole, nullptr);
 }
 
 juce::StringArray MeltdeckProcessor::renderKitFiles (int deck, int rowMask, const juce::String& label)
@@ -2609,6 +2618,7 @@ juce::StringArray MeltdeckProcessor::renderKitFiles (int deck, int rowMask, cons
     auto& kit = kits[(size_t) deck];
     if (kit.getKitForGui() == nullptr) return out;
     const auto o = kitOutOptions (deck);
+    if (o.whole > 0) return renderWholeTrack (deck, rowMask, label, o.whole == 2);
     const double rate = sr > 0.0 ? sr : 44100.0, bpm = juce::jmax (1.0, (double) uiBpm.load());
     const double spStep = 0.25 * 60.0 / bpm * rate;
     const int barSteps = juce::jmax (4, kit.barSteps.load());
@@ -2672,6 +2682,80 @@ juce::StringArray MeltdeckProcessor::renderKitFiles (int deck, int rowMask, cons
         if (pats.size() > 1) name = letter (pats.front()) + "-" + letter (pats.back()) + " chain (" + name + ")";
         emit (pats, name + " " + barsTxt (steps / barSteps), 0);
     }
+    return out;
+}
+
+juce::StringArray MeltdeckProcessor::renderWholeTrack (int deck, int rowMask, const juce::String& label, bool separate)
+{
+    juce::StringArray out;
+    auto& kit = kits[(size_t) deck];
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    if (s == nullptr || s->buffer.getNumSamples() == 0) return out;
+    const auto o = kitOutOptions (deck);
+    const double rate = s->sampleRate > 0.0 ? s->sampleRate : 44100.0;
+    const double bpm = juce::jmax (20.0, (double) apvts.getRawParameterValue (Params::d (deck, "sbpm"))->load());   // the track's tempo
+    const int len = s->buffer.getNumSamples();
+    const double anchor = decks[(size_t) deck]->gridAnchor.load();   // the first downbeat (file samples)
+    const bool withTrack = rowMask == (1 << bd::numRows) - 1;         // a rank's handle gives that rank only
+    juce::AudioBuffer<float> kitAll (2, len);
+    kitAll.clear();
+    bool anyKit = false;
+    if (kit.getKitForGui() != nullptr)
+        for (int g = 0; g < bd::numGroups; ++g)
+        {
+            int mask = 0;
+            for (int r = 0; r < bd::numRows; ++r) if (bd::groupOf (r) == g) mask |= 1 << r;
+            mask &= rowMask;
+            if (mask == 0) continue;
+            std::vector<int> pats;
+            if (o.pats == 0) pats.push_back (kit.playG[g].load());
+            else { for (int q = 0; q < bd::numPats; ++q) if (kit.patternHasNotes (q)) pats.push_back (q); if (pats.empty()) pats.push_back (kit.playG[g].load()); }
+            int steps = 0;
+            for (int q : pats) steps += kit.patSteps (q);
+            const int loopLen = (int) std::llround (steps * 0.25 * 60.0 / bpm * rate);
+            if (loopLen <= 0) continue;
+            juce::AudioBuffer<float> loop;
+            kit.renderSequence (mask, pats, bpm, rate, o.wet, false, true, loop);   // a clean loop (its end rings into its start)
+            const int ll = juce::jmin (loopLen, loop.getNumSamples());
+            // tile it over the whole track, bar 1 on the first downbeat (a part loop before it, too)
+            long long start = (long long) std::llround (anchor);
+            start -= ((start + loopLen - 1) / loopLen) * (long long) loopLen;
+            for (long long at = start; at < len; at += loopLen)
+                for (int c = 0; c < 2; ++c)
+                {
+                    const int from = (int) juce::jmax (0LL, -at), to = (int) juce::jmin ((long long) ll, len - at);
+                    if (to > from) kitAll.addFrom (c, (int) (at + from), loop, c, from, to - from);
+                }
+            anyKit = true;
+        }
+    if (! anyKit && ! withTrack) return out;
+    auto dir = getRecordingsFolder().getChildFile ("Breakdown");
+    dir.createDirectory();
+    const juce::String track = s->file.getFileNameWithoutExtension().isNotEmpty() ? s->file.getFileNameWithoutExtension() : "Deck " + juce::String (deck + 1);
+    const juce::String sound = o.wet ? "wet" : "dry";
+    const juce::String tag = juce::String (bpm, 2) + " bpm | kit bar 1 at " + juce::String (anchor / rate, 3) + " s";
+    juce::AudioBuffer<float> trackBuf (2, len);
+    for (int c = 0; c < 2; ++c) trackBuf.copyFrom (c, 0, s->buffer, juce::jmin (c, s->buffer.getNumChannels() - 1), 0, len);
+    auto name = [&] (const juce::String& what) { return dir.getChildFile (juce::File::createLegalFileName (track + " - " + what + " whole track " + juce::String (juce::roundToInt (bpm)) + "bpm") + ".wav"); };
+    if (! withTrack)
+    {
+        if (writeWavStamped (name (label + " " + sound), kitAll, rate, 0, {}, track + " | " + label + " looped over the whole track | " + tag)) out.add (name (label + " " + sound).getFullPathName());
+        return out;
+    }
+    if (separate)
+    {
+        if (writeWavStamped (name ("Track"), trackBuf, rate, 0, {}, track + " | the track, not looped | " + tag)) out.add (name ("Track").getFullPathName());
+        if (anyKit && writeWavStamped (name (label + " " + sound), kitAll, rate, 0, {}, track + " | " + label + " looped over the whole track | " + tag))
+            out.add (name (label + " " + sound).getFullPathName());
+        return out;
+    }
+    // one file: the track and the kit at the deck's LOOP VOL / KIT VOL balance (kept under 0 dBFS)
+    const float lv = apvts.getRawParameterValue (Params::d (deck, "loopVol"))->load(), kv = apvts.getRawParameterValue (Params::d (deck, "kitVol"))->load();
+    trackBuf.applyGain (lv);
+    for (int c = 0; c < 2; ++c) trackBuf.addFrom (c, 0, kitAll, c, 0, len, kv);
+    if (const float pk = trackBuf.getMagnitude (0, len); pk > 0.98f) trackBuf.applyGain (0.98f / pk);
+    const auto f = name ("Track + " + label + " " + sound);
+    if (writeWavStamped (f, trackBuf, rate, 0, {}, track + " | the track with the " + label + " looped over it | " + tag)) out.add (f.getFullPathName());
     return out;
 }
 

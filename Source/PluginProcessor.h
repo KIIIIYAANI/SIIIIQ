@@ -153,7 +153,11 @@ public:
     //   wet = with the row FX (else dry); tail = the FX ring on past the end (not cut at the loop end);
     //   trim = cut the silence at the start / end. Every file carries a Broadcast-WAV time stamp (its place on the
     //   A -> D timeline, after the trim), so a DAW can put each one back where it belongs ("spot to original position").
-    struct KitOut { int pats = 0; bool wet = true, tail = false, trim = false; };
+    //   whole: 0 = the loop only; 1 = WHOLE TRACK: the track as it is in the file (not looped) with the kit looped over all
+    //   of it, in one file; 2 = the same as two files (track, kit), sample-aligned. The kit's bar 1 sits on the track's
+    //   first downbeat, at the track's own tempo (DRUMS and MUSIC each loop their own pattern)
+    struct KitOut { int pats = 0; bool wet = true, tail = false, trim = false; int whole = 0; };
+    juce::StringArray renderWholeTrack (int deck, int rowMask, const juce::String& label, bool separate);
     KitOut kitOutOptions (int deck) const;
     void setKitOutOptions (int deck, const KitOut&);
     juce::StringArray renderKitFiles (int deck, int rowMask, const juce::String& label);

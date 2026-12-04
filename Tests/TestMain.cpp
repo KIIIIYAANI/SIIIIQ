@@ -2410,6 +2410,68 @@ int main (int argc, char** argv)
                     const bool drums = kp->rowAt ((float) ui::KitPage::headH + 2.f) == bd::sub && kp->rowAt ((float) ui::KitPage::headH + 8 * h0 + 2.f) == bd::cym;
                     check (music && drums && h0 >= 30.f && h1 >= h0, "kit rank pages: swipe up = MELODY..BREAK, DRUMS = SUB BASS..CYMBAL; rows " + juce::String (h0, 0) + " / " + juce::String (h1, 0) + " px tall (were 20)");
                 }
+                bool startedForSplit = false;
+                {
+                    // DRUMS and MUSIC cue apart: MUSIC plays B while DRUMS stays on its pattern
+                    const bool wasPlaying = proc.getDeck (0).uiPlaying.load();
+                    if (! wasPlaying) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); for (int i = 0; i < 100 && ! proc.getDeck (0).uiPlaying.load(); ++i) rms (proc, 8); }
+                    startedForSplit = ! wasPlaying;
+                    const int oldQ = kt.cueQ.load();
+                    kt.cueQ.store (5);   // CUE 1/16: the cued pattern takes over on the next step
+                    kt.selectPattern (ep, true);
+                    kt.selectPatternFor (1, (ep + 1) % bd::numPats, true);   // cued (the kit is playing)
+                    for (int i = 0; i < 80 && kt.uiPatG[1].load() != (ep + 1) % bd::numPats; ++i) { rms (proc, 16); pump (5); }
+                    const bool split = kt.uiPatG[0].load() == ep && kt.uiPatG[1].load() == (ep + 1) % bd::numPats;
+                    kt.selectPatternFor (1, ep, true);   // cued back while playing: it comes back at the CUE point
+                    for (int i = 0; i < 40 && kt.uiPatG[1].load() != ep; ++i) { rms (proc, 16); pump (5); }
+                    check (split && kt.uiPatG[1].load() == ep, "kit: MUSIC plays its own pattern (DRUMS " + juce::String (kt.uiPatG[0].load())
+                           + "), and is cued back on its own");
+                    {
+                        // CUE END: the cued pattern takes over when the playing one ends
+                        kt.cueQ.store (0);
+                        kt.selectPatternFor (1, (ep + 2) % bd::numPats, true);
+                        int maxStep = 0;
+                        for (int i = 0; i < 120 && kt.uiPatG[1].load() != (ep + 2) % bd::numPats; ++i) { rms (proc, 16); maxStep = juce::jmax (maxStep, kt.uiStepG[1].load()); }
+                        check (kt.uiPatG[1].load() == (ep + 2) % bd::numPats, "kit CUE END: MUSIC's cued pattern takes over at the end of the playing one (also with the track reversed)");
+                    }
+                    kt.selectPattern (ep, false);
+                    kt.cueQ.store (oldQ);
+                }
+                {
+                    // WHOLE TRACK drag-out: the track as in the file + the kit looped over all of it
+                    auto smp = proc.getDeck (0).getSampleForGui();
+                    const auto two = proc.renderWholeTrack (0, (1 << bd::numRows) - 1, "Kit", true);
+                    const auto one = proc.renderWholeTrack (0, (1 << bd::numRows) - 1, "Kit", false);
+                    juce::AudioFormatManager fm; fm.registerBasicFormats();
+                    auto lenOf = [&] (const juce::String& path) { std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (path))); return r != nullptr ? (long long) r->lengthInSamples : -1LL; };
+                    auto rmsOf = [&] (const juce::String& path)
+                    {
+                        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (path)));
+                        if (r == nullptr) return 0.f;
+                        juce::AudioBuffer<float> b (2, (int) r->lengthInSamples); r->read (&b, 0, b.getNumSamples(), 0, true, true);
+                        return b.getRMSLevel (0, 0, b.getNumSamples());
+                    };
+                    const long long n = smp != nullptr ? smp->buffer.getNumSamples() : -2;
+                    const bool ok = two.size() == 2 && one.size() == 1 && lenOf (two[0]) == n && lenOf (two[1]) == n && lenOf (one[0]) == n
+                                    && rmsOf (two[1]) > 0.001f && rmsOf (one[0]) > 0.001f;
+                    check (ok, "WHOLE TRACK drag-out: track + kit as 2 files and as 1, each the full track length (" + juce::String (n / 44100.0, 1) + " s)");
+                }
+                {
+                    // the live loop spectrogram on the playing deck: the sweep paints columns as the clock moves
+                    ui::DeckStrip* st0 = nullptr;
+                    std::function<void (juce::Component*)> findSt = [&] (juce::Component* c) { if (auto* d = dynamic_cast<ui::DeckStrip*> (c); d != nullptr && st0 == nullptr) st0 = d; for (auto* ch : c->getChildren()) findSt (ch); };
+                    findSt (ed.get());
+                    if (st0 != nullptr)
+                    {
+                        const int before = st0->spec.columnsDrawn;
+                        for (int i = 0; i < 40; ++i) { rms (proc, 6); st0->spec.tick(); pump (5); }
+                        const int drawn = st0->spec.columnsDrawn - before;
+                        check (drawn > 20 && st0->spec.getWidth() > 0 && st0->spec.loopBeats() > 0.0,
+                               "loop spectrogram: " + juce::String (drawn) + " columns painted over " + juce::String (st0->spec.loopBeats(), 2) + " beats");
+                    }
+                    else check (false, "loop spectrogram: deck found");
+                }
+                if (startedForSplit) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); rms (proc, 10); }
             }
             else check (false, "kit paste test: kit page found with a 4-bar pattern");
         }

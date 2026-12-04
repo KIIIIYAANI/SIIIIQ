@@ -103,6 +103,31 @@ private:
     juce::Colour col;
 };
 
+// Live spectrogram of a deck, one loop wide: x = where the master clock is in the loop (the deck's LOOP length when its
+// loop is on, else the kit pattern, else 1 bar). A sweep line moves across and paints the new sound over the last pass,
+// so each column shows that part of the loop as it sounded last time round. Low notes at the bottom (log scale).
+class Spectro : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    Spectro (MeltdeckProcessor& p, int d, juce::Colour c);
+    void paint (juce::Graphics&) override;
+    void tick();
+    double loopBeats() const;
+    int columnsDrawn = 0;   // (tests)
+private:
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::Colour col;
+    static constexpr int W = 256, H = 64, order = 10, N = 1 << order;
+    juce::Image img { juce::Image::RGB, W, H, true };
+    juce::dsp::FFT fft { order };
+    std::vector<float> fbuf = std::vector<float> ((size_t) N * 2, 0.f), win = std::vector<float> ((size_t) N, 0.f);
+    juce::Colour lut[256];
+    int lastX = -1;
+    double lastLoop = 0.0;
+    bool live = false;
+};
+
 class ArtView : public juce::Component
 {
 public:
@@ -598,6 +623,7 @@ private:
     juce::TextButton patB[3] { juce::TextButton ("THIS PATTERN"), juce::TextButton (juce::CharPointer_UTF8 ("A\xe2\x86\x92" "D ONE FILE")),
                                juce::TextButton (juce::CharPointer_UTF8 ("A\xe2\x80\x93" "D SEPARATE")) };
     juce::TextButton wetB { "WET" }, dryB { "DRY" };
+    juce::TextButton wholeB[3] { juce::TextButton ("LOOP"), juce::TextButton ("WHOLE TRACK + KIT"), juce::TextButton ("TRACK | KIT FILES") };
     juce::ToggleButton tailB { "Keep the FX tail (don't cut it at the loop end)" }, trimB { "Trim silence at start / end" };
     juce::Label note;
 };
@@ -885,6 +911,9 @@ private:
     juce::Label title, info, trackTitle, trackArtist, stemStatus;
     ArtView art;
     Scope scope;
+public:
+    Spectro spec;   // the live loop spectrogram (card: in the mini screen's place; open deck: right end of the screen)
+private:
     juce::TextButton loadBtn { "LOAD" }, stemsBtn { "STEMS" }, gridBtn { "GRID" };
     juce::TextButton deckMenuBtn { juce::CharPointer_UTF8 ("\xe2\x96\xbe") };   // deck menu: load, fresh deck, export
     void showDeckMenu();
@@ -1053,6 +1082,7 @@ private:
     juce::Colour col;
     ArtView art;
     Scope scope;
+    Spectro spec;
     juce::OwnedArray<CuePad> cues;
     juce::TextButton seqTabs[bd::numPats], modeBtn;
     bool seqMode = false;

@@ -59,7 +59,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 | | **TREMOR** | Screen shake on hits (a visual effect only). |
 | | **VOLUME** | Master volume. |
 | **RECORD / TAKE** | Row 1: **REC, Rec Source, Rec To, In Monitor, Rec Gain**, input meter | Record audio into a deck from an input or the master (resample). **REC GAIN** (-24 to +24 dB) sets the level that goes into the recording, the monitor and the meter. Double-click it for 0 dB. |
-| | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Format and Bar Sync apply to REC too. **MASTER** drag-out gives the last 8 bars of the master as you hear it now (whole bars, to the last downbeat; made fresh each drag). The **▾** menu: 4 / 8 / 16 bars, or the last TAKE (with each armed deck as its own file), and the file type. A silent master gives no file. A REC recording does not come out of MASTER: drag it from the deck it went to. |
+| | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Format and Bar Sync apply to REC too. **MASTER** drag-out gives the last 8 bars of the master as you hear it now (whole bars, to the last downbeat; made fresh each drag). The **▾** menu: 4 / 8 / 16 bars, the last TAKE (with each armed deck as its own file), **each deck: the whole track + its kit looped over it** (one file per loaded deck, not looped), and the file type. A silent master gives no file. A REC recording does not come out of MASTER: drag it from the deck it went to. |
 | **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the SEQ lanes in the effects rack. |
 | **SETUP** | **MENU, SAVE, UNDO, REDO** | Sessions, skins, stems, the manual; save (Cmd+S); undo and redo. |
 | | **MIDI LEARN, AUDIO I/O, MAGNET** | Map a controller (right-click MIDI LEARN to clear the map); audio and MIDI devices; knobs snap to musical values. |
@@ -87,6 +87,8 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 - At ALL you can drag along the track to scrub. Zoomed in, the view follows the playhead.
 
 - **Precise jumps**: Shift-click jumps to exactly that point (no jump-grid snap). Zoomed in, drag the waveform left / right to move the track under the playhead, like moving a record.
+
+**Loop spectrogram**: a small live picture of the sound (low notes at the bottom, high at the top; brighter = louder). It is on the open deck (right end of the waveform row), on each card and on each small deck when the FX RACK is open. Its width is one loop: the LOOP length if LOOP is on, else the kit pattern length if KIT ON, else 1 bar. Thin lines mark the bars. While the deck plays, a line sweeps across and paints the new sound over the last pass, so you see the loop change as it plays. It goes dim when the deck stops.
 
 **With KIT ON**:
 
@@ -151,9 +153,9 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 |---|---|
 | **KIT ON** | Play the kit with the track. |
 | **TRACK** | Hear the track under the kit. |
-| **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. |
+| **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. **DRUMS and MUSIC cue apart**: a click acts only on the page you see, so the drums can play A while the music plays C. **Shift-click** = both pages. When the pages play different patterns, the status line says DRUMS / MUSIC for each. |
 | **CHAIN** | Play A → B → C → D, each for its count. |
-| **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. |
+| **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. CUE END also works with **REV** on (the pattern "ends" at its top). |
 | **4 Bars** | The pattern length (1 to 32 bars). |
 | **STEPS / PADS** | Step grid or MPC-style pads. |
 | **AUDITION** | Hear a hit when you place it. |
@@ -439,6 +441,11 @@ Click the small **▾** to the right of **DRAG OUT** on the KIT tab. These optio
 | **WET / DRY** | WET: with each rank's FX (reverb, delay, drive, crush, filter, chop, glitch). DRY: no rank FX. The tone settings (volume, pitch, attack, sustain, EQ) stay in both. |
 | **Keep the FX tail** | WET only. The reverb and delay ring on past the end of the loop until they are silent (up to 12 s). They are not cut off. |
 | **Trim silence** | Cuts the silence at the start and the end. |
+| **LOOP** | The default: a clean loop of the kit (the options above apply). |
+| **WHOLE TRACK + KIT** | The whole track, not looped, with the kit looped under it from the first downbeat to the end. One file, mixed with the LOOP VOL / KIT VOL balance. |
+| **TRACK \| KIT FILES** | The same, as two files of the same length: the whole track, and the kit looped over its full length. They line up at 0 in your DAW. |
+
+With WHOLE TRACK, a rank handle or KIT ROWS gives that kit part over the whole length, with no track. Pattern choice and Trim do not apply (the kit plays the patterns as they are set to play).
 
 **Put the files back together in your DAW.** Every WAV has a Broadcast WAV time stamp. The stamp tells where the file starts on the A→D timeline (after any trim). Drop the files in your DAW, then use its "move to original position" command (Logic, Pro Tools, Reaper and Cubase have one). Each pattern goes back to its place, and the tails overlap the next pattern as they did in the app.
 

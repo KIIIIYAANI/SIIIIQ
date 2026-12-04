@@ -1576,6 +1576,17 @@ KitOutPanel::KitOutPanel (MeltdeckProcessor& p, int d, juce::Colour c) : proc (p
         b->setRadioGroupId (7200 + d);
         b->onClick = [this] { apply(); };
     }
+    for (int k = 0; k < 3; ++k)
+    {
+        addAndMakeVisible (wholeB[k]);
+        wholeB[k].setClickingTogglesState (true);
+        wholeB[k].setRadioGroupId (7300 + d);
+        wholeB[k].onClick = [this] { apply(); };
+    }
+    wholeB[0].setTooltip ("The kit loop (or the patterns, as set above)");
+    wholeB[1].setTooltip ("The whole track as it is in the file (not looped), with the kit looped over all of it, in one file. "
+                          "The kit's bar 1 sits on the track's first downbeat, at the track's own tempo. LOOP VOL / KIT VOL set the balance");
+    wholeB[2].setTooltip ("The same, as two files that line up sample for sample: the whole track, and the kit looped over its length");
     wetB.setTooltip ("With each rank's FX (reverb, delay, drive, crush, filter, chop, glitch)");
     dryB.setTooltip ("No rank FX: the slices with their tone settings only (volume, pitch, attack, sustain, EQ)");
     for (auto* b : { &tailB, &trimB })
@@ -1595,13 +1606,16 @@ KitOutPanel::KitOutPanel (MeltdeckProcessor& p, int d, juce::Colour c) : proc (p
                   "In your DAW use \"move to original position\" (Logic, Pro Tools, Reaper, Cubase) to rebuild the sequence."),
                   juce::dontSendNotification);
     sync();
-    setSize (340, 236);
+    setSize (380, 272);
 }
 
 void KitOutPanel::sync()
 {
     const auto o = proc.kitOutOptions (deck);
     for (int k = 0; k < 3; ++k) patB[k].setToggleState (o.pats == k, juce::dontSendNotification);
+    for (int k = 0; k < 3; ++k) wholeB[k].setToggleState (o.whole == k, juce::dontSendNotification);
+    patB[2].setEnabled (o.whole == 0);   // whole track: the patterns loop over it (THIS or A->D)
+    trimB.setEnabled (o.whole == 0);
     wetB.setToggleState (o.wet, juce::dontSendNotification);
     dryB.setToggleState (! o.wet, juce::dontSendNotification);
     tailB.setToggleState (o.tail, juce::dontSendNotification);
@@ -1613,6 +1627,8 @@ void KitOutPanel::apply()
 {
     MeltdeckProcessor::KitOut o;
     for (int k = 0; k < 3; ++k) if (patB[k].getToggleState()) o.pats = k;
+    for (int k = 0; k < 3; ++k) if (wholeB[k].getToggleState()) o.whole = k;
+    if (o.whole > 0 && o.pats == 2) o.pats = 0;
     o.wet = wetB.getToggleState();
     o.tail = tailB.getToggleState();
     o.trim = trimB.getToggleState();
@@ -1635,6 +1651,9 @@ void KitOutPanel::resized()
     for (auto& b : patB) b.setBounds (row.removeFromLeft (w).reduced (2, 1));
     r.removeFromTop (6);
     row = r.removeFromTop (28);
+    for (auto& b : wholeB) b.setBounds (row.removeFromLeft (w).reduced (2, 1));
+    r.removeFromTop (6);
+    row = r.removeFromTop (28);
     wetB.setBounds (row.removeFromLeft (w).reduced (2, 1));
     dryB.setBounds (row.removeFromLeft (w).reduced (2, 1));
     r.removeFromTop (4);
@@ -1648,7 +1667,8 @@ void KitPage::refreshDragOptsTip()
 {
     const auto o = proc.kitOutOptions (deck);
     const char* pats[] { "this pattern", "A-D in one file", "A-D as separate files" };
-    dragOpts.setTooltip (juce::String ("DRAG OUT options. Now: ") + pats[o.pats] + ", " + (o.wet ? (o.tail ? "wet + FX tail" : "wet") : "dry")
+    const char* whole[] { "", "whole track + kit in one file, ", "whole track and kit as two files, " };
+    dragOpts.setTooltip (juce::String ("DRAG OUT options. Now: ") + whole[o.whole] + pats[o.pats] + ", " + (o.wet ? (o.tail ? "wet + FX tail" : "wet") : "dry")
                          + (o.trim ? ", silence trimmed" : "") + ". These also apply to each rank's WAV handle");
 }
 
@@ -2173,8 +2193,8 @@ int KitPage::pageFirst() const
     const int vs = vis();
     const int pages = juce::jmax (1, (total + vs - 1) / vs);
     auto& kit = proc.getKit (deck);
-    const int ps = kit.uiStep.load();
-    if (follow && ps >= 0 && kit.uiPat.load() == kit.editPat.load() && juce::Time::getMillisecondCounter() > manualUntil && drag == Drag::none)
+    const int ps = kit.uiStepG[rowPg].load();
+    if (follow && ps >= 0 && kit.uiPatG[rowPg].load() == kit.editPat.load() && juce::Time::getMillisecondCounter() > manualUntil && drag == Drag::none)
         return juce::jlimit (0, pages - 1, ps / vs) * vs;
     return juce::jlimit (0, pages - 1, page) * vs;
 }
@@ -2221,6 +2241,7 @@ void KitPage::setRowPage (int pg)
     for (int i = 0; i < 2; ++i) pageBtns[i].setToggleState (i == pg, juce::dontSendNotification);
     if (pg == rowPg) return;
     rowPg = pg;
+    proc.getKit (deck).editPat.store (proc.getKit (deck).editG[pg].load());   // the grid shows what this page plays / last edited
     proc.apvts.state.setProperty ("kitRowPage" + juce::String (deck), pg, nullptr);
     resized();
     repaint();
@@ -3177,12 +3198,12 @@ void KitPage::tick()
     auto L = [] (int p) { return juce::String::charToString ((juce::juce_wchar) ('A' + p)); };
     if (st == 1) t = "BREAKING DOWN...";
     else if (k == nullptr) t = proc.getDeck (deck).getSampleForGui() != nullptr ? "WAITING" : "DROP A TRACK";
-    else if (kit.uiStep.load() >= 0)
+    else if (kit.uiStepG[rowPg].load() >= 0)
     {
-        const int pp = kit.uiPat.load();
-        t = "PLAYING " + L (pp);
-        if (kit.chain.load()) t << " " << (kit.uiRep.load() + 1) << "/" << juce::jmax (1, kit.reps[pp].load());
-        if (const int c = kit.cuedPat.load(); c >= 0) t << "  NEXT " << L (c);
+        const int pp = kit.uiPatG[rowPg].load();
+        t = juce::String (kit.groupsSplit() ? (rowPg == 0 ? "DRUMS " : "MUSIC ") : "") + "PLAYING " + L (pp);
+        if (kit.chain.load()) t << " " << (kit.uiRepG[rowPg].load() + 1) << "/" << juce::jmax (1, kit.reps[pp].load());
+        if (const int c = kit.cuedG[rowPg].load(); c >= 0) t << "  NEXT " << L (c);
         t << "  EDIT " << L (kit.editPat.load());
     }
     else
@@ -3272,8 +3293,8 @@ void KitPage::paint (juce::Graphics& g)
     const int ep = kit.editPat.load();
     const int vs = vis();
     const int total = totalSteps(), first = pageFirst(), count = juce::jmin (vs, total - first);
-    const bool showHead = kit.uiPat.load() == ep;
-    const int playing = showHead ? kit.uiStep.load() : -1;
+    const bool showHead = kit.uiPatG[rowPg].load() == ep;
+    const int playing = showHead ? kit.uiStepG[rowPg].load() : -1;
     const float cw = c.gridW / (float) vs;
     const auto now = juce::Time::getMillisecondCounter();
 
@@ -3281,7 +3302,7 @@ void KitPage::paint (juce::Graphics& g)
     for (int p = 0; p < bd::numPats; ++p)
     {
         auto b = patRect (p);
-        const bool isPlay = kit.uiStep.load() >= 0 && kit.uiPat.load() == p, cued = kit.cuedPat.load() == p;
+        const bool isPlay = kit.uiStepG[rowPg].load() >= 0 && kit.uiPatG[rowPg].load() == p, cued = kit.cuedG[rowPg].load() == p;
         g.setColour (p == ep ? col : ck::inkC);
         g.fillRoundedRectangle (b, 3.f);
         if (isPlay) ck::glowRect (g, b.reduced (1.f), ck::phos, 0.55f);
@@ -3630,7 +3651,10 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         if (patRect (q).contains (p))
         {
             if (e.mods.isPopupMenu()) { patternMenu (q); return; }
-            kit.selectPattern (q, kit.uiStep.load() >= 0);
+            // this page's ranks only (DRUMS or MUSIC play their own pattern); Shift+click = both
+            const bool playingNow = kit.uiStepG[0].load() >= 0 || kit.uiStepG[1].load() >= 0;
+            if (e.mods.isShiftDown()) kit.selectPattern (q, playingNow);
+            else kit.selectPatternFor (rowPg, q, playingNow);
             hasSel = false;
             page = 0;
             repaint();
@@ -4465,7 +4489,7 @@ void EqScreen::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
 
 DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     : Plate (s, deckCol[d], 11 + d * 17), proc (p), deck (d), col (deckCol[d]),
-      art (p, d, s), scope (p.getDeck (d).scope, deckCol[d]),
+      art (p, d, s), scope (p.getDeck (d).scope, deckCol[d]), spec (p, d, deckCol[d]),
       bpm (p, d, deckCol[d]),
       playBtn (p, "PLAY", p.targetForPlay (d)), stopBtn (p, "STOP", -1), wave (p, d, s), vis (s, deckCol[d], 11 + d * 17), eq (p, d)
 {
@@ -4486,7 +4510,7 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     stemStatus.setFont (bold (9.5f));
     stemStatus.setColour (juce::Label::textColourId, dim);
     stemStatus.setJustificationType (juce::Justification::centred);
-    for (auto* c : std::initializer_list<juce::Component*> { &title, &info, &trackTitle, &trackArtist, &stemStatus, &art, &scope,
+    for (auto* c : std::initializer_list<juce::Component*> { &title, &info, &trackTitle, &trackArtist, &stemStatus, &art, &scope, &spec,
                                                               &loadBtn, &stemsBtn, &gridBtn, &playBtn, &stopBtn, &wave, &bpm,
                                                               &zoomKnob, &zoomLabel })
         addAndMakeVisible (c);
@@ -5057,7 +5081,8 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     r.removeFromLeft (6);
     bpm.setBounds (r.removeFromLeft (100).reduced (0, 1));
     r.removeFromLeft (10);
-    vis.setBounds (r.removeFromRight (150).expanded (0, 4));
+    vis.setBounds ({});   // the card's mini screen is the live loop spectrogram now
+    spec.setBounds (r.removeFromRight (150).expanded (0, 4));
     eq.setVisible (false);
     r.removeFromRight (6);
     outJack.setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, 24));
@@ -5148,7 +5173,12 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     // centre: the big screen, pads, the sequencer, then the effect pages
     // KIT view: a shorter screen and no pads / strip, so the breakdown rows get the room
     const int kitRowsH = KitPage::headH + KitPage::bodyH;
-    wave.setBounds (r.removeFromTop (kitView ? juce::jmax (64, r.getHeight() - kitRowsH - 46) : waveH).reduced (2, 0));
+    {
+        auto wr = r.removeFromTop (kitView ? juce::jmax (64, r.getHeight() - kitRowsH - 46) : waveH);
+        spec.setBounds (wr.removeFromRight (juce::jmin (260, wr.getWidth() / 4)).reduced (2, 0));
+        wr.removeFromRight (4);
+        wave.setBounds (wr.reduced (2, 0));
+    }
     r.removeFromTop (kitView ? 8 : 12);
     {
         // KIT (top), LOOP, MORE: tall tabs down the left of everything under the waveform
@@ -5440,6 +5470,7 @@ void DeckStrip::refresh()
         else if (uiMouseMoved && art.isMouseOver (true)) art.repaint();
     }
     for (auto* p : pads) p->tick();
+    spec.tick();
     if (collapsed && cardSeq)
     {
         // sequence tabs: lit = playing, blinking = cued, dim = empty
@@ -6966,10 +6997,14 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     board.overlay = [this] (juce::Graphics& g) { drawCables (g); };
 
     topPlate.addAndMakeVisible (masterDrag);
-    masterSrc = juce::jlimit (0, 3, (int) proc.apvts.state.getProperty ("masterDragSrc", 1));
+    masterSrc = juce::jlimit (0, 4, (int) proc.apvts.state.getProperty ("masterDragSrc", 1));
     masterDrag.setTooltip ("Drag the master into your DAW or Finder: the last 8 bars as they sound now (whole bars, to the last downbeat). "
                            "The menu at the right: 4 / 8 / 16 bars, or the last TAKE, and the file type");
-    masterDrag.ready = [this] { return masterSrc == 3 ? ! masterDragSources().isEmpty() : proc.masterHistorySecs() > 3.0; };
+    masterDrag.ready = [this]
+    {
+        if (masterSrc == 4) { for (int d = 0; d < Params::numDecks; ++d) if (proc.getDeck (d).getSampleForGui() != nullptr) return true; return false; }
+        return masterSrc == 3 ? ! masterDragSources().isEmpty() : proc.masterHistorySecs() > 3.0;
+    };
     masterDrag.onNotReady = [this] { status.setText (masterSrc == 3 ? "No TAKE yet: press TAKE, play, then stop" : "Play something first: MASTER drags the last bars you heard",
                                                      juce::dontSendNotification); };
     masterDrag.makeFiles = [this] { return masterDragFiles(); };
@@ -6982,8 +7017,9 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
         const char* fn[4] { "WAV (24-bit)", "AIFF (24-bit)", "MP3 320 (needs lame)", "AAC / M4A 256" };
         for (int k = 0; k < 4; ++k) m.addItem (fn[k], true, masterFmt == k, [this, k] { masterFmt = k; });
         m.addSectionHeader ("FROM");
-        const char* sn[4] { "The last 4 bars (as it plays now)", "The last 8 bars (as it plays now)", "The last 16 bars (as it plays now)", "The last TAKE" };
-        for (int k = 0; k < 4; ++k)
+        const char* sn[5] { "The last 4 bars (as it plays now)", "The last 8 bars (as it plays now)", "The last 16 bars (as it plays now)", "The last TAKE",
+                            "Each deck: the whole track + its kit looped over it" };
+        for (int k = 0; k < 5; ++k)
             m.addItem (sn[k], true, masterSrc == k, [this, k] { masterSrc = k; proc.apvts.state.setProperty ("masterDragSrc", k, nullptr); });
         m.addSectionHeader ("TAKE: WHAT");
         const char* wn[3] { "One master file", "Master + each deck as its own file", "Each deck as its own file" };
@@ -7987,7 +8023,15 @@ juce::StringArray MeltdeckEditor::masterDragFiles()
 {
     // the last TAKE's streams (0 = master, 1-4 = armed decks), converted to the chosen type in Recordings/Exports
     juce::Array<juce::File> src;
-    if (masterSrc == 3) src = masterDragSources();
+    if (masterSrc == 4)
+    {
+        // every loaded deck: its whole track with its kit looped over it (one file each, or track + kit files as that deck's
+        // DRAG OUT option says)
+        for (int d = 0; d < Params::numDecks; ++d)
+            if (proc.getDeck (d).getSampleForGui() != nullptr)
+                for (auto& path : proc.renderWholeTrack (d, (1 << bd::numRows) - 1, "Kit", proc.kitOutOptions (d).whole == 2)) src.add (juce::File (path));
+    }
+    else if (masterSrc == 3) src = masterDragSources();
     else
     {
         // the master as it sounds now: the last whole bars, written fresh each drag
@@ -8822,9 +8866,10 @@ void DeckStrip::syncCardMode()
 }
 
 MiniDeck::MiniDeck (MeltdeckProcessor& p, int d, const SkinState& s)
-    : proc (p), deck (d), col (deckCol[d]), art (p, d, s), scope (p.getDeck (d).scope, deckCol[d])
+    : proc (p), deck (d), col (deckCol[d]), art (p, d, s), scope (p.getDeck (d).scope, deckCol[d]), spec (p, d, deckCol[d])
 {
     addAndMakeVisible (art);
+    addAndMakeVisible (spec);
     addAndMakeVisible (scope);
     scope.setInterceptsMouseClicks (false, false);
     for (int c = 0; c < Params::numCues; ++c) addChildComponent (cues.add (new CuePad (p, d, c)));
@@ -8867,7 +8912,8 @@ void MiniDeck::resized()
     r.removeFromLeft (6);
     auto pads = r.removeFromBottom (juce::jmin (34, r.getHeight() / 2));
     r.removeFromBottom (4);
-    scope.setBounds (r);
+    spec.setBounds (r);                                                            // the live loop spectrogram
+    scope.setBounds (art.getBounds().reduced (3, 0).removeFromBottom (14).translated (0, -3));   // a thin scope on the art
     modeBtn.setBounds (pads.removeFromRight (44).reduced (1, 3));
     pads.removeFromRight (3);
     const float cw = pads.getWidth() / (float) Params::numCues;
@@ -8895,6 +8941,7 @@ void MiniDeck::mouseDown (const juce::MouseEvent&) { if (onOpen) onOpen (deck); 
 void MiniDeck::tick()
 {
     scope.repaint();
+    spec.tick();
     if (! seqMode) { for (auto* c : cues) c->tick(); return; }
     auto& kit = proc.getKit (deck);
     const bool running = kit.uiStep.load() >= 0;
@@ -9200,4 +9247,106 @@ void RackDrawer::tick()
     }
     static int n = 0;
     if (++n % 4 == 0) { for (auto* r : rows) r->repaint(); repaint (listArea); }
+}
+
+//==============================================================================
+// Spectro: the live loop spectrogram
+Spectro::Spectro (MeltdeckProcessor& p, int d, juce::Colour c) : proc (p), deck (d), col (c)
+{
+    setOpaque (true);
+    setInterceptsMouseClicks (false, false);
+    for (int i = 0; i < N; ++i) win[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * i / (N - 1));
+    for (int i = 0; i < 256; ++i)
+    {
+        const float v = i / 255.f;
+        // dark -> the deck's colour -> almost white for the loudest
+        lut[i] = v < 0.6f ? juce::Colour (0xff07080c).interpolatedWith (col, v / 0.6f)
+                          : col.interpolatedWith (juce::Colour (0xfffff8ec), (v - 0.6f) / 0.4f);
+    }
+    juce::Graphics g (img);
+    g.fillAll (lut[0]);
+}
+
+double Spectro::loopBeats() const
+{
+    auto prm = [this] (const char* id) { return proc.apvts.getRawParameterValue (Params::d (deck, id))->load(); };
+    if (prm ("loop") > 0.5f) return juce::jmax (0.0625, (double) prm ("loopLen"));
+    auto& kit = proc.getKit (deck);
+    if (prm ("kit") > 0.5f && kit.getKitForGui() != nullptr) return juce::jmax (1, kit.patSteps (kit.uiPatG[0].load())) / 4.0;
+    return Params::barBeatsFor ((int) proc.apvts.getRawParameterValue ("timeSig")->load());
+}
+
+void Spectro::tick()
+{
+    for (auto* c = (juce::Component*) this; c->getParentComponent() != nullptr; c = c->getParentComponent()) if (! c->isVisible()) return;   // hidden: no work
+    if (getWidth() <= 0) return;
+    const double lb = loopBeats();
+    if (std::abs (lb - lastLoop) > 1.0e-6)
+    {
+        // a new loop length: start a clean picture
+        lastLoop = lb; lastX = -1;
+        juce::Graphics g (img); g.fillAll (lut[0]);
+    }
+    live = proc.getDeck (deck).uiPlaying.load();
+    const double beat = proc.uiBeat.load();
+    const double ph = std::fmod (std::fmod (beat, lb) + lb, lb) / lb;
+    const int x = juce::jlimit (0, W - 1, (int) (ph * W));
+    if (! live) { lastX = -1; repaint(); return; }
+    // the newest N samples of the deck's sound
+    auto& sb = proc.getDeck (deck).scope;
+    const int w = sb.write.load();
+    for (int i = 0; i < N; ++i) fbuf[(size_t) i] = sb.data[(size_t) ((w - N + i) & (ScopeBuffer::size - 1))] * win[(size_t) i];
+    std::fill (fbuf.begin() + N, fbuf.end(), 0.f);
+    fft.performFrequencyOnlyForwardTransform (fbuf.data(), true);
+    const double rate = juce::jmax (8000.0, proc.getSampleRate() > 0 ? proc.getSampleRate() : 44100.0);
+    float colv[H];
+    for (int y = 0; y < H; ++y)
+    {
+        // row y (0 = top): 30 Hz at the bottom .. 16 kHz at the top, log
+        const double f0 = 30.0 * std::pow (16000.0 / 30.0, (double) (H - 1 - y) / H), f1 = 30.0 * std::pow (16000.0 / 30.0, (double) (H - y) / H);
+        int b0 = juce::jlimit (1, N / 2 - 1, (int) (f0 / rate * N)), b1 = juce::jlimit (b0 + 1, N / 2, (int) (f1 / rate * N) + 1);
+        float m = 0.f;
+        for (int b = b0; b < b1; ++b) m = juce::jmax (m, fbuf[(size_t) b]);
+        const float db = juce::Decibels::gainToDecibels (m * 4.f / N, -100.f);
+        colv[y] = juce::jlimit (0.f, 1.f, (db + 72.f) / 66.f);
+    }
+    // paint every column the sweep passed since the last tick (a wrap paints to the end, then from 0)
+    auto paintCol = [&] (int cx)
+    {
+        for (int y = 0; y < H; ++y) img.setPixelAt (cx, y, lut[(int) (colv[y] * 255.f)]);
+        ++columnsDrawn;
+    };
+    if (lastX < 0) paintCol (x);
+    else if (x >= lastX) { for (int cx = lastX + 1; cx <= x; ++cx) paintCol (cx); }
+    else if (lastX - x > W / 2) { for (int cx = lastX + 1; cx < W; ++cx) paintCol (cx); for (int cx = 0; cx <= x; ++cx) paintCol (cx); }
+    else paintCol (x);   // the clock stepped back a little (a seek): just this column
+    lastX = x;
+    repaint();
+}
+
+void Spectro::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
+    g.setOpacity (live ? 1.f : 0.45f);
+    g.drawImage (img, r);
+    g.setOpacity (1.f);
+    const double lb = lastLoop > 0.0 ? lastLoop : 4.0;
+    // bar lines, and the sweep
+    const double bb = Params::barBeatsFor ((int) proc.apvts.getRawParameterValue ("timeSig")->load());
+    g.setColour (juce::Colours::white.withAlpha (0.18f));
+    for (double b = bb; b < lb - 1.0e-6; b += bb) g.drawVerticalLine ((int) (r.getX() + r.getWidth() * b / lb), r.getY(), r.getBottom());
+    if (live && lastX >= 0)
+    {
+        const float sx = r.getX() + r.getWidth() * (lastX + 0.5f) / W;
+        g.setColour (juce::Colours::white.withAlpha (0.85f));
+        g.fillRect (sx - 0.75f, r.getY(), 1.5f, r.getHeight());
+    }
+    g.setColour (col.withAlpha (0.55f));
+    g.drawRect (r, 1.f);
+    g.setFont (ck::mono (8.5f));
+    g.setColour (juce::Colours::white.withAlpha (0.7f));
+    const double bars = lb / bb;
+    const juce::String len = bars >= 1.0 ? juce::String (bars, bars == std::floor (bars) ? 0 : 1) + (bars == 1.0 ? " BAR" : " BARS") : juce::String (lb, 2) + " BEATS";
+    fitText (g, len, r.reduced (4.f, 2.f), juce::Justification::topLeft);
 }

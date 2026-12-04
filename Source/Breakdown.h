@@ -9,6 +9,9 @@ namespace bd
 {
 // Rows run low to high by the frequency band each one lives in; the broadband rows (whole phrases / one-offs) last
 enum Row { sub = 0, kick, midb, bass, snare, clap, perc, hat, cym, notes, uniq, vox, adlib, fill, brk, numRows };
+// Two rank groups that can play different patterns: 0 = DRUMS (SUB BASS .. CYMBAL), 1 = MUSIC (MELODY .. BREAK)
+constexpr int numGroups = 2;
+inline int groupOf (int row) { return row >= 9 ? 1 : 0; }
 inline const char* rowNames[] { "SUB BASS", "KICK", "MID BASS", "BASSLINE", "SNARE", "CLAP", "PERC", "HAT", "CYMBAL",
                                 "MELODY", "UNIQUE", "VOX", "ADLIB", "FILL", "BREAK" };
 // each row's band (Hz; 0 = open). It picks which sounds belong in the row and, with BANDS on, filters how the row
@@ -212,8 +215,10 @@ public:
         vel[p][r][s].store ((uint8_t) (juce::jlimit (1, 127, v & 0x7f) | (v & revBit)));
         pat[p][r][s].store ((int8_t) juce::jlimit (0, maxHits, hit));
     }
-    // the GUI picks a pattern: edit it, and play it next (cued to the end of the playing pattern while playing)
+    // the GUI picks a pattern: edit it, and play it next (cued to the end of the playing pattern while playing).
+    // selectPattern = both groups; selectPatternFor = DRUMS (0) or MUSIC (1) only (they then play different patterns)
     void selectPattern (int p, bool playingNow);
+    void selectPatternFor (int group, int p, bool playingNow);
     // a fresh kit: no hits, empty patterns, default lengths / pads / row settings (message thread)
     void resetAll();
     // the patterns, lengths, chain, row settings and pads of another kit (message thread: duplicating a deck)
@@ -246,8 +251,15 @@ public:
     std::atomic<int> cueQ { 0 };
     static constexpr int numCueQ = 6;
     int cueQSteps (int q) const { const int b = juce::jmax (1, barSteps.load()); return q == 1 ? b : q == 2 ? juce::jmax (1, b / 2) : q == 3 ? 4 : q == 4 ? 2 : 1; }
-    std::atomic<int> editPat { 0 }, playPat { 0 }, cuedPat { -1 };
-    std::atomic<int> uiPat { 0 }, uiRep { 0 };
+    // per group (0 = DRUMS, 1 = MUSIC). The plain names below are group 0 (most of the app shows the kit as one)
+    std::atomic<int> playG[numGroups] { { 0 }, { 0 } }, cuedG[numGroups] { { -1 }, { -1 } }, editG[numGroups] { { 0 }, { 0 } };
+    std::atomic<int> uiPatG[numGroups] { { 0 }, { 0 } }, uiRepG[numGroups] { { 0 }, { 0 } }, uiStepG[numGroups] { { -1 }, { -1 } };
+    std::atomic<int> editPat { 0 };
+    std::atomic<int>& playPat = playG[0];
+    std::atomic<int>& cuedPat = cuedG[0];
+    std::atomic<int>& uiPat = uiPatG[0];
+    std::atomic<int>& uiRep = uiRepG[0];
+    bool groupsSplit() const { return playG[0].load() != playG[1].load() || cuedG[0].load() != cuedG[1].load(); }
     // pads
     std::atomic<int> padRow[numPadSlots], padHit[numPadSlots];   // padHit -1 = the row's selected hit (slot = bank * 9 + pad)
     std::atomic<int> padMidi[numPadSlots];                       // channel * 128 + note
@@ -263,7 +275,7 @@ public:
     std::atomic<bool> bands { true };   // BANDS: each row plays through its own frequency band (rowBand)
     std::atomic<int> nrRate { 2 };
     std::atomic<float> uiPadFlash[numPadSlots] {};
-    std::atomic<int> uiStep { -1 };
+    std::atomic<int>& uiStep = uiStepG[0];
     std::atomic<float> uiRowLevel[numRows] {};
     std::atomic<int> uiState { 0 };          // 0 nothing, 1 analysing, 2 ready
     juce::String sourceFile;                 // the file the current kit came from (message thread)
@@ -278,16 +290,16 @@ private:
     double outRate = 44100.0;
     bool wasRun = false;
     double lastSpStep = 0.0;
-    long long lastStepAbs = LLONG_MIN, last32 = LLONG_MIN, patStartAbs = 0, skipAbs[numRows];
+    long long lastStepAbs = LLONG_MIN, last32 = LLONG_MIN, patStartAbs[numGroups] {}, skipAbs[numRows];
     int swPend[numRows] {}, swHit[numRows] {};   // (set to -1 in the constructor)   // a swung step that lands in a later block (samples left)
-    int curPat = 0, repCount = 0;
+    int curPat[numGroups] {}, repCount[numGroups] {};
     uint64_t held = 0;
     int heldVel[numPadSlots] {};
-    int lastSt = -1;   // the step playing now (its split half comes 1/32 later)
+    int lastSt[numGroups] { -1, -1 };   // the step playing now in each group (its split half comes 1/32 later)
     struct PadEvt { int pad, vel, at = 0; };
     std::vector<PadEvt> padEvts;   // audio thread only
     int padTarget (int pad, int& row) const;
-    void nextPattern (long long a);
+    void nextPattern (int g, long long a);
     std::vector<int> trigAt[numRows], trigHit[numRows];
     std::vector<float> scratchL, scratchR, duckL, duckR, duckG;
 public:

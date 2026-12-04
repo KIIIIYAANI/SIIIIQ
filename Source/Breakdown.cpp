@@ -1094,7 +1094,8 @@ void KitPlayer::resetAll()
     sourceFile.clear();
     clearPattern (-2);
     for (int p = 0; p < numPats; ++p) { lenIdx[p].store (2); reps[p].store (1); }
-    chain.store (false); editPat.store (0); playPat.store (0); cuedPat.store (-1);
+    chain.store (false); editPat.store (0);
+    for (int g = 0; g < numGroups; ++g) { playG[g].store (0); cuedG[g].store (-1); editG[g].store (0); }
     defaultPads();
     padBank.store (0); padLen.store (0); sliceSrc.store (-1);
     for (auto& bn : bankName) bn.clear();
@@ -1126,7 +1127,8 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
             for (int st = 0; st < maxSteps; ++st) { pat[p][r][st].store (o.pat[p][r][st].load()); vel[p][r][st].store (o.vel[p][r][st].load()); split[p][r][st].store (o.split[p][r][st].load()); }
         lenIdx[p].store (o.lenIdx[p].load()); reps[p].store (o.reps[p].load());
     }
-    chain.store (o.chain.load()); cueQ.store (o.cueQ.load()); editPat.store (o.editPat.load()); playPat.store (o.playPat.load()); bands.store (o.bands.load()); swing.store (o.swing.load());
+    chain.store (o.chain.load()); cueQ.store (o.cueQ.load()); editPat.store (o.editPat.load());
+    for (int g = 0; g < numGroups; ++g) { playG[g].store (o.playG[g].load()); editG[g].store (o.editG[g].load()); } bands.store (o.bands.load()); swing.store (o.swing.load());
     for (int r = 0; r < numRows; ++r)
     {
         auto& a = rs[r]; const auto& b = o.rs[r];
@@ -1198,10 +1200,17 @@ void KitPlayer::loadGroove (int p)
 
 void KitPlayer::selectPattern (int p, bool playingNow)
 {
+    for (int g = 0; g < numGroups; ++g) selectPatternFor (g, p, playingNow);
+}
+
+void KitPlayer::selectPatternFor (int g, int p, bool playingNow)
+{
     p = juce::jlimit (0, numPats - 1, p);
+    g = juce::jlimit (0, numGroups - 1, g);
     editPat.store (p);
-    if (playingNow) cuedPat.store (p);
-    else { playPat.store (p); cuedPat.store (-1); }
+    editG[g].store (p);
+    if (playingNow) cuedG[g].store (p);
+    else { playG[g].store (p); cuedG[g].store (-1); }
 }
 
 void KitPlayer::randomizeRow (int r, int steps, juce::Random& rnd)
@@ -1311,22 +1320,22 @@ int KitPlayer::padForNote (int ch, int note) const
 }
 
 // the playing pattern ended at step a: play it again, the cued one, or the next one in the chain
-void KitPlayer::nextPattern (long long a)
+void KitPlayer::nextPattern (int g, long long a)
 {
-    ++repCount;
-    int next = curPat;
-    if (const int c = cuedPat.exchange (-1); c >= 0) { next = c; repCount = 0; }
-    else if (chain.load() && repCount >= juce::jmax (1, reps[curPat].load()))
+    ++repCount[g];
+    int next = curPat[g];
+    if (const int c = cuedG[g].exchange (-1); c >= 0) { next = c; repCount[g] = 0; }
+    else if (chain.load() && repCount[g] >= juce::jmax (1, reps[curPat[g]].load()))
     {
         for (int k = 1; k <= numPats; ++k)
         {
-            const int q = (curPat + k) % numPats;
+            const int q = (curPat[g] + k) % numPats;
             if (reps[q].load() > 0 && patternHasNotes (q)) { next = q; break; }
         }
-        repCount = 0;
+        repCount[g] = 0;
     }
-    if (next != curPat) { curPat = next; playPat.store (next); }
-    patStartAbs = a;
+    if (next != curPat[g]) { curPat[g] = next; playG[g].store (next); }
+    patStartAbs[g] = a;
 }
 
 void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan)
@@ -1365,9 +1374,10 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         if (run && padRec.load() && lastStepAbs != LLONG_MIN)
         {
             const long long aR = (long long) std::llround ((ctx.beatPos + at * ctx.beatsPerSample) * 4.0);
-            const int len = patSteps (curPat);
-            const int st = (int) ((((aR - patStartAbs) % len) + len) % len);
-            setStep (curPat, r, st, h + 1, v);
+            const int g = groupOf (r);
+            const int len = patSteps (curPat[g]);
+            const int st = (int) ((((aR - patStartAbs[g]) % len) + len) % len);
+            setStep (curPat[g], r, st, h + 1, v);
             if (aR > lastStepAbs) skipAbs[r] = aR;   // that step hasn't played yet: don't play it twice
         }
     }
@@ -1404,13 +1414,13 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             if (a32 % 2 != 0 && lastStepAbs != LLONG_MIN)   // (a start on the second half of a step plays that step now)
             {
                 // the second half of a split step: a 1/32 later, same hit and velocity
-                if (lastSt >= 0 && lastStepAbs != LLONG_MIN && lastStepAbs == (a32 - 1) / 2)
+                if (lastStepAbs != LLONG_MIN && lastStepAbs == (a32 - 1) / 2)
                     for (int r = 0; r < numRows; ++r)
-                        if (split[curPat][r][lastSt].load (std::memory_order_relaxed) != 0)
-                            if (const int v = pat[curPat][r][lastSt].load (std::memory_order_relaxed); v > 0)
+                        if (const int g = groupOf (r), ls = lastSt[g]; ls >= 0 && split[curPat[g]][r][ls].load (std::memory_order_relaxed) != 0)
+                            if (const int v = pat[curPat[g]][r][ls].load (std::memory_order_relaxed); v > 0)
                             {
                                 const int at = (rs[r].swing.load() && (lastStepAbs & 1) != 0) ? i + swDelay : i;
-                                const int code = (v - 1) | (vel[curPat][r][lastSt].load (std::memory_order_relaxed) << 8);
+                                const int code = (v - 1) | (vel[curPat[g]][r][ls].load (std::memory_order_relaxed) << 8);
                                 if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
                                 else if (swPend[r] < 0) { swPend[r] = at - n; swHit[r] = code; }
                             }
@@ -1421,37 +1431,53 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             if (lastStepAbs == LLONG_MIN)
             {
                 // starting: chain from its first pattern, else the chosen one; always from the top (bar 1, step 1)
-                curPat = juce::jlimit (0, numPats - 1, playPat.load());
-                if (chain.load())
-                    for (int q = 0; q < numPats; ++q) if (reps[q].load() > 0 && patternHasNotes (q)) { curPat = q; break; }
-                if (const int c = cuedPat.exchange (-1); c >= 0) curPat = c;
-                patStartAbs = a;
-                repCount = 0;
+                for (int g = 0; g < numGroups; ++g)
+                {
+                    curPat[g] = juce::jlimit (0, numPats - 1, playG[g].load());
+                    if (chain.load())
+                        for (int q = 0; q < numPats; ++q) if (reps[q].load() > 0 && patternHasNotes (q)) { curPat[g] = q; break; }
+                    if (const int c = cuedG[g].exchange (-1); c >= 0) curPat[g] = c;
+                    patStartAbs[g] = a;
+                    repCount[g] = 0;
+                }
             }
             lastStepAbs = a;
-            if (const int q = cueQ.load (std::memory_order_relaxed); q > 0 && a != patStartAbs && cuedPat.load (std::memory_order_relaxed) >= 0)
+            int stG[numGroups];
+            for (int g = 0; g < numGroups; ++g)
             {
-                // CUE length: the cued pattern takes over on the next 1 bar / 1/2 / 1/4 / 1/8 / 1/16 of the master clock
-                const long long qs = cueQSteps (q);
-                if (((a % qs) + qs) % qs == 0)
-                    if (const int c = cuedPat.exchange (-1); c >= 0) { curPat = c; playPat.store (c); patStartAbs = a; repCount = 0; }
+                if (const int q = cueQ.load (std::memory_order_relaxed); q > 0 && a != patStartAbs[g] && cuedG[g].load (std::memory_order_relaxed) >= 0)
+                {
+                    // CUE length: the cued pattern takes over on the next 1 bar / 1/2 / 1/4 / 1/8 / 1/16 of the master clock
+                    const long long qs = cueQSteps (q);
+                    if (((a % qs) + qs) % qs == 0)
+                        if (const int c = cuedG[g].exchange (-1); c >= 0) { curPat[g] = c; playG[g].store (c); patStartAbs[g] = a; repCount[g] = 0; }
+                }
+                if (a < patStartAbs[g])
+                {
+                    // the clock went back: a small step back past the start = the track plays reversed, so that is the
+                    // pattern's end (a cued pattern takes over there, as at the end going forward); else a seek
+                    if (patStartAbs[g] - a <= 2)
+                        if (const int c = cuedG[g].exchange (-1); c >= 0) { curPat[g] = c; playG[g].store (c); repCount[g] = 0; }
+                    const int ps = patSteps (curPat[g]);
+                    patStartAbs[g] = a - (((a % ps) + ps) % ps);
+                }
+                if (a - patStartAbs[g] >= patSteps (curPat[g])) nextPattern (g, a);
+                stG[g] = (int) (a - patStartAbs[g]);
+                lastSt[g] = stG[g];
+                uiStepG[g].store (stG[g]);
+                uiPatG[g].store (curPat[g]);
+                uiRepG[g].store (repCount[g]);
             }
-            if (a < patStartAbs) patStartAbs = a - (((a % patSteps (curPat)) + patSteps (curPat)) % patSteps (curPat));   // the clock jumped back
-            if (a - patStartAbs >= patSteps (curPat)) nextPattern (a);
-            const int st = (int) (a - patStartAbs);
-            lastSt = st;
-            uiStep.store (st);
-            uiPat.store (curPat);
-            uiRep.store (repCount);
             for (int r = 0; r < numRows; ++r)
             {
+                const int g = groupOf (r), cp = curPat[g], st = stG[g];
                 if (erase.load())
                     for (int pd = 0; pd < numPadSlots; ++pd)
-                        if (((held >> pd) & 1ull) != 0 && padRow[pd].load() == r) pat[curPat][r][st].store (0);
+                        if (((held >> pd) & 1ull) != 0 && padRow[pd].load() == r) pat[cp][r][st].store (0);
                 if (skipAbs[r] == a) { skipAbs[r] = LLONG_MIN; continue; }
-                if (const int v = pat[curPat][r][st].load (std::memory_order_relaxed); v > 0)
+                if (const int v = pat[cp][r][st].load (std::memory_order_relaxed); v > 0)
                 {
-                    const int code = (v - 1) | (vel[curPat][r][st].load (std::memory_order_relaxed) << 8);
+                    const int code = (v - 1) | (vel[cp][r][st].load (std::memory_order_relaxed) << 8);
                     // SWING: on a swung rank the second 1/16 of each 1/8 comes late
                     const int at = (rs[r].swing.load() && (a & 1) != 0) ? i + swDelay : i;
                     if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
@@ -1466,12 +1492,12 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                         int r = 0;
                         const int h = padTarget (pd, r);
                         if (h < 0 || h >= (int) kit->rows[r].size()) continue;
-                        setStep (curPat, r, st, h + 1, heldVel[pd]);
+                        setStep (curPat[groupOf (r)], r, stG[groupOf (r)], h + 1, heldVel[pd]);
                         trigAt[r].push_back (i); trigHit[r].push_back (h | (heldVel[pd] << 8));
                     }
         }
     }
-    else { lastStepAbs = LLONG_MIN; last32 = LLONG_MIN; lastSt = -1; uiStep.store (-1); }
+    else { lastStepAbs = LLONG_MIN; last32 = LLONG_MIN; for (int g = 0; g < numGroups; ++g) { lastSt[g] = -1; uiStepG[g].store (-1); } }
     for (auto& f : uiPadFlash) f.store (f.load() * 0.85f);
     for (int r = 0; r < numRows; ++r)
         if (trigAt[r].size() > 1)   // pads + steps in one block: keep them in time order
