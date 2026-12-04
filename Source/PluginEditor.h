@@ -120,9 +120,10 @@ private:
     juce::Colour col;
 };
 
-// Live spectrogram of a deck, one loop wide: x = where the master clock is in the loop (the deck's LOOP length when its
-// loop is on, else the kit pattern, else 1 bar). A sweep line moves across and paints the new sound over the last pass,
-// so each column shows that part of the loop as it sounded last time round. Low notes at the bottom (log scale).
+// LOOP CLOCK of a deck: where the deck is in its loop, to time the next sequence (on this deck or another one).
+// One loop wide: the kit pattern when KIT ON (DRUMS page), else the LOOP when it is on, else 1 bar of the master clock.
+// Bars as blocks, beats as ticks, the part played so far filled, the playhead, the beat now lit, and the countdown to
+// the end. A cued pattern shows where it will take over (at the kit's CUE timing). (Class name kept from the spectrogram.)
 class Spectro : public juce::Component, public juce::SettableTooltipClient
 {
 public:
@@ -130,19 +131,16 @@ public:
     void paint (juce::Graphics&) override;
     void tick();
     double loopBeats() const;
-    int columnsDrawn = 0;   // (tests)
+    double phase() const { return frac; }   // 0..1 through the loop (tests)
+    int columnsDrawn = 0;   // repaints while it moved (tests)
 private:
     MeltdeckProcessor& proc;
     int deck;
     juce::Colour col;
-    static constexpr int W = 256, H = 64, order = 10, N = 1 << order;
-    juce::Image img { juce::Image::RGB, W, H, true };
-    juce::dsp::FFT fft { order };
-    std::vector<float> fbuf = std::vector<float> ((size_t) N * 2, 0.f), win = std::vector<float> ((size_t) N, 0.f);
-    juce::Colour lut[256];
-    int lastX = -1;
-    double lastLoop = 0.0;
+    double frac = 0.0, lenBeats = 4.0, barBeats = 4.0, cueFrac = -1.0;
+    int pat = -1, cued = -1, mode = 0;   // mode 0 = 1 bar clock, 1 = LOOP, 2 = kit pattern
     bool live = false;
+    int lastPx = -1, lastBeat = -1;
 };
 
 class ArtView : public juce::Component

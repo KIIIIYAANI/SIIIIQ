@@ -2545,7 +2545,7 @@ int main (int argc, char** argv)
                         for (int i = 0; i < 40; ++i) { rms (proc, 6); st0->spec.tick(); pump (5); }
                         const int drawn = st0->spec.columnsDrawn - before;
                         check (drawn > 20 && st0->spec.getWidth() > 0 && st0->spec.loopBeats() > 0.0,
-                               "loop spectrogram: " + juce::String (drawn) + " columns painted over " + juce::String (st0->spec.loopBeats(), 2) + " beats");
+                               "LOOP CLOCK: moved " + juce::String (drawn) + " times over " + juce::String (st0->spec.loopBeats(), 2) + " beats");
                     }
                     else check (false, "loop spectrogram: deck found");
                 }

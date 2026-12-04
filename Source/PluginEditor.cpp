@@ -5290,7 +5290,7 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     r.removeFromLeft (6);
     bpm.setBounds (r.removeFromLeft (100).reduced (0, 1));
     r.removeFromLeft (10);
-    vis.setBounds ({});   // the card's mini screen is the live loop spectrogram now
+    vis.setBounds ({});   // the card's mini screen is the LOOP CLOCK now
     spec.setBounds (r.removeFromRight (150).expanded (0, 4));
     eq.setVisible (false);
     r.removeFromRight (6);
@@ -9175,7 +9175,7 @@ void MiniDeck::resized()
     r.removeFromLeft (6);
     auto pads = r.removeFromBottom (juce::jmin (34, r.getHeight() / 2));
     r.removeFromBottom (4);
-    spec.setBounds (r);                                                            // the live loop spectrogram
+    spec.setBounds (r);                                                            // the LOOP CLOCK
     scope.setBounds (art.getBounds().reduced (3, 0).removeFromBottom (14).translated (0, -3));   // a thin scope on the art
     modeBtn.setBounds (pads.removeFromRight (44).reduced (1, 3));
     pads.removeFromRight (3);
@@ -9513,29 +9513,20 @@ void RackDrawer::tick()
 }
 
 //==============================================================================
-// Spectro: the live loop spectrogram
+// Spectro: now the LOOP CLOCK (see the header)
 Spectro::Spectro (MeltdeckProcessor& p, int d, juce::Colour c) : proc (p), deck (d), col (c)
 {
     setOpaque (true);
     setInterceptsMouseClicks (false, false);
-    for (int i = 0; i < N; ++i) win[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * i / (N - 1));
-    for (int i = 0; i < 256; ++i)
-    {
-        const float v = i / 255.f;
-        // dark -> the deck's colour -> almost white for the loudest
-        lut[i] = v < 0.6f ? juce::Colour (0xff07080c).interpolatedWith (col, v / 0.6f)
-                          : col.interpolatedWith (juce::Colour (0xfffff8ec), (v - 0.6f) / 0.4f);
-    }
-    juce::Graphics g (img);
-    g.fillAll (lut[0]);
+    setTooltip ("LOOP CLOCK: where this deck is in its loop (the kit pattern, the LOOP, or 1 bar). Use it to time the next sequence");
 }
 
 double Spectro::loopBeats() const
 {
     auto prm = [this] (const char* id) { return proc.apvts.getRawParameterValue (Params::d (deck, id))->load(); };
-    if (prm ("loop") > 0.5f) return juce::jmax (0.0625, (double) prm ("loopLen"));
     auto& kit = proc.getKit (deck);
     if (prm ("kit") > 0.5f && kit.getKitForGui() != nullptr) return juce::jmax (1, kit.patSteps (kit.uiPatG[0].load())) / 4.0;
+    if (prm ("loop") > 0.5f) return juce::jmax (0.0625, (double) prm ("loopLen"));
     return Params::barBeatsFor ((int) proc.apvts.getRawParameterValue ("timeSig")->load());
 }
 
@@ -9543,82 +9534,132 @@ void Spectro::tick()
 {
     for (auto* c = (juce::Component*) this; c->getParentComponent() != nullptr; c = c->getParentComponent()) if (! c->isVisible()) return;   // hidden: no work
     if (getWidth() <= 0) return;
-    const double lb = loopBeats();
-    if (std::abs (lb - lastLoop) > 1.0e-6)
+    auto prm = [this] (const char* id) { return proc.apvts.getRawParameterValue (Params::d (deck, id))->load(); };
+    auto& d = proc.getDeck (deck);
+    auto& kit = proc.getKit (deck);
+    const bool wasLive = live;
+    live = d.uiPlaying.load();
+    barBeats = Params::barBeatsFor ((int) proc.apvts.getRawParameterValue ("timeSig")->load());
+    lenBeats = loopBeats();
+    const double beat = proc.uiBeat.load();
+    cued = -1; cueFrac = -1.0; pat = -1;
+    if (prm ("kit") > 0.5f && kit.getKitForGui() != nullptr && kit.uiStepG[0].load() >= 0)
     {
-        // a new loop length: start a clean picture
-        lastLoop = lb; lastX = -1;
-        juce::Graphics g (img); g.fillAll (lut[0]);
+        // the kit pattern (DRUMS page): its own step, so a pattern that started mid-bar still reads right
+        mode = 2;
+        pat = kit.uiPatG[0].load();
+        const int ps = juce::jmax (1, kit.patSteps (pat));
+        const double sub = (beat * 4.0) - std::floor (beat * 4.0);
+        const double st = juce::jlimit (0.0, (double) ps, kit.uiStepG[0].load() + (live ? sub : 0.0));
+        frac = st / ps;
+        cued = kit.cuedG[0].load();
+        if (cued >= 0)
+        {
+            // where it takes over: END = the end; else the next 1 bar / 1/2 / beat / 1/8 / 1/16 of the master clock
+            const int q = kit.cueQ.load();
+            if (q == 0) cueFrac = 1.0;
+            else
+            {
+                const long long qs = kit.cueQSteps (q), abs = (long long) std::floor (beat * 4.0 + 1.0e-6);
+                const long long to = qs - (((abs % qs) + qs) % qs);
+                cueFrac = std::fmod ((kit.uiStepG[0].load() + (double) to) / ps, 1.0);
+            }
+        }
+    }
+    else if (prm ("loop") > 0.5f && d.uiLoopLen.load() > 0.0)
+    {
+        mode = 1;
+        const double ll = d.uiLoopLen.load(), ls = d.uiLoopStart.load();
+        frac = juce::jlimit (0.0, 1.0, (d.uiPos.load() - ls) / ll);
+    }
+    else
+    {
+        mode = 0;
+        frac = std::fmod (std::fmod (beat, lenBeats) + lenBeats, lenBeats) / lenBeats;
+    }
+    const int px = (int) (frac * getWidth()), bt = (int) std::floor (frac * lenBeats);
+    if (px != lastPx || bt != lastBeat || live != wasLive || cued >= 0)
+    {
+        if (live && px != lastPx) ++columnsDrawn;
+        lastPx = px; lastBeat = bt;
         repaint();
     }
-    const bool wasLive = live;
-    live = proc.getDeck (deck).uiPlaying.load();
-    const double beat = proc.uiBeat.load();
-    const double ph = std::fmod (std::fmod (beat, lb) + lb, lb) / lb;
-    const int x = juce::jlimit (0, W - 1, (int) (ph * W));
-    if (! live) { if (wasLive) repaint(); lastX = -1; return; }   // stopped: one repaint (dimmed), then no work
-    if (! wasLive) repaint();
-    // the newest N samples of the deck's sound
-    auto& sb = proc.getDeck (deck).scope;
-    const int w = sb.write.load();
-    for (int i = 0; i < N; ++i) fbuf[(size_t) i] = sb.data[(size_t) ((w - N + i) & (ScopeBuffer::size - 1))] * win[(size_t) i];
-    std::fill (fbuf.begin() + N, fbuf.end(), 0.f);
-    fft.performFrequencyOnlyForwardTransform (fbuf.data(), true);
-    const double rate = juce::jmax (8000.0, proc.getSampleRate() > 0 ? proc.getSampleRate() : 44100.0);
-    float colv[H];
-    for (int y = 0; y < H; ++y)
-    {
-        // row y (0 = top): 30 Hz at the bottom .. 16 kHz at the top, log
-        const double f0 = 30.0 * std::pow (16000.0 / 30.0, (double) (H - 1 - y) / H), f1 = 30.0 * std::pow (16000.0 / 30.0, (double) (H - y) / H);
-        int b0 = juce::jlimit (1, N / 2 - 1, (int) (f0 / rate * N)), b1 = juce::jlimit (b0 + 1, N / 2, (int) (f1 / rate * N) + 1);
-        float m = 0.f;
-        for (int b = b0; b < b1; ++b) m = juce::jmax (m, fbuf[(size_t) b]);
-        const float db = juce::Decibels::gainToDecibels (m * 4.f / N, -100.f);
-        colv[y] = juce::jlimit (0.f, 1.f, (db + 72.f) / 66.f);
-    }
-    // paint every column the sweep passed since the last tick (a wrap paints to the end, then from 0)
-    auto paintCol = [&] (int cx)
-    {
-        for (int y = 0; y < H; ++y) img.setPixelAt (cx, y, lut[(int) (colv[y] * 255.f)]);
-        ++columnsDrawn;
-    };
-    // repaint only the columns that changed, and the old and new sweep line (not the whole scaled picture)
-    auto dirty = [this] (int c0, int c1)
-    {
-        const float k = (float) getWidth() / W;
-        const int x0 = (int) std::floor (c0 * k) - 3, x1 = (int) std::ceil ((c1 + 1) * k) + 3;
-        repaint (x0, 0, x1 - x0, getHeight());
-    };
-    if (lastX < 0) { paintCol (x); dirty (x, x); }
-    else if (x >= lastX) { for (int cx = lastX + 1; cx <= x; ++cx) paintCol (cx); dirty (lastX, x); }
-    else if (lastX - x > W / 2) { for (int cx = lastX + 1; cx < W; ++cx) paintCol (cx); for (int cx = 0; cx <= x; ++cx) paintCol (cx); dirty (lastX, W - 1); dirty (0, x); }
-    else { paintCol (x); dirty (x, lastX); }   // the clock stepped back a little (a seek): just this column
-    lastX = x;
 }
 
 void Spectro::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
-    g.setOpacity (live ? 1.f : 0.45f);
-    g.drawImage (img, r);
-    g.setOpacity (1.f);
-    const double lb = lastLoop > 0.0 ? lastLoop : 4.0;
-    // bar lines, and the sweep
-    const double bb = Params::barBeatsFor ((int) proc.apvts.getRawParameterValue ("timeSig")->load());
-    g.setColour (juce::Colours::white.withAlpha (0.18f));
-    for (double b = bb; b < lb - 1.0e-6; b += bb) g.drawVerticalLine ((int) (r.getX() + r.getWidth() * b / lb), r.getY(), r.getBottom());
-    if (live && lastX >= 0)
+    g.fillAll (juce::Colour (0xff07080c));
+    const float a = live ? 1.f : 0.45f;
+    const double lb = juce::jmax (0.0625, lenBeats), bb = juce::jmax (0.25, barBeats);
+    const int bars = juce::jmax (1, (int) std::ceil (lb / bb - 1.0e-6));
+    auto xAt = [&] (double beats) { return r.getX() + (float) (beats / lb) * r.getWidth(); };
+    auto lane = r.reduced (2.f, 0.f).withTrimmedTop (13.f).withTrimmedBottom (12.f);
+    const double nowB = frac * lb;
+    const int curBar = (int) std::floor (nowB / bb), curBeat = (int) std::floor (nowB);
+    // bars: blocks (the bar now brighter), with their numbers
+    for (int b = 0; b < bars; ++b)
     {
-        const float sx = r.getX() + r.getWidth() * (lastX + 0.5f) / W;
-        g.setColour (juce::Colours::white.withAlpha (0.85f));
-        g.fillRect (sx - 0.75f, r.getY(), 1.5f, r.getHeight());
+        const float x0 = xAt (b * bb) + 1.f, x1 = xAt (juce::jmin (lb, (b + 1) * bb)) - 1.f;
+        auto br = juce::Rectangle<float> (x0, lane.getY(), juce::jmax (1.f, x1 - x0), lane.getHeight());
+        g.setColour (col.withAlpha ((b == curBar ? 0.22f : (b % 2 == 0 ? 0.10f : 0.06f)) * a));
+        g.fillRoundedRectangle (br, 2.f);
+        if (br.getWidth() > 12.f)
+        {
+            g.setFont (ck::mono (8.f));
+            g.setColour (juce::Colours::white.withAlpha ((b == curBar ? 0.9f : 0.4f) * a));
+            g.drawText (juce::String (b + 1), br.reduced (2.f, 1.f), juce::Justification::topLeft, false);
+        }
     }
+    // played so far
+    g.setColour (col.withAlpha (0.45f * a));
+    g.fillRect (lane.withWidth (juce::jmax (0.f, xAt (nowB) - lane.getX())).withTrimmedTop (lane.getHeight() * 0.55f));
+    // beats: ticks; the beat now lit
+    for (int k = 0; k < (int) std::ceil (lb - 1.0e-6); ++k)
+    {
+        const float x = xAt (k);
+        const bool barLine = std::fmod ((double) k, bb) < 1.0e-6;
+        if (k == curBeat && live)
+        {
+            g.setColour (col.withAlpha (0.55f));
+            g.fillRect (juce::Rectangle<float> (x, lane.getY(), xAt (juce::jmin (lb, k + 1.0)) - x, lane.getHeight()).reduced (1.f, 2.f));
+        }
+        if (k > 0)
+        {
+            g.setColour (juce::Colours::white.withAlpha ((barLine ? 0.6f : 0.18f) * a));
+            g.fillRect (x - (barLine ? 1.f : 0.5f), barLine ? lane.getY() : lane.getBottom() - lane.getHeight() * 0.35f, barLine ? 2.f : 1.f,
+                        barLine ? lane.getHeight() : lane.getHeight() * 0.35f);
+        }
+    }
+    // the cue point: where a cued pattern takes over
+    if (cued >= 0 && cueFrac >= 0.0)
+    {
+        const float x = juce::jmin (r.getRight() - 2.f, xAt (cueFrac * lb));
+        const bool blink = (juce::Time::getMillisecondCounter() / 250) % 2 == 0;
+        g.setColour (juce::Colours::white.withAlpha (blink ? 0.95f : 0.55f));
+        g.fillRect (x - 1.f, r.getY() + 11.f, 2.f, r.getHeight() - 22.f);
+        g.setFont (ck::mono (9.f));
+        const juce::String t = juce::String::charToString ((juce::juce_wchar) ('A' + cued));
+        g.drawText (t, juce::Rectangle<float> (x - 16.f, lane.getBottom() - 12.f, 14.f, 12.f), juce::Justification::centredRight, false);
+    }
+    // the playhead
+    if (live)
+    {
+        const float x = xAt (nowB);
+        g.setColour (juce::Colours::white);
+        g.fillRect (x - 1.f, r.getY() + 10.f, 2.f, r.getHeight() - 20.f);
+    }
+    // top: what loops and where (pattern, bar n / N); bottom: the countdown to the end
+    g.setFont (ck::mono (9.f));
+    g.setColour (juce::Colours::white.withAlpha (0.85f * a));
+    juce::String head = mode == 2 ? juce::String::charToString ((juce::juce_wchar) ('A' + juce::jmax (0, pat))) + "  " : (mode == 1 ? juce::String ("LOOP  ") : juce::String());
+    if (mode != 0) head << "BAR " << (curBar + 1) << "/" << bars;
+    else head << "BEAT " << (curBeat + 1) << "/" << (int) std::round (bb);
+    g.drawText (head, r.reduced (4.f, 1.f).removeFromTop (12.f), juce::Justification::left, true);
+    const double left = juce::jmax (0.0, lb - nowB);
+    const juce::String cnt = mode == 0 ? juce::String() : (left >= bb ? juce::String (left / bb, 1) + " BARS LEFT" : juce::String (left, 1) + " BEATS LEFT");
+    g.setColour ((left <= 1.0 && live ? juce::Colours::white : juce::Colours::white.withAlpha (0.6f)) .withMultipliedAlpha (a));
+    g.drawText (cnt, r.reduced (4.f, 1.f).removeFromBottom (11.f), juce::Justification::right, true);
     g.setColour (col.withAlpha (0.55f));
     g.drawRect (r, 1.f);
-    g.setFont (ck::mono (8.5f));
-    g.setColour (juce::Colours::white.withAlpha (0.7f));
-    const double bars = lb / bb;
-    const juce::String len = bars >= 1.0 ? juce::String (bars, bars == std::floor (bars) ? 0 : 1) + (bars == 1.0 ? " BAR" : " BARS") : juce::String (lb, 2) + " BEATS";
-    fitText (g, len, r.reduced (4.f, 2.f), juce::Justification::topLeft);
 }

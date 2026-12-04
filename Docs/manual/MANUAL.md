@@ -88,7 +88,12 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 - **Precise jumps**: Shift-click jumps to exactly that point (no jump-grid snap). Zoomed in, drag the waveform left / right to move the track under the playhead, like moving a record.
 
-**Loop spectrogram**: a small live picture of the sound (low notes at the bottom, high at the top; brighter = louder). It is on the open deck (right end of the waveform row), on each card and on each small deck when the FX RACK is open. Its width is one loop: the LOOP length if LOOP is on, else the kit pattern length if KIT ON, else 1 bar. Thin lines mark the bars. While the deck plays, a line sweeps across and paints the new sound over the last pass, so you see the loop change as it plays. It goes dim when the deck stops.
+**LOOP CLOCK**: shows where the deck is in its loop, so you can time the next sequence on this deck or on another deck. It is on the open deck (right end of the waveform row), on each card, and on each small deck when the FX RACK is open.
+- One loop wide: the kit pattern (DRUMS page) when KIT ON, else the LOOP when LOOP ON is on, else 1 bar of the master clock.
+- Each bar is a block with its number; thin ticks are the beats. The beat now is lit, the part played so far is filled, and the white line is the playhead.
+- Top line: the playing pattern and the bar (for example **A  BAR 2/4**). Bottom: the time to the end (**1.5 BARS LEFT**, then **BEATS LEFT** in the last bar).
+- A cued pattern shows a blinking line with its letter at the point where it takes over (at the kit's CUE timing).
+- It goes dim when the deck stops.
 
 **With KIT ON**:
 
