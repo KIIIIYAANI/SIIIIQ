@@ -158,6 +158,9 @@ public:
     //   first downbeat, at the track's own tempo (DRUMS and MUSIC each loop their own pattern)
     struct KitOut { int pats = 0; bool wet = true, tail = false, trim = false; int whole = 0; };
     juce::StringArray renderWholeTrack (int deck, int rowMask, const juce::String& label, bool separate);
+    // MASTER > "All decks in turn": deck 1's kit patterns A -> D (those with notes), then deck 2's, and on, in one file
+    // at the master tempo. Each deck's FX tail rings on into the next deck. A cue marker on every deck / pattern start
+    juce::String renderDecksInTurn();
     KitOut kitOutOptions (int deck) const;
     void setKitOutOptions (int deck, const KitOut&);
     juce::StringArray renderKitFiles (int deck, int rowMask, const juce::String& label);

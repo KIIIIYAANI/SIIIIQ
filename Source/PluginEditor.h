@@ -1326,7 +1326,7 @@ private:
     } drawerSlot;
     ui::DragOut masterDrag { juce::Colour (0xffc4ff4a), "MASTER" };
     juce::TextButton masterDragMenu { juce::CharPointer_UTF8 ("\xe2\x96\xbe") };   // file type, master / each track
-    int masterSrc = 1;   // 0/1/2 = the last 4 / 8 / 16 bars of the master as it plays now, 3 = the last TAKE
+    int masterSrc = 1;   // 0/1/2 = the last 4 / 8 / 16 bars of the master as it plays now, 3 = the last TAKE, 4 = each deck whole track + kit, 5 = all decks A-D in turn
     int masterFmt = 0, masterWhat = 0;   // 0 WAV, 1 AIFF, 2 MP3, 3 AAC (M4A) | 0 master, 1 master + each deck, 2 each deck
     juce::StringArray masterDragFiles();
     juce::Point<float> lastMousePos; double lastMouseMoveT = 0.0; juce::uint64 masterSig = 0; int masterQuiet = 0; float inDrawn = 1.f; juce::uint64 masterBpmKey = 0;

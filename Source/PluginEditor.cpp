@@ -6999,15 +6999,22 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     board.overlay = [this] (juce::Graphics& g) { drawCables (g); };
 
     topPlate.addAndMakeVisible (masterDrag);
-    masterSrc = juce::jlimit (0, 4, (int) proc.apvts.state.getProperty ("masterDragSrc", 1));
+    masterSrc = juce::jlimit (0, 5, (int) proc.apvts.state.getProperty ("masterDragSrc", 1));
     masterDrag.setTooltip ("Drag the master into your DAW or Finder: the last 8 bars as they sound now (whole bars, to the last downbeat). "
                            "The menu at the right: 4 / 8 / 16 bars, or the last TAKE, and the file type");
     masterDrag.ready = [this]
     {
         if (masterSrc == 4) { for (int d = 0; d < Params::numDecks; ++d) if (proc.getDeck (d).getSampleForGui() != nullptr) return true; return false; }
+        if (masterSrc == 5)
+        {
+            for (int d = 0; d < Params::numDecks; ++d)
+                if (proc.getKit (d).getKitForGui() != nullptr)
+                    for (int q = 0; q < bd::numPats; ++q) if (proc.getKit (d).patternHasNotes (q)) return true;
+            return false;
+        }
         return masterSrc == 3 ? ! masterDragSources().isEmpty() : proc.masterHistorySecs() > 3.0;
     };
-    masterDrag.onNotReady = [this] { status.setText (masterSrc == 3 ? "No TAKE yet: press TAKE, play, then stop" : "Play something first: MASTER drags the last bars you heard",
+    masterDrag.onNotReady = [this] { status.setText (masterSrc == 5 ? "No kit patterns yet: put notes in a deck's KIT (A-D)" : masterSrc == 3 ? "No TAKE yet: press TAKE, play, then stop" : "Play something first: MASTER drags the last bars you heard",
                                                      juce::dontSendNotification); };
     masterDrag.makeFiles = [this] { return masterDragFiles(); };
     topPlate.addAndMakeVisible (masterDragMenu);
@@ -7019,9 +7026,10 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
         const char* fn[4] { "WAV (24-bit)", "AIFF (24-bit)", "MP3 320 (needs lame)", "AAC / M4A 256" };
         for (int k = 0; k < 4; ++k) m.addItem (fn[k], true, masterFmt == k, [this, k] { masterFmt = k; });
         m.addSectionHeader ("FROM");
-        const char* sn[5] { "The last 4 bars (as it plays now)", "The last 8 bars (as it plays now)", "The last 16 bars (as it plays now)", "The last TAKE",
-                            "Each deck: the whole track + its kit looped over it" };
-        for (int k = 0; k < 5; ++k)
+        const char* sn[6] { "The last 4 bars (as it plays now)", "The last 8 bars (as it plays now)", "The last 16 bars (as it plays now)", "The last TAKE",
+                            "Each deck: the whole track + its kit looped over it",
+                            "All decks in turn: deck 1 A-D, then deck 2 A-D, ... (one file)" };
+        for (int k = 0; k < 6; ++k)
             m.addItem (sn[k], true, masterSrc == k, [this, k] { masterSrc = k; proc.apvts.state.setProperty ("masterDragSrc", k, nullptr); });
         m.addSectionHeader ("TAKE: WHAT");
         const char* wn[3] { "One master file", "Master + each deck as its own file", "Each deck as its own file" };
@@ -8025,7 +8033,13 @@ juce::StringArray MeltdeckEditor::masterDragFiles()
 {
     // the last TAKE's streams (0 = master, 1-4 = armed decks), converted to the chosen type in Recordings/Exports
     juce::Array<juce::File> src;
-    if (masterSrc == 4)
+    if (masterSrc == 5)
+    {
+        const auto path = proc.renderDecksInTurn();
+        if (path.isEmpty()) { status.setText ("No kit patterns to export", juce::dontSendNotification); return {}; }
+        src.add (juce::File (path));
+    }
+    else if (masterSrc == 4)
     {
         // every loaded deck: its whole track with its kit looped over it (one file each, or track + kit files as that deck's
         // DRAG OUT option says)

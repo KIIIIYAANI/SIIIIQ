@@ -2457,6 +2457,27 @@ int main (int argc, char** argv)
                     check (ok, "WHOLE TRACK drag-out: track + kit as 2 files and as 1, each the full track length (" + juce::String (n / 44100.0, 1) + " s)");
                 }
                 {
+                    // MASTER > all decks in turn: every deck's kit A-D, one deck after another, in one file
+                    long long want = 0; int decksWith = 0;
+                    const double spStep = 0.25 * 60.0 / juce::jmax (1.0, (double) proc.uiBpm.load()) * 44100.0;
+                    for (int d = 0; d < Params::numDecks; ++d)
+                    {
+                        auto& k = proc.getKit (d);
+                        if (k.getKitForGui() == nullptr) continue;
+                        int steps = 0;
+                        for (int q = 0; q < bd::numPats; ++q) if (k.patternHasNotes (q)) steps += k.patSteps (q);
+                        if (steps > 0) { want += (long long) std::llround (steps * spStep); ++decksWith; }
+                    }
+                    const auto path = proc.renderDecksInTurn();
+                    juce::AudioFormatManager fm; fm.registerBasicFormats();
+                    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (juce::File (path)));
+                    float lvl = 0.f;
+                    if (r != nullptr) { juce::AudioBuffer<float> b (2, (int) r->lengthInSamples); r->read (&b, 0, b.getNumSamples(), 0, true, true); lvl = b.getRMSLevel (0, 0, b.getNumSamples()); }
+                    check (r != nullptr && decksWith > 0 && (long long) r->lengthInSamples >= want - 64 && lvl > 0.001f,
+                           "MASTER all decks in turn: " + juce::String (decksWith) + " deck(s) A-D in one file, "
+                           + juce::String (r != nullptr ? r->lengthInSamples / 44100.0 : 0.0, 1) + " s (at least " + juce::String (want / 44100.0, 1) + " s)");
+                }
+                {
                     // the live loop spectrogram on the playing deck: the sweep paints columns as the clock moves
                     ui::DeckStrip* st0 = nullptr;
                     std::function<void (juce::Component*)> findSt = [&] (juce::Component* c) { if (auto* d = dynamic_cast<ui::DeckStrip*> (c); d != nullptr && st0 == nullptr) st0 = d; for (auto* ch : c->getChildren()) findSt (ch); };

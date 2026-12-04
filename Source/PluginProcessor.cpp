@@ -2685,6 +2685,56 @@ juce::StringArray MeltdeckProcessor::renderKitFiles (int deck, int rowMask, cons
     return out;
 }
 
+juce::String MeltdeckProcessor::renderDecksInTurn()
+{
+    const double rate = sr > 0.0 ? sr : 44100.0, bpm = juce::jmax (1.0, (double) uiBpm.load());
+    const double spStep = 0.25 * 60.0 / bpm * rate;
+    struct Part { juce::AudioBuffer<float> buf; juce::int64 at; };
+    std::vector<Part> parts;
+    std::vector<std::pair<int, juce::String>> cues;
+    juce::int64 at = 0, end = 0;
+    juce::String used;
+    auto letter = [] (int q) { return juce::String::charToString ((juce::juce_wchar) ('A' + q)); };
+    for (int d = 0; d < Params::numDecks; ++d)
+    {
+        auto& kit = kits[(size_t) d];
+        if (kit.getKitForGui() == nullptr) continue;
+        std::vector<int> pats;
+        for (int q = 0; q < bd::numPats; ++q) if (kit.patternHasNotes (q)) pats.push_back (q);
+        if (pats.empty()) continue;
+        const auto o = kitOutOptions (d);
+        Part pt;
+        std::vector<int> starts;
+        kit.renderSequence ((1 << bd::numRows) - 1, pats, bpm, rate, o.wet, true, false, pt.buf, &starts);
+        if (pt.buf.getNumSamples() == 0) continue;
+        pt.buf.applyGain (apvts.getRawParameterValue (Params::d (d, "kitVol"))->load());
+        pt.at = at;
+        for (size_t i = 0; i < pats.size() && i < starts.size(); ++i)
+            cues.push_back ({ (int) (at + starts[i]), "Deck " + juce::String (d + 1) + " " + letter (pats[(size_t) i]) });
+        int steps = 0;
+        for (int q : pats) steps += kit.patSteps (q);
+        end = juce::jmax (end, at + pt.buf.getNumSamples());
+        at += (juce::int64) std::llround (steps * spStep);   // the next deck starts on the beat; this one's tail rings under it
+        used << (used.isEmpty() ? "" : ",") << (d + 1);
+        parts.push_back (std::move (pt));
+    }
+    if (parts.empty() || end <= 0) return {};
+    juce::AudioBuffer<float> mix (2, (int) end);
+    mix.clear();
+    for (auto& pt : parts)
+        for (int c = 0; c < 2; ++c)
+            mix.addFrom (c, (int) pt.at, pt.buf, juce::jmin (c, pt.buf.getNumChannels() - 1), 0, pt.buf.getNumSamples());
+    if (const float pk = mix.getMagnitude (0, mix.getNumSamples()); pk > 0.98f) mix.applyGain (0.98f / pk);
+    auto dir = getRecordingsFolder().getChildFile ("Exports");
+    dir.createDirectory();
+    auto f = dir.getChildFile ("Master decks " + used + " A-D in turn " + juce::String (juce::roundToInt (bpm)) + " BPM "
+                               + juce::Time::getCurrentTime().formatted ("%H-%M-%S") + ".wav");
+    if (! writeWavStamped (f, mix, rate, 0, cues, "STEM SIIQ | decks " + used + ", each deck's kit A-D, one after another | "
+                                                    + juce::String (bpm, 2) + " bpm"))
+        return {};
+    return f.getFullPathName();
+}
+
 juce::StringArray MeltdeckProcessor::renderWholeTrack (int deck, int rowMask, const juce::String& label, bool separate)
 {
     juce::StringArray out;
