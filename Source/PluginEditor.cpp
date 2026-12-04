@@ -2108,11 +2108,23 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     addAndMakeVisible (swingBox);
     {
         const int pcts[] { 50, 54, 58, 62, 66, 70, 75 };
+        // id = percent (1/16 swing) or 100 + percent (1/8 swing)
+        swingBox.addSectionHeading ("1/16 SWING (moves the 2nd 1/16 of each 1/8)");
         for (int k = 0; k < 7; ++k) swingBox.addItem (k == 0 ? juce::String ("SW 50 (straight)") : "SW " + juce::String (pcts[k]) + "%", pcts[k]);
-        swingBox.setSelectedId (juce::roundToInt (proc.getKit (d).swing.load() * 100.f), juce::dontSendNotification);
+        swingBox.addSectionHeading ("1/8 SWING (moves the \"and\" of each beat)");
+        for (int k = 1; k < 7; ++k) swingBox.addItem ("SW8 " + juce::String (pcts[k]) + "%", 100 + pcts[k]);
+        auto& kk = proc.getKit (d);
+        swingBox.setSelectedId (juce::roundToInt (kk.swing.load() * 100.f) + (kk.swingGrid.load() == 1 ? 100 : 0), juce::dontSendNotification);
         if (swingBox.getSelectedId() == 0) swingBox.setSelectedId (62, juce::dontSendNotification);
-        swingBox.setTooltip ("SWING amount for every rank with SW lit: how much of each 1/8 note the first 1/16 takes. 50% = straight, 58-62% = light shuffle, 66% = triplet feel, 75% = hard");
-        swingBox.onChange = [this] { proc.getKit (deck).swing.store (swingBox.getSelectedId() / 100.f); };
+        swingBox.setTooltip ("SWING for every rank with SW lit. SW (1/16): the 2nd 1/16 of each 1/8 comes late (hats in 1/16s). "
+                             "SW8 (1/8): the \"and\" of each beat comes late (hats or chords in 1/8s). 50% = straight, 58-62% = light, 66% = triplet feel, 75% = hard");
+        swingBox.onChange = [this]
+        {
+            const int id = swingBox.getSelectedId();
+            auto& k = proc.getKit (deck);
+            k.swingGrid.store (id >= 100 ? 1 : 0);
+            k.swing.store ((id % 100) / 100.f);
+        };
     }
     addAndMakeVisible (bandsBtn);
     bandsBtn.setClickingTogglesState (true);
@@ -2555,11 +2567,22 @@ void KitPage::duckMenu (int r)
     const int ds = q.duckSrc.load();
     juce::PopupMenu m;
     m.addSectionHeader ("DUCK  " + juce::String (bd::rowNames[r]) + (ds >= 0 ? juce::String (" UNDER ") + bd::rowNames[ds] : juce::String (": OFF")));
-    juce::PopupMenu src;
+    // both pages: a MUSIC rank can duck under a DRUMS rank (and back) without seeing it
+    juce::PopupMenu src, allMusic, allDrums;
+    for (int g = 0; g < bd::numGroups; ++g)
+    {
+        src.addSectionHeader (g == 0 ? "DRUMS" : "MUSIC");
+        for (int s = 0; s < bd::numRows; ++s)
+            if (bd::groupOf (s) == g && s != r) src.addItem (100 + s, bd::rowNames[s], true, ds == s);
+    }
     for (int s = 0; s < bd::numRows; ++s)
-        if (s != r) src.addItem (100 + s, bd::rowNames[s], true, ds == s);
+        (bd::groupOf (s) == 0 ? allMusic : allDrums).addItem ((bd::groupOf (s) == 0 ? 200 : 300) + s, bd::rowNames[s]);
     m.addSubMenu ("Duck under", src);
     m.addItem (1, "Off (no duck)", ds >= 0, false);
+    m.addSeparator();
+    m.addSubMenu ("Every MUSIC rank ducks under", allMusic);
+    m.addSubMenu ("Every DRUMS rank ducks under", allDrums);
+    m.addItem (3, "Off for every rank");
     m.addSeparator();
     m.addItem (2, "Shape: depth, attack, hold, release, knee...");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition(),
@@ -2567,8 +2590,16 @@ void KitPage::duckMenu (int r)
                      {
                          if (safe == nullptr) return;
                          auto& qq = safe->proc.getKit (safe->deck).rs[r];
+                         auto& rs = safe->proc.getKit (safe->deck).rs;
                          if (id == 1) qq.duckSrc.store (-1);
                          else if (id == 2) { safe->showDuckShape (r); return; }
+                         else if (id == 3) { for (auto& x : rs) x.duckSrc.store (-1); }
+                         else if (id >= 200 && id < 400)
+                         {
+                             // every rank of one page ducks under one rank of the other page
+                             const int s = id % 100, grp = id >= 300 ? 0 : 1;
+                             for (int t = 0; t < bd::numRows; ++t) if (bd::groupOf (t) == grp && t != s) rs[t].duckSrc.store (s);
+                         }
                          else if (id >= 100) qq.duckSrc.store (id - 100);
                          safe->repaint();
                      });
@@ -3396,7 +3427,7 @@ void KitPage::tick()
         soloB[r]->setToggleState (q.solo.load(), juce::dontSendNotification);
         revB[r]->setToggleState (q.backward.load(), juce::dontSendNotification);
         swB[r]->setToggleState (q.swing.load(), juce::dontSendNotification);
-        if (r == 0 && ! swingBox.isPopupActive()) swingBox.setSelectedId (juce::roundToInt (kit.swing.load() * 100.f), juce::dontSendNotification);
+        if (r == 0 && ! swingBox.isPopupActive()) swingBox.setSelectedId (juce::roundToInt (kit.swing.load() * 100.f) + (kit.swingGrid.load() == 1 ? 100 : 0), juce::dontSendNotification);
         if (r == 0) bandsBtn.setToggleState (kit.bands.load(), juce::dontSendNotification);
         const bool has = k != nullptr && ! k->rows[r].empty();
         for (int kk = 0; kk < 7; ++kk) knobs[r * 7 + kk]->setAlpha (has ? 1.f : 0.3f);
@@ -3655,7 +3686,11 @@ void KitPage::paint (juce::Graphics& g)
         const int tr = rowAt (whipPos.y);
         const bool ok = tr >= 0 && tr != dragRow;
         auto end = ok ? whipEnd (tr) : whipPos;
-        cable (whipEnd (dragRow), end, ok ? kitRowCol[dragRow] : ck::stencil, 2.f);
+        // its rank is on the other page now (the page changed while dragging): it starts at the page edge
+        const auto start = onPage (dragRow) ? whipEnd (dragRow)
+                                            : juce::Point<float> (whipEnd (pageR0()).x + 14.f, dragRow < pageR0() ? (float) headH + 2.f
+                                                                                                         : (float) (headH + (pageR1() - pageR0()) * rowH) - 2.f);
+        cable (start, end, ok ? kitRowCol[dragRow] : ck::stencil, 2.f);
         juce::String t = ok ? juce::String (bd::rowNames[dragRow]) + " DUCKS UNDER " + bd::rowNames[tr] : juce::String ("DROP ON A RANK (OFF HERE)");
         g.setFont (ck::mono (9.5f));
         auto tip = juce::Rectangle<float> (juce::jmax (4.f, end.x - 230.f), end.y - 8.f, 200.f, 16.f);
@@ -3912,7 +3947,15 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     auto c = cols();
     const int ep = kit.editPat.load();
     const int total = totalSteps();
-    if (drag == Drag::whip) { whipPos = e.position; repaint(); return; }
+    if (drag == Drag::whip)
+    {
+        whipPos = e.position;
+        // hold the whip over DRUMS / MUSIC: that page comes up, so it can be dropped on a rank there
+        for (int pg = 0; pg < 2; ++pg)
+            if (pg != rowPg && pageBtns[pg].isVisible() && pageBtns[pg].getBounds().toFloat().contains (e.position)) setRowPage (pg);
+        repaint();
+        return;
+    }
     if (drag == Drag::rankName)
     {
         if (e.getDistanceFromDragStart() > 5 && dragRow >= 0)

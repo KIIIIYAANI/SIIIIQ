@@ -2759,6 +2759,35 @@ int main (int argc, char** argv)
         for (int k = 0; k < LiveScope::size; ++k) peak = juce::jmax (peak, lv.mx[(size_t) k]);
         check (lv.write.load() != w0 && peak > 0.01f, "live scope: deck output scrolls into the ring (peak " + juce::String (peak, 3) + ")");
     }
+    {
+        // SWING is heard: a hit on the "and" of beat 1 (step 3) comes later with SW8 66% than straight; the drag-out has it too
+        auto& k = proc.getKit (0);
+        if (auto kb = k.getKitForGui())
+        {
+            int r = -1;
+            for (int q = 0; q < bd::numRows && r < 0; ++q) if (! kb->rows[q].empty()) r = q;
+            const int p = 3;
+            std::vector<int> saved;
+            for (int st = 0; st < bd::maxSteps; ++st) saved.push_back (k.pat[p][r][st].load());
+            const float sw0 = k.swing.load(); const int g0 = k.swingGrid.load(); const bool rsw = k.rs[r].swing.load();
+            for (int st = 0; st < bd::maxSteps; ++st) k.pat[p][r][st].store (0);
+            k.pat[p][r][2].store (1);
+            auto onset = [&] (bool swung)
+            {
+                k.rs[r].swing.store (swung); k.swingGrid.store (1); k.swing.store (0.66f);
+                juce::AudioBuffer<float> b;
+                k.renderSequence (1 << r, { p }, 120.0, 44100.0, false, false, false, b);
+                for (int i = 0; i < b.getNumSamples(); ++i) if (std::abs (b.getSample (0, i)) > 1.0e-4f) return i;
+                return -1;
+            };
+            const int straight = onset (false), late = onset (true);
+            const int want = (int) std::round (0.32 * 2.0 * 0.25 * 0.5 * 44100.0);   // (2 x 0.66 - 1) x 2 sixteenths at 120 BPM
+            check (straight >= 0 && late >= 0 && std::abs ((late - straight) - want) < 200,
+                   "SWING (1/8, 66%) moves the \"and\" late by " + juce::String ((late - straight) / 44.1, 1) + " ms (want " + juce::String (want / 44.1, 1) + " ms), in the drag-out too");
+            for (int st = 0; st < bd::maxSteps; ++st) k.pat[p][r][st].store (saved[(size_t) st]);
+            k.swing.store (sw0); k.swingGrid.store (g0); k.rs[r].swing.store (rsw);
+        }
+    }
     // ---- swing + duplicate deck: art dragged from deck 1 to deck 3 copies the track and the kit ----
     {
         proc.getKit (0).rs[bd::hat].swing.store (true);

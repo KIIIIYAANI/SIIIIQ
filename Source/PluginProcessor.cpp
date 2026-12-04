@@ -1751,6 +1751,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
             dx->setAttribute ("kitChain", (int) kit.chain.load());
             dx->setAttribute ("kitCueQ", kit.cueQ.load());
             dx->setAttribute ("kitSwing", (double) kit.swing.load());
+            dx->setAttribute ("kitSwingGrid", kit.swingGrid.load());
             dx->setAttribute ("kitEdit", kit.editPat.load());
             dx->setAttribute ("kitMusic", juce::String (kit.playG[1].load()) + "," + juce::String (kit.editG[1].load()));   // MUSIC's own pattern
             dx->setAttribute ("kitPads", pads.joinIntoString (","));
@@ -1926,6 +1927,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     kit.chain.store (dx->getIntAttribute ("kitChain") != 0);
                     kit.cueQ.store (juce::jlimit (0, bd::KitPlayer::numCueQ - 1, dx->getIntAttribute ("kitCueQ", 0)));
                     kit.swing.store (juce::jlimit (0.5f, 0.75f, (float) dx->getDoubleAttribute ("kitSwing", 0.62)));
+                    kit.swingGrid.store (juce::jlimit (0, 1, dx->getIntAttribute ("kitSwingGrid", 0)));
                     const int ep = juce::jlimit (0, bd::numPats - 1, dx->getIntAttribute ("kitEdit"));
                     kit.editPat.store (ep);
                     for (int g = 0; g < bd::numGroups; ++g) { kit.playG[g].store (ep); kit.editG[g].store (ep); kit.cuedG[g].store (-1); }

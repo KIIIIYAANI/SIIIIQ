@@ -1108,7 +1108,7 @@ void KitPlayer::resetAll()
         q.duckSrc = -1; q.duckAmt = 0.7f; q.duckRel = 0.35f; q.duckAtk = 0.16f; q.duckHold = 0.f; q.duckKnee = 0.f;
     }
     bands.store (true);
-    swing.store (0.62f);
+    swing.store (0.62f); swingGrid.store (0);
 }
 
 void KitPlayer::prepare (double sampleRate, int maxBlock)
@@ -1129,7 +1129,7 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
         lenIdx[p].store (o.lenIdx[p].load()); reps[p].store (o.reps[p].load());
     }
     chain.store (o.chain.load()); cueQ.store (o.cueQ.load()); editPat.store (o.editPat.load());
-    for (int g = 0; g < numGroups; ++g) { playG[g].store (o.playG[g].load()); editG[g].store (o.editG[g].load()); } bands.store (o.bands.load()); swing.store (o.swing.load());
+    for (int g = 0; g < numGroups; ++g) { playG[g].store (o.playG[g].load()); editG[g].store (o.editG[g].load()); } bands.store (o.bands.load()); swing.store (o.swing.load()); swingGrid.store (o.swingGrid.load());
     for (int r = 0; r < numRows; ++r)
     {
         auto& a = rs[r]; const auto& b = o.rs[r];
@@ -1391,7 +1391,8 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             else if (swPend[r] < n) { trigAt[r].push_back (swPend[r]); trigHit[r].push_back (swHit[r]); swPend[r] = -1; }
             else swPend[r] -= n;
         }
-    const int swDelay = (int) std::llround ((2.0 * juce::jlimit (0.5f, 0.75f, swing.load()) - 1.0) * spStep);
+    // 1/16 swing moves the late 1/16 inside each 1/8; 1/8 swing moves the late 1/8 inside each beat (twice as far)
+    const int swDelay = (int) std::llround ((2.0 * juce::jlimit (0.5f, 0.75f, swing.load()) - 1.0) * spStep * (swingGrid.load() == 1 ? 2.0 : 1.0));
     if (run)
     {
         const int nrStep = nrRate32[juce::jlimit (0, 3, nrRate.load())];
@@ -1420,7 +1421,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                         if (const int g = groupOf (r), ls = lastSt[g]; ls >= 0 && split[curPat[g]][r][ls].load (std::memory_order_relaxed) != 0)
                             if (const int v = pat[curPat[g]][r][ls].load (std::memory_order_relaxed); v > 0)
                             {
-                                const int at = (rs[r].swing.load() && (lastStepAbs & 1) != 0) ? i + swDelay : i;
+                                const int at = (rs[r].swing.load() && swungStep (lastStepAbs)) ? i + swDelay : i;
                                 const int code = (v - 1) | (vel[curPat[g]][r][ls].load (std::memory_order_relaxed) << 8);
                                 if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
                                 else if (swPend[r] < 0) { swPend[r] = at - n; swHit[r] = code; }
@@ -1490,7 +1491,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                 {
                     const int code = (v - 1) | (vel[cp][r][st].load (std::memory_order_relaxed) << 8);
                     // SWING: on a swung rank the second 1/16 of each 1/8 comes late
-                    const int at = (rs[r].swing.load() && (a & 1) != 0) ? i + swDelay : i;
+                    const int at = (rs[r].swing.load() && swungStep (a)) ? i + swDelay : i;
                     if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
                     else { swPend[r] = at - n; swHit[r] = code; }
                 }
@@ -1609,13 +1610,25 @@ void KitPlayer::renderSequence (int rowMask, const std::vector<int>& patsIn, dou
     for (auto& s : rs) anySolo |= s.solo.load();
     int end = total;                       // the written length (grows with the tail)
     const int passes = keepTail ? 1 : (loop ? 2 : 1);
+    // every rank's hits as (sample, code), with SWING (as the kit plays them live) and split second halves
+    const double swDelay = (2.0 * juce::jlimit (0.5f, 0.75f, swing.load()) - 1.0) * spStep * (swingGrid.load() == 1 ? 2.0 : 1.0);
+    std::vector<std::pair<int, int>> ev[numRows];
+    for (int st = 0; st < steps; ++st)
+        for (int r = 0; r < numRows; ++r)
+            if (const int v = pat[gp[(size_t) st]][r][gs[(size_t) st]].load(); v > 0)
+            {
+                const int code = (v - 1) | (vel[gp[(size_t) st]][r][gs[(size_t) st]].load() << 8);
+                const double sw = rs[r].swing.load() && swungStep (st) ? swDelay : 0.0;
+                ev[r].push_back ({ (int) std::round (st * spStep + sw), code });
+                if (split[gp[(size_t) st]][r][gs[(size_t) st]].load() != 0) ev[r].push_back ({ (int) std::round ((st + 0.5) * spStep + sw), code });
+            }
+    for (auto& e : ev) std::sort (e.begin(), e.end());
     // loop: two passes over the loop, the first lets tails ring into the start, the second is written
     for (int pass = 0; pass < passes; ++pass)
     {
         const bool write = pass == passes - 1;
-        int nextStep = 0, quiet = 0;
-        int pendOff[numRows], pendHit[numRows] {};
-        for (auto& po : pendOff) po = -1;
+        int quiet = 0;
+        size_t idx[numRows] {};
         const int limit = write ? total + maxTail : total;
         for (int pos = 0; pos < limit; pos += block)
         {
@@ -1623,25 +1636,12 @@ void KitPlayer::renderSequence (int rowMask, const std::vector<int>& patsIn, dou
             for (int r = 0; r < numRows; ++r)
             {
                 at[r].clear(); hit[r].clear();
-                if (pendOff[r] >= 0) { if (pendOff[r] < n) { at[r].push_back (pendOff[r]); hit[r].push_back (pendHit[r]); pendOff[r] = -1; } else pendOff[r] -= n; }
-            }
-            while (nextStep < steps && (int) std::round (nextStep * spStep) < pos + n)
-            {
-                const int off = juce::jmax (0, (int) std::round (nextStep * spStep) - pos);
-                for (int r = 0; r < numRows; ++r)
-                    if (((rowMask >> r) & 1) != 0)
-                        if (const int v = pat[gp[(size_t) nextStep]][r][gs[(size_t) nextStep]].load(); v > 0)
-                        {
-                            const int vv = vel[gp[(size_t) nextStep]][r][gs[(size_t) nextStep]].load() << 8;
-                            at[r].push_back (off); hit[r].push_back ((v - 1) | vv);
-                            if (split[gp[(size_t) nextStep]][r][gs[(size_t) nextStep]].load() != 0)   // split: the second 1/32 (in this block or the next one)
-                            {
-                                const int off2 = (int) std::round ((nextStep + 0.5) * spStep) - pos;
-                                if (off2 < n) { at[r].push_back (off2); hit[r].push_back ((v - 1) | vv); }
-                                else { pendOff[r] = off2 - n; pendHit[r] = (v - 1) | vv; }
-                            }
-                        }
-                ++nextStep;
+                if (((rowMask >> r) & 1) == 0) continue;
+                while (idx[r] < ev[r].size() && ev[r][idx[r]].first < pos + n)
+                {
+                    at[r].push_back (juce::jmax (0, ev[r][idx[r]].first - pos)); hit[r].push_back (ev[r][idx[r]].second);
+                    ++idx[r];
+                }
             }
             juce::AudioBuffer<float> tmp (2, n);
             tmp.clear();
@@ -1658,10 +1658,8 @@ void KitPlayer::renderSequence (int rowMask, const std::vector<int>& patsIn, dou
                     std::vector<int> srcAt;
                     if (rowGain (ds, anySolo) > 0.f)
                     {
-                        for (int st = 0; st < steps; ++st)
-                            if (pat[gp[(size_t) st]][ds][gs[(size_t) st]].load() > 0)
-                                for (int half = 0; half < (split[gp[(size_t) st]][ds][gs[(size_t) st]].load() != 0 ? 2 : 1); ++half)
-                                    if (const int o = (int) std::round ((st + 0.5 * half) * spStep) - pos; o >= 0 && o < n) srcAt.push_back (o);
+                        for (auto& e2 : ev[ds])
+                            if (const int o = e2.first - pos; o >= 0 && o < n) srcAt.push_back (o);
                         std::sort (srcAt.begin(), srcAt.end());
                     }
                     duckCurve (dSt[r], srcAt, rs[r], sampleRate, dg.data(), n);

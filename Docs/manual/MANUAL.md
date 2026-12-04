@@ -147,6 +147,11 @@ To change the page:
 
 The app remembers the page for each deck. A DUCK link to a rank on the other page goes to the edge of the page, with that rank's name there.
 
+**Duck across the pages** (for example the MUSIC ranks under the KICK):
+- Drag a rank's **DK** whip and hold it over **DRUMS** or **MUSIC**: that page comes up, and you can drop the whip on a rank there.
+- Or click the DK dot: **Duck under** lists every rank, in DRUMS and MUSIC groups.
+- The same menu has **Every MUSIC rank ducks under** (pick a drum rank) and **Every DRUMS rank ducks under** (pick a music rank): one click for a whole page. **Off for every rank** removes all duck links.
+
 **Header row**
 
 | Control | What it does |
@@ -165,7 +170,7 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 
 **Second row**: `<` `>` page, **FOLLOW** (the view follows the playhead), **zoom** (1, 2, 4, 8 or 16 bars on screen; keys `-` and `=`), **GROOVE**, **DICE ALL**, **CLEAR**, **RESCAN**, **COPY**, **PASTE**, **DUP**.
 
-**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse).
+**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 
 **Slice start**
 

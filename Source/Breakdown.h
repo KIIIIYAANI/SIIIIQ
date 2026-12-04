@@ -295,6 +295,8 @@ public:
     void defaultPads();
     std::atomic<int> padLearn { -1 };
     std::atomic<bool> padRec { false }, noteRepeat { false }, fullLevel { false }, erase { false };
+    std::atomic<int> swingGrid { 0 };     // 0 = 1/16 swing (the second 1/16 of each 1/8 is late), 1 = 1/8 swing (the "and" of each beat is late)
+    bool swungStep (long long a) const { return swingGrid.load() == 1 ? (((a % 4) + 4) % 4) == 2 : (a & 1) != 0; }
     std::atomic<float> swing { 0.62f };   // kit SWING: 0.50 = straight .. 0.75 = hard shuffle (share of each 1/8 the first 1/16 takes)
     std::atomic<bool> bands { true };   // BANDS: each row plays through its own frequency band (rowBand)
     std::atomic<int> nrRate { 2 };
