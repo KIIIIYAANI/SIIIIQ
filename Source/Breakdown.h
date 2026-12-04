@@ -271,8 +271,9 @@ public:
     std::atomic<bool> chain { false };
     // CUE: when a cued pattern takes over. 0 = at the end of the playing pattern, 1 = the next bar, 2 = 1/2 bar,
     // 3 = 1/4 (a beat), 4 = 1/8, 5 = 1/16 (on the master clock). The new pattern starts from its top
+    // 6 = NOW: on the next 1/16, and the new pattern keeps the playing one's place (step 9 goes on at step 9)
     std::atomic<int> cueQ { 0 };
-    static constexpr int numCueQ = 6;
+    static constexpr int numCueQ = 7, cueNow = 6;
     int cueQSteps (int q) const { const int b = juce::jmax (1, barSteps.load()); return q == 1 ? b : q == 2 ? juce::jmax (1, b / 2) : q == 3 ? 4 : q == 4 ? 2 : 1; }
     // per group (0 = DRUMS, 1 = MUSIC). The plain names below are group 0 (most of the app shows the kit as one)
     std::atomic<int> playG[numGroups] { { 0 }, { 0 } }, cuedG[numGroups] { { -1 }, { -1 } }, editG[numGroups] { { 0 }, { 0 } };

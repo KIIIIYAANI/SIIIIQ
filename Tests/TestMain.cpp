@@ -2252,6 +2252,8 @@ int main (int argc, char** argv)
                 pump (60);
                 tabB = findBtn (modeBtn->getParentComponent(), "B");
             }
+            float kitWas[Params::numDecks];   // a tab click turns KIT ON: put it back after
+            for (int d = 0; d < Params::numDecks; ++d) kitWas[d] = proc.apvts.getRawParameterValue (Params::d (d, "kit"))->load();
             int befores[Params::numDecks];
             for (int d = 0; d < Params::numDecks; ++d) { proc.getKit (d).selectPattern (0, false); befores[d] = 0; }
             const int before = 0;
@@ -2260,6 +2262,7 @@ int main (int argc, char** argv)
             check (modeBtn != nullptr && tabB != nullptr && deckOf >= 0 && proc.getKit (deckOf).editPat.load() == 1,
                    "card: CUES -> SEQ shows the sequence tabs; clicking B picks pattern B (mode " + juce::String ((int) (modeBtn != nullptr)) + " tab " + juce::String ((int) (tabB != nullptr)) + " deck " + juce::String (deckOf) + ", was " + juce::String (before) + ")");
             if (deckOf >= 0) proc.getKit (deckOf).selectPattern (juce::jmax (0, before), false);
+            for (int d = 0; d < Params::numDecks; ++d) setParam (proc, Params::d (d, "kit"), kitWas[d]);
             if (modeBtn != nullptr) { modeBtn->triggerClick(); pump (60); }
             // cables bend away from the mouse: nothing of the cable is left inside the ring
             if (auto* me = dynamic_cast<MeltdeckEditor*> (ed.get()))
@@ -2456,6 +2459,18 @@ int main (int argc, char** argv)
                         int maxStep = 0;
                         for (int i = 0; i < 120 && kt.uiPatG[1].load() != (ep + 2) % bd::numPats; ++i) { rms (proc, 16); maxStep = juce::jmax (maxStep, kt.uiStepG[1].load()); }
                         check (kt.uiPatG[1].load() == (ep + 2) % bd::numPats, "kit CUE END: MUSIC's cued pattern takes over at the end of the playing one (also with the track reversed)");
+                    }
+                    {
+                        // CUE NOW: the cued pattern takes over on the next 1/16 and keeps the place (it does not go back to step 1)
+                        kt.cueQ.store (bd::KitPlayer::cueNow);
+                        for (int i = 0; i < 200 && kt.uiStepG[1].load() < 4; ++i) rms (proc, 1);
+                        const int target = (kt.uiPatG[1].load() + 1) % bd::numPats;
+                        kt.selectPatternFor (1, target, true);
+                        int blocks = 0;
+                        for (; blocks < 60 && kt.uiPatG[1].load() != target; ++blocks) rms (proc, 1);
+                        const int stepAfter = kt.uiStepG[1].load();
+                        check (kt.uiPatG[1].load() == target && blocks <= 8 && stepAfter >= 3,
+                               "kit CUE NOW: the pattern takes over at once (" + juce::String (blocks) + " blocks) and keeps its place (step " + juce::String (stepAfter + 1) + ")");
                     }
                     kt.selectPattern (ep, false);
                     kt.cueQ.store (oldQ);

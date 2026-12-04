@@ -155,7 +155,7 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 | **LOOP** | The loop (track) audio on / off, with one click, as KIT ON is for the kit. LOOP VOL stays where it is. The same switch is under EQ ON on the EQ screen (**LOOP** and **KIT**). |
 | **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. **DRUMS and MUSIC cue apart**: a click acts only on the page you see, so the drums can play A while the music plays C. **Shift-click** = both pages. When the pages play different patterns, the status line says DRUMS / MUSIC for each. |
 | **CHAIN** | Play A → B → C → D, each for its count. |
-| **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. CUE END also works with **REV** on (the pattern "ends" at its top). |
+| **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. CUE END also works with **REV** on (the pattern "ends" at its top). **NOW** = at once (on the next 1/16), and the new pattern goes on from the same place in the bar, so you can switch when you want. |
 | **4 Bars** | The pattern length (1 to 32 bars). |
 | **STEPS / PADS** | Step grid or MPC-style pads. |
 | **AUDITION** | Hear a hit when you place it. |
@@ -349,7 +349,7 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 ![Compact decks with a routing cable](img/13-compact-decks.png)
 
 - Each card has **PLAY** and **STOP** on the far left, in the same column as the open deck's PLAY / STOP, so every transport is in one line down the window. Then **M**, **S**, **OPEN**, the art and tempo, the waveform, 8 pads, volume and a small screen.
-- **CUES / SEQ** (left of the pads on a card): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence. While the kit plays, it is cued and takes over at the kit's CUE length. Lit = playing, blinking = cued, dim = empty.
+- **CUES / SEQ** (left of the pads on a card): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence (KIT ON goes on if it was off). While the kit plays, it takes over at the kit's CUE timing. **Right-click a tab** to set the CUE timing: END, next BAR, 1/2, beat, 1/8, 1/16, or **NOW**. Lit = playing, blinking = cued, dim = empty.
 - **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). Cables bend away from the mouse, so you can see and use the controls under them. The DUCK tag leans toward the mouse when you come near it. **To unplug:** hold **Shift** (the cable comes back) and right-click it, or right-click the DUCK tag > Unplug.
 - Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip to unhook it.
 - Drop a track on a card to load it. Click a card to open it.

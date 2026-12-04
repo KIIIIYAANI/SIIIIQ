@@ -1798,11 +1798,12 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         repaint();
     };
     {
-        const char* qn[] { "CUE: END", "CUE: 1 BAR", "CUE: 1/2", "CUE: 1/4", "CUE: 1/8", "CUE: 1/16" };
+        const char* qn[] { "CUE: END", "CUE: 1 BAR", "CUE: 1/2", "CUE: 1/4", "CUE: 1/8", "CUE: 1/16", "CUE: NOW" };
         for (int q = 0; q < bd::KitPlayer::numCueQ; ++q) cueCombo.addItem (qn[q], q + 1);
     }
     cueCombo.setTooltip ("CUE: when the pattern you pick (A B C D) takes over while the kit plays. END = when the playing pattern ends. "
-                         "1 BAR .. 1/16 = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock (it starts from its top)");
+                         "1 BAR .. 1/16 = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock (it starts from its top). "
+                         "NOW = at once (the next 1/16), going on from the same place in the bar");
     cueCombo.onChange = [this] { proc.getKit (deck).cueQ.store (juce::jlimit (0, bd::KitPlayer::numCueQ - 1, cueCombo.getSelectedId() - 1)); };
     toggle (chainBtn, ck::lime);
     chainBtn.setTooltip ("CHAIN: play the patterns in order (A, B, C, D), each for its repeat count. Right-click a pattern to set its count "
@@ -5014,14 +5015,10 @@ void DeckStrip::applyCardMode()
             b.setButtonText (juce::String::charToString ((juce::juce_wchar) ('A' + q)));
             b.setColour (juce::TextButton::buttonOnColourId, col);
             b.setColour (juce::TextButton::textColourOnId, ck::inkC);
-            b.setTooltip ("Sequence " + b.getButtonText() + ": click to play it. While the kit plays it is cued (it takes over at the kit's CUE length). "
-                          "Lit = playing, blinking = cued, dim = empty");
-            b.onClick = [this, q]
-            {
-                auto& kit = proc.getKit (deck);
-                kit.selectPattern (q, kit.uiStep.load() >= 0);
-                refresh();
-            };
+            b.setTooltip ("Sequence " + b.getButtonText() + ": click to play it (KIT ON if it was off). While the kit plays it takes over at the CUE timing. "
+                          "Right-click: CUE timing (END, 1 BAR .. 1/16, NOW). Lit = playing, blinking = cued, dim = empty");
+            b.onClick = [this, q] { playSequence (proc, deck, q); refresh(); };
+            b.onRight = [this, q] { showCueMenu (proc, deck, &seqTabs[q]); };
             addChildComponent (b);
         }
     }
@@ -9032,6 +9029,31 @@ void DeckStrip::syncCardMode()
     applyCardMode();
 }
 
+void ui::playSequence (MeltdeckProcessor& proc, int deck, int q)
+{
+    auto& kit = proc.getKit (deck);
+    auto* kp = proc.apvts.getParameter (Params::d (deck, "kit"));
+    const bool on = kp != nullptr && kp->getValue() > 0.5f;
+    if (! on)
+    {
+        kit.selectPattern (q, false);   // it is the pattern the kit starts with
+        if (kp != nullptr) { kp->beginChangeGesture(); kp->setValueNotifyingHost (1.f); kp->endChangeGesture(); }
+        return;
+    }
+    kit.selectPattern (q, kit.uiStep.load() >= 0);
+}
+
+void ui::showCueMenu (MeltdeckProcessor& proc, int deck, juce::Component* target)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("DECK " + juce::String (deck + 1) + "  CUE: when a sequence you pick takes over");
+    const char* qn[] { "END of the playing sequence", "Next BAR", "Next 1/2 bar", "Next beat (1/4)", "Next 1/8", "Next 1/16 (from its top)", "NOW (next 1/16, same place in the bar)" };
+    const int cur = proc.getKit (deck).cueQ.load();
+    for (int q = 0; q < bd::KitPlayer::numCueQ; ++q)
+        m.addItem (qn[q], true, cur == q, [&proc, deck, q] { proc.getKit (deck).cueQ.store (q); });
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target));
+}
+
 MiniDeck::MiniDeck (MeltdeckProcessor& p, int d, const SkinState& s)
     : proc (p), deck (d), col (deckCol[d]), art (p, d, s), scope (p.getDeck (d).scope, deckCol[d]), spec (p, d, deckCol[d])
 {
@@ -9046,8 +9068,10 @@ MiniDeck::MiniDeck (MeltdeckProcessor& p, int d, const SkinState& s)
         b.setButtonText (juce::String::charToString ((juce::juce_wchar) ('A' + q)));
         b.setColour (juce::TextButton::buttonOnColourId, col);
         b.setColour (juce::TextButton::textColourOnId, ck::inkC);
-        b.setTooltip ("Sequence " + b.getButtonText() + ": click to play it (cued at the kit's CUE length while the kit plays)");
-        b.onClick = [this, q] { auto& kit = proc.getKit (deck); kit.selectPattern (q, kit.uiStep.load() >= 0); };
+        b.setTooltip ("Sequence " + b.getButtonText() + ": click to play it (KIT ON if it was off; while the kit plays it takes over at the CUE timing). "
+                      "Right-click: CUE timing (END, 1 BAR .. 1/16, NOW)");
+        b.onClick = [this, q] { playSequence (proc, deck, q); };
+        b.onRight = [this, q] { showCueMenu (proc, deck, &seqTabs[q]); };
         addChildComponent (b);
     }
     modeBtn.setColour (juce::TextButton::buttonOnColourId, col);

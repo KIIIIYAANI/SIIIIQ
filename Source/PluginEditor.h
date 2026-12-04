@@ -862,6 +862,18 @@ private:
     bool moved = false;
 };
 
+// A sequence tab (A - D) on a deck card: click plays it; right-click picks the CUE timing
+struct SeqTab : public juce::TextButton
+{
+    std::function<void()> onRight;
+    void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (onRight) onRight(); return; } juce::TextButton::mouseDown (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) return; juce::TextButton::mouseUp (e); }
+};
+// play sequence q on a deck now (KIT ON if it was off); while the kit plays it is cued at the kit's CUE timing
+void playSequence (MeltdeckProcessor&, int deck, int q);
+// the CUE timing menu (END, 1 BAR .. 1/16, NOW) for a deck's kit
+void showCueMenu (MeltdeckProcessor&, int deck, juce::Component* target);
+
 class DeckStrip : public Plate, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
@@ -938,7 +950,7 @@ private:
     juce::OwnedArray<CuePad> pads;
     // compact card: the pad row shows the 8 HOT CUES or the kit's SEQUENCE tabs A-D (the CUES / SEQ key switches)
     juce::TextButton cardModeBtn { "CUES" };
-    juce::TextButton seqTabs[bd::numPats];
+    SeqTab seqTabs[bd::numPats];
     bool cardSeq = false;
     void applyCardMode();
 public:
@@ -1096,7 +1108,8 @@ private:
     Scope scope;
     Spectro spec;
     juce::OwnedArray<CuePad> cues;
-    juce::TextButton seqTabs[bd::numPats], modeBtn;
+    SeqTab seqTabs[bd::numPats];
+    juce::TextButton modeBtn;
     bool seqMode = false;
 };
 

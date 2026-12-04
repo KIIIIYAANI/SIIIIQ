@@ -1451,7 +1451,17 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                     // CUE length: the cued pattern takes over on the next 1 bar / 1/2 / 1/4 / 1/8 / 1/16 of the master clock
                     const long long qs = cueQSteps (q);
                     if (((a % qs) + qs) % qs == 0)
-                        if (const int c = cuedG[g].exchange (-1); c >= 0) { curPat[g] = c; playG[g].store (c); patStartAbs[g] = a; repCount[g] = 0; }
+                        if (const int c = cuedG[g].exchange (-1); c >= 0)
+                        {
+                            curPat[g] = c; playG[g].store (c); repCount[g] = 0;
+                            if (q == cueNow)
+                            {
+                                // NOW: keep the place (wrapped into the new pattern's length)
+                                const long long ps = juce::jmax (1, patSteps (c)), in = a - patStartAbs[g];
+                                patStartAbs[g] = a - (((in % ps) + ps) % ps);
+                            }
+                            else patStartAbs[g] = a;
+                        }
                 }
                 if (a < patStartAbs[g])
                 {
