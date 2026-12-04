@@ -194,6 +194,16 @@ void Knob::showTip()
 {
     auto* top = getTopLevelComponent();
     if (top == nullptr || top == this) return;
+    if (valueTipMode == 0)
+    {
+        // the status bar shows it: nothing covers the controls
+        if (tip != nullptr) tip->setVisible (false);
+        juce::String nm = popupName;
+        if (nm.isEmpty()) nm = getTooltip().upToFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (":", false, false).toUpperCase();
+        knobReadout = (nm.isNotEmpty() ? nm + "   " : juce::String()) + getTextFromValue (getValue());
+        knobReadoutUntil = juce::Time::getMillisecondCounter() + 2500;
+        return;
+    }
     if (tip == nullptr) tip = std::make_unique<ValueTip>();
     if (tip->getParentComponent() != top) top->addChildComponent (*tip);
     // one value pop-up at a time: hide the one another knob left up (they stacked on top of each other)
@@ -223,6 +233,10 @@ void Knob::mouseDown (const juce::MouseEvent& e)
     dragged = false;
     resetClick = e.mods.isAltDown();
     turning = true;
+    // the hover help goes away while a knob turns (it covered the controls next to it)
+    for (auto* c = getParentComponent(); c != nullptr; c = c->getParentComponent())
+        for (auto* ch : c->getChildren())
+            if (auto* tw = dynamic_cast<juce::TooltipWindow*> (ch)) tw->hideTip();
     showTip();
     if (tip != nullptr) tip->stayUp();
     if (resetClick) { setValue (defaultValue, juce::sendNotificationSync); return; }
@@ -1996,7 +2010,10 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
                 kn->detents.push_back (bd::susNatural); kn->majorDetent.push_back (true);   // a soft stop at "as cut"
             }
             kn->setValue (vals[k]->load(), juce::dontSendNotification);
-            kn->setPopupDisplayEnabled (true, true, nullptr);
+            {
+                const char* sn[] { "VOL", "PITCH", "ATTACK", "SUSTAIN", "LOW", "MID", "HIGH" };
+                kn->popupName = juce::String (bd::rowNames[r]) + " " + sn[k];
+            }
             auto* target = vals[k];
             kn->onValueChange = [kn, target] { target->store ((float) kn->getValue()); };
             const char* full[] { "Volume", "Pitch (semitones)", "Attack: left fades the hit in (up to 300 ms), right punches the transient (up to +12 dB)",
@@ -2043,7 +2060,10 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
                 if (k == 7) kn->textFromValueFunction = [] (double v) { return v < 0.001 ? juce::String ("OFF") : juce::String (v < 0.34 ? "1/8" : (v < 0.67 ? "1/16" : "1/32")); };
                 if (k == 8) kn->textFromValueFunction = [] (double v) { return v < 0.001 ? juce::String ("OFF") : juce::String ((int) std::round (v * 100)) + "%"; };
                 kn->setValue (fv[k]->load(), juce::dontSendNotification);
-                kn->setPopupDisplayEnabled (true, true, nullptr);
+                {
+                    const char* fn[] { "REVERB", "REV SIZE", "DELAY", "DELAY TIME", "DRIVE", "CRUSH", "FILTER", "CHOP", "GLITCH" };
+                    kn->popupName = juce::String (bd::rowNames[r]) + " " + fn[k];
+                }
                 auto* target = fv[k];
                 kn->onValueChange = [kn, target] { target->store ((float) kn->getValue()); };
                 kn->setTooltip (juce::String (bd::rowNames[r]) + " " + ftip[k] + ". Double-click resets.");
@@ -7097,6 +7117,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
 {
     setLookAndFeel (&lnf);
     lnf.skinPtr = &skin;
+    valueTipMode = juce::jlimit (0, 1, (int) proc.apvts.state.getProperty ("valueTips", 0));
    #if JucePlugin_Build_Standalone
     // the app on its own: a small audio buffer (128 samples, ~3 ms) once, so pads and keys answer fast.
     // The user can still pick another size in AUDIO settings; that choice is kept.
@@ -8318,6 +8339,10 @@ void MeltdeckEditor::showFilesMenu()
         for (int i = 0; i < 4; ++i)
             ts.addItem (tn[i], true, cur == i, [this, i] { proc.apvts.state.setProperty ("textSize", i, nullptr); updateTextBoost(); });
         m.addSubMenu ("Text size", ts);
+        juce::PopupMenu vt;
+        vt.addItem ("In the status bar (nothing covers the controls)", true, valueTipMode == 0, [this] { valueTipMode = 0; proc.apvts.state.setProperty ("valueTips", 0, nullptr); });
+        vt.addItem ("Pop-up over the knob", true, valueTipMode == 1, [this] { valueTipMode = 1; proc.apvts.state.setProperty ("valueTips", 1, nullptr); });
+        m.addSubMenu ("Knob values while turning", vt);
     }
     {
         // SAMPLE RATE: the audio device's rate. The engine, recordings, takes and drag-outs all run at it
@@ -8936,6 +8961,10 @@ void MeltdeckEditor::timerCallback()
                          + (proc.describeMappingFor (t).isNotEmpty() ? "   (now: " + proc.describeMappingFor (t) + ")" : "");
         const int ll = proc.lastLearnedTarget.load();
         if (ll != lastLearned) { lastLearned = ll; board.repaint(); }
+    }
+    else if (valueTipMode == 0 && knobReadout.isNotEmpty() && juce::Time::getMillisecondCounter() < knobReadoutUntil)
+    {
+        st = juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb6  ")) + knobReadout;   // the knob being turned, and its value
     }
     else
     {

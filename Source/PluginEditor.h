@@ -28,6 +28,12 @@ struct ClickAwayCloser : public juce::MouseListener
     std::function<void()> onAway;
 };
 
+// KNOB VALUES while a knob turns: 0 = in the status bar at the bottom (nothing pops up over the controls),
+// 1 = a small pop-up over the knob (MENU > Knob values)
+inline int valueTipMode = 0;
+inline juce::String knobReadout;          // the last knob value shown in the status bar
+inline juce::uint32 knobReadoutUntil = 0; // shown until then (ms counter)
+
 class Knob : public juce::Slider
 {
 public:
