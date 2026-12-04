@@ -1762,9 +1762,9 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
 {
     setWantsKeyboardFocus (true);
     onBtn = std::make_unique<ParamControl> (p, Params::d (d, "kit"), "Kit On", c);
-    trackBtn = std::make_unique<ParamControl> (p, Params::d (d, "kitTrack"), "Track", c);
+    trackBtn = std::make_unique<ParamControl> (p, Params::d (d, "loopAud"), "Loop", c);
     onBtn->getButton()->setTooltip ("Play the breakdown kit in place of the track (it follows this deck's play / pause)");
-    trackBtn->getButton()->setTooltip ("Keep the track playing under the kit");
+    trackBtn->getButton()->setTooltip ("LOOP: the track (loop) audio on / off, as KIT ON is for the kit. LOOP VOL stays where it is");
     for (auto* ctl : std::initializer_list<juce::Component*> { onBtn.get(), trackBtn.get(), &lenCombo, &cueCombo, &chainBtn, &stepsBtn, &padsBtn, &audBtn,
                                                              &velBtn, &hitBtn, &selBtn, &grooveBtn, &diceAllBtn, &clearBtn, &scanBtn,
                                                              &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &status, &dragAll, &dragOpts })
@@ -4914,6 +4914,9 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
         addG (msCtrls, Params::d (d, "loopFxS"), "Loop S", ck::orange);
         addG (msCtrls, Params::d (d, "kitFxM"), "Kit M", ck::orange);
         addG (msCtrls, Params::d (d, "kitFxS"), "Kit S", ck::orange);
+        // LOOP / KIT audio on / off, under EQ ON (one click, the volumes stay)
+        addG (msCtrls, Params::d (d, "loopAud"), "Loop", col)->getButton()->setTooltip ("LOOP: the loop (track) audio on / off. LOOP VOL stays where it is");
+        addG (msCtrls, Params::d (d, "kit"), "Kit", col)->getButton()->setTooltip ("KIT: the kit on / off (the same as KIT ON)");
         addG (eqCtrls, Params::d (d, "lkDuck"), "Duck", col);
         addG (eqCtrls, Params::d (d, "eqOut"), "EQ Out", col);
         addG (eqCtrls, Params::d (d, "loopVol"), "Loop Vol", col);
@@ -5476,8 +5479,12 @@ void DeckStrip::layoutScreenControls()
         {
             // FX M / S: under FX > Loop and FX > Kit
             auto ms = r.removeFromTop (26);
-            ms.removeFromLeft (w4);
             const int hw = w4 / 2;
+            {
+                auto onOff = ms.removeFromLeft (w4);   // LOOP / KIT audio on / off, under EQ ON
+                msCtrls[4]->setBounds (onOff.removeFromLeft (hw).withSizeKeepingCentre (hw - 2, 22));
+                msCtrls[5]->setBounds (onOff.withSizeKeepingCentre (hw - 2, 22));
+            }
             for (int k = 0; k < 4; ++k) msCtrls[k]->setBounds (ms.removeFromLeft (hw).withSizeKeepingCentre (hw - 2, 22));
         }
         r.removeFromTop (2);

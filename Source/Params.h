@@ -211,6 +211,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         // FX > LOOP / FX > KIT: the deck's FX rack inserts run on the loop, the kit, or both
         fl (d (i, "loopVol"), p + "Loop Volume", 0.f, 2.f, 1.f);
         fl (d (i, "kitVol"), p + "Kit Volume", 0.f, 2.f, 1.f);
+        bl (d (i, "loopAud"), p + "Loop Audio On", true);   // LOOP on / off: the loop (track) part is heard or not, LOOP VOL kept
         bl (d (i, "eqOn"), p + "Track EQ On", true);
         fl (d (i, "eqOut"), p + "Track EQ Output", -12.f, 12.f, 0.f);
         for (int b = 0; b < numEqBands; ++b)

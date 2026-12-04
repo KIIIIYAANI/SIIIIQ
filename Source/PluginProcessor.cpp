@@ -211,7 +211,7 @@ MeltdeckProcessor::MeltdeckProcessor()
         auto dp = [&] (const char* n) { return apvts.getRawParameterValue (Params::d (i, n)); };
         pKit[i] = dp ("kit"); pKitLen[i] = dp ("kitLen"); pKitTrack[i] = dp ("kitTrack"); pRoute[i] = dp ("route");
         pGainD[i] = dp ("gain"); pTrimD[i] = dp ("trim"); pPanD[i] = dp ("pan");
-        pLoopVol[i] = dp ("loopVol"); pKitVol[i] = dp ("kitVol"); pLoopFx[i] = dp ("loopFx"); pKitFx[i] = dp ("kitFx");
+        pLoopVol[i] = dp ("loopVol"); pLoopAud[i] = dp ("loopAud"); pKitVol[i] = dp ("kitVol"); pLoopFx[i] = dp ("loopFx"); pKitFx[i] = dp ("kitFx");
         pLoopFxM[i] = dp ("loopFxM"); pLoopFxS[i] = dp ("loopFxS"); pKitFxM[i] = dp ("kitFxM"); pKitFxS[i] = dp ("kitFxS");
         pEq[i][0] = dp ("eqOn"); pEq[i][1] = dp ("eqOut");
         for (int b = 0; b < Params::numEqBands; ++b)
@@ -701,8 +701,9 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         auto& dk = *decks[(size_t) i];
         dk.render (db, n, ctx);
         {
-            // LOOP VOL (smoothed): the loop's own level. The kit is added after this, with KIT VOL
-            const float target = pLoopVol[i]->load();
+            // LOOP VOL (smoothed): the loop's own level. The kit is added after this, with KIT VOL.
+            // LOOP off (loopAud): the loop part is silent (a 10 ms fade, no click); LOOP VOL stays where it is
+            const float target = pLoopAud[i]->load() > 0.5f ? pLoopVol[i]->load() : 0.f;
             float gsm = loopGainSm[i];
             const float a = (float) (1.0 - std::exp (-1.0 / (0.01 * sr)));
             float* L0 = db.getWritePointer (0); float* R0 = db.getWritePointer (1);

@@ -152,7 +152,7 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 | Control | What it does |
 |---|---|
 | **KIT ON** | Play the kit with the track. |
-| **TRACK** | Hear the track under the kit. |
+| **LOOP** | The loop (track) audio on / off, with one click, as KIT ON is for the kit. LOOP VOL stays where it is. The same switch is under EQ ON on the EQ screen (**LOOP** and **KIT**). |
 | **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. **DRUMS and MUSIC cue apart**: a click acts only on the page you see, so the drums can play A while the music plays C. **Shift-click** = both pages. When the pages play different patterns, the status line says DRUMS / MUSIC for each. |
 | **CHAIN** | Play A → B → C → D, each for its count. |
 | **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. CUE END also works with **REV** on (the pattern "ends" at its top). |

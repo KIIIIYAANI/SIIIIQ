@@ -2852,6 +2852,25 @@ int main (int argc, char** argv)
         k0.lenIdx[0].store (li);
         check (k0.barSteps.load() == 16, "back to 4/4: 16 steps a bar");
     }
+    {
+        // LOOP on / off (last, so its time does not move the timing tests): one click silences the loop, LOOP VOL stays
+        // (measured on deck 1's own level: the master may still carry other tails here)
+        setParam (proc, Params::d (0, "kit"), 0.f);
+        setParam (proc, Params::d (0, "loopVol"), 1.f);
+        if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+        auto level = [&] { rms (proc, 20); float m = 0.f; for (int b = 0; b < 100; ++b) { rms (proc, 1); m = juce::jmax (m, proc.getDeck (0).uiPeak.load()); } return m; };
+        const float on = level();
+        setParam (proc, Params::d (0, "loopAud"), 0.f);
+        const float off = level();
+        setParam (proc, Params::d (0, "loopAud"), 1.f);
+        const float back = level();
+        setParam (proc, Params::d (0, "loopVol"), 0.f);   // what is left with the loop at 0 (decks routed in, effect tails)
+        const float zero = level();
+        setParam (proc, Params::d (0, "loopVol"), 1.f);
+        check (on > 0.01f && off < on * 0.5f && off <= zero * 1.3f + 0.01f && std::abs (back - on) < on * 0.25f,
+               "LOOP off silences the loop (peak " + juce::String (off, 4) + ", the same as LOOP VOL 0: " + juce::String (zero, 4) + "; on "
+               + juce::String (on, 4) + "), on brings it back (" + juce::String (back, 4) + ")");
+    }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;
 }
