@@ -340,7 +340,7 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 
 - the kit's whole waveform (peaks up, troughs down) along a red laser line, with a bright streak that crosses once a beat;
 - colour = energy (red = bass, green = mids, blue = highs);
-- **dither**: the kit fades in through a pixel dither when it comes in after silence or when its pattern starts again; the track waveform dithers in when the loop starts over. The part that is ducked is covered in dither, as dense as the duck is deep.
+- **dither**: the kit fades in through a pixel dither when it comes in after silence or when its pattern starts again; the track waveform dithers in when the loop starts over (only with LOOP ON; with it off, the waveform stays in view). The part that is ducked is covered in dither, as dense as the duck is deep.
 
 ---
 

@@ -630,12 +630,14 @@ void Waveform::paint (juce::Graphics& g)
         const double ls = d.uiLoopStart.load(), ll = d.uiLoopLen.load();
         const double sp = d.startPoint.load() >= 0.0 ? d.startPoint.load() : d.gridAnchor.load();
         const bool loopOn = proc.apvts.getRawParameterValue (Params::d (deck, "loop"))->load() > 0.5f && ll > 0.0;
-        if (lastPos >= 0.0 && pos < lastPos - 0.02 * ssr
-            && ((loopOn && std::abs (pos - ls) < 0.08 * ssr) || std::abs (pos - sp) < 0.08 * ssr || pos < 0.08 * ssr))
+        // only with LOOP ON: without it the track waveform stays in view (no dither when it jumps back to START)
+        if (loopOn && lastPos >= 0.0 && pos < lastPos - 0.02 * ssr
+            && (std::abs (pos - ls) < 0.08 * ssr || std::abs (pos - sp) < 0.08 * ssr || pos < 0.08 * ssr))
         {
             enterMs[1] = juce::Time::getMillisecondCounterHiRes();
-            fadeMs = loopOn ? juce::jlimit (60.0, 700.0, 500.0 * ll / ssr) : 700.0;   // short loops: a short fade
+            fadeMs = juce::jlimit (60.0, 700.0, 500.0 * ll / ssr);   // short loops: a short fade
         }
+        if (! loopOn) enterMs[1] = -1.0e9;   // a fade in progress ends at once when LOOP ON goes off
         lastPos = pos;
         const int st = proc.getKit (deck).uiStep.load();
         if (st == 0 && lastKitStep > 0) enterMs[0] = juce::Time::getMillisecondCounterHiRes();
