@@ -91,7 +91,12 @@ struct Hit
     double start = 0.0, len = 0.0;   // source samples
     float level = 0.f, hz = 0.f;
     juce::String name;
-    double cutStart = -1.0;          // SLICE START edit: where the analysis cut it (-1 = not moved); the end stays put
+    double cutStart = -1.0;          // SLICE EDIT: where the analysis cut it (-1 = not moved)
+    double cutLen = -1.0;            // SLICE EDIT: the length the analysis gave it (-1 = not changed)
+    // SLICE EDIT band: the frequencies this slice plays, centre Hz +/- radius octaves (bandC 0 = the rank's band)
+    float bandC = 0.f, bandW = 1.f;
+    bool edited() const { return cutStart >= 0.0 || cutLen >= 0.0 || bandC > 0.f; }
+    RowBand ownBand() const { if (bandC <= 0.f) return { -1.f, -1.f }; const float k = std::pow (2.f, juce::jmax (0.05f, bandW)); return { juce::jmax (10.f, bandC / k), juce::jmin (20000.f, bandC * k) }; }
 };
 
 struct KitData
@@ -168,7 +173,8 @@ struct RowEngine
     int next = 0;
     Biquad eq[3], bandHp[2], bandLp[2];        // the row's band (rowBand), before the EQ, when bandOn
     double bandRate = 0.0;
-    int bandRng = 0;   // the BAND RANGE the band filters are set for
+    float bandKeyHp = -2.f, bandKeyLp = -2.f;   // the band the band filters are set for
+    float hitHp = -1.f, hitLp = -1.f;           // the band of the slice played last (-1 = the rank's band)
     bool bandOn = true;
     float transEnv = 0.f;                      // MID BASS / BASSLINE: the attack of each hit skips the low-pass (keeps the pluck)
     // row FX

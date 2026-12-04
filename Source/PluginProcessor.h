@@ -174,6 +174,9 @@ public:
     // SLICE START: move where a slice starts (its end stays). Message thread: the kit is copied, changed and swapped in.
     // Kept with the session (re-applied after the track is broken down again). pos -1 = back to the cut.
     bool setSliceStart (int deck, int row, int hit, double pos);
+    // SLICE EDIT: start and length (source samples; < 0 = as cut) and the slice's own band (centre Hz, 0 = the rank's band;
+    // radius in octaves each side). Kept with the session
+    bool setSliceEdit (int deck, int row, int hit, double start, double len, float bandC, float bandW);
     juce::String sliceEditsKey (int deck) const { return "sliceEdits" + juce::String (deck); }
     void applySliceEdits (int deck, bd::KitData& k) const;   // from the session, onto a fresh breakdown
 

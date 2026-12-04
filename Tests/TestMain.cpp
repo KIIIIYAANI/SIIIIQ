@@ -1939,6 +1939,46 @@ int main (int argc, char** argv)
                 spng.deleteFile();
                 if (auto os = spng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img, *os); }
                 proc.setSliceStart (0, r0, 0, -1.0);
+                // SLICE EDIT: length and a band of its own; the session keeps them; the window's wheels drive them
+                {
+                    const double sr = kb->src->sampleRate;
+                    auto rms = [&] (float hpAt)
+                    {
+                        juce::AudioBuffer<float> x;
+                        if (! bd::renderSlice (*kit.getKitForGui(), r0, 0, false, x)) return -1.f;
+                        juce::IIRFilter hp; hp.setCoefficients (juce::IIRCoefficients::makeHighPass (sr, hpAt));
+                        hp.processSamples (x.getWritePointer (0), x.getNumSamples());
+                        return x.getRMSLevel (0, 0, x.getNumSamples());
+                    };
+                    const float hiOpen = rms (3000.f);
+                    check (proc.setSliceEdit (0, r0, 0, h0.start, 0.05 * sr, 200.f, 0.5f), "slice edit: length and band set");
+                    auto k4 = kit.getKitForGui();
+                    const auto& h4 = k4->rows[r0][0];
+                    const float hiBand = rms (3000.f);
+                    check (std::abs (h4.len - 0.05 * sr) < 2.0 && std::abs (h4.bandC - 200.f) < 0.1f && h4.edited() && h4.ownBand().lp < 300.f
+                               && hiBand < hiOpen * 0.5f,
+                           "slice edit: 50 ms long, its own band 141-283 Hz cuts the highs (" + juce::String (hiOpen, 4) + " -> " + juce::String (hiBand, 4) + ")");
+                    bd::KitData fresh2 = *kb;
+                    proc.applySliceEdits (0, fresh2);
+                    check (std::abs (fresh2.rows[r0][0].len - h4.len) < 1.0 && std::abs (fresh2.rows[r0][0].bandC - 200.f) < 0.1f, "slice edit comes back with the session");
+                    ui::SliceStartPanel se (proc, 0, r0, 0, juce::Colours::orange, nullptr);
+                    se.resized();
+                    se.lengthKnob().setValue (120.0, juce::sendNotificationSync);
+                    se.centreKnob().setValue (1000.0, juce::sendNotificationSync);
+                    auto k5 = kit.getKitForGui();
+                    check (std::abs (k5->rows[r0][0].len / sr * 1000.0 - 120.0) < 1.0 && std::abs (k5->rows[r0][0].bandC - 1000.f) < 1.f
+                               && se.centreKnob().getValueFromText ("1.2k") > 1199.0,
+                           "slice edit window: LENGTH and CENTRE wheels change the slice; \"1.2k\" types as 1200 Hz");
+                    auto img2 = se.createComponentSnapshot (se.getLocalBounds(), true, 2.f);
+                    juce::File epng (png.getSiblingFile ("slice_edit.png"));
+                    epng.deleteFile();
+                    if (auto os = epng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img2, *os); }
+                    proc.setSliceEdit (0, r0, 0, -1.0, -1.0, 0.f, 1.f);
+                    auto k6 = kit.getKitForGui();
+                    check (std::abs (k6->rows[r0][0].len - h0.len) < 1.0 && ! k6->rows[r0][0].edited()
+                               && proc.apvts.state.getProperty (proc.sliceEditsKey (0)).toString().isEmpty(), "slice edit: all back to the cut");
+                    kb = k6;
+                }
             }
             {
                 // BANK BROWSER (in a scratch bank folder): saved slices and favourites are listed, a click plays the preview

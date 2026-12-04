@@ -177,14 +177,20 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 
 **Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 
-**Slice start**
+**Slice edit**
 
-Right-click a rank name or its slice name and pick **Move the start of ...**. A panel shows the sound around the slice.
+Right-click a rank name or its slice name and pick **Edit slice ... (start, length, frequencies)**. A window opens.
 
-- Drag the lit line to move where the slice starts. The end of the slice stays where it is. The dim dashed line is where the analysis cut it.
-- **< 10ms**, **< 1ms**, **1ms >**, **10ms >**: small moves. **SNAP TO HIT**: to the nearest attack in the track. **HEAR**: play the slice. **BACK TO CUT**: undo the move.
-- The mouse wheel zooms in and out. The top right shows how far the start is from the cut.
-- The moved start is saved with the session, and it is used everywhere: the steps, the pads and the slice bank.
+- **The strip at the top** shows the whole track through the slice's band. This is everything on those frequencies, from start to end. The lime mark is the slice. The light box is the part that the big view shows. Click the strip to look at that part.
+- **The big view** shows the sound through the band. The lit part is the slice. Drag the green line (START) or the orange line (END). The dim dashed lines are where the analysis cut it.
+- **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel over the view zooms too.
+- **CENTRE**: the middle of the frequencies that the slice plays (like a wavetable position). Type "1.2k" for 1200 Hz.
+- **RADIUS**: how far above and below the centre the slice reaches, in octaves. Wider = more of the sound.
+- **LENGTH**: how long the slice is. The start stays.
+- **< 10ms**, **< 1ms**, **1ms >**, **10ms >**: small moves of the start (the end stays). **SNAP TO HIT**: the start goes to the nearest attack. **HEAR**: play the slice. **BACK TO CUT**: the start and the length go back to the cut (the band stays). **RANK BAND**: the slice plays through its rank's band again.
+- The top line shows the band (ITS OWN or RANK BAND), how far the start is from the cut, and the length.
+- A band of its own works also with BANDS off. The edits are saved with the session and used everywhere: the steps, the pads, the drag-outs and the slice bank.
+- New breakdowns cut tonal slices so they do not overlap: each slice ends at the next one.
 
 **Slice bank**
 

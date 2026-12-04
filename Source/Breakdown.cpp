@@ -45,8 +45,9 @@ bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioB
     out.setSize (2, n);
     for (int c = 0; c < 2; ++c) out.copyFrom (c, 0, src, juce::jmin (c, src.getNumChannels() - 1), s0, n);
     const double fs = kit.src->sampleRate;
-    const auto b = bandFor (row, range);
-    if (bands && (b.hp > 0.f || b.lp > 0.f))
+    const auto own = h.ownBand();
+    const auto b = own.hp > 0.f ? own : bandFor (row, range);
+    if ((bands || own.hp > 0.f) && (b.hp > 0.f || b.lp > 0.f))
     {
         Biquad hp[2], lp[2];
         for (auto& f : hp) f.set (4, fs, juce::jmax (10.0, (double) b.hp), 0.707, 0.0);
@@ -529,7 +530,8 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
             const auto& x = c[(size_t) i];
             auto it = std::upper_bound (starts.begin(), starts.end(), x.start + 1.0);
             const double nxt = it == starts.end() ? (double) s->length() : *it;
-            Hit h; h.start = x.start; h.len = juce::jmax ((double) minSec * sr, juce::jmin ((double) maxSec * sr, nxt - x.start)); h.level = x.level; h.hz = x.hz;
+            // ends where the next note starts (no overlap); the minimum only applies when the next note is further away
+            Hit h; h.start = x.start; h.len = juce::jmax (0.03 * sr, juce::jmin ((double) maxSec * sr, juce::jmax (juce::jmin ((double) minSec * sr, nxt - x.start), nxt - x.start))); h.level = x.level; h.hz = x.hz;
             h.name = byPitch ? prefix + noteName (x.hz) : prefix + juce::String ((int) kit->rows[row].size() + 1);
             kit->rows[row].push_back (h);
         }
@@ -748,6 +750,7 @@ void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, d
     auto& nv = v[next];
     next ^= 1;
     transEnv = 1.f;
+    { const auto ob = h.ownBand(); hitHp = ob.hp; hitLp = ob.lp; }   // a slice with its own band (SLICE EDIT) plays through it
     nv.active = true; nv.pos = h.start; nv.speed = speed; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
     const double natural = h.len / juce::jmax (1.0e-6, speed);   // the slice as cut, in output samples
     nv.end = h.start + h.len;
@@ -856,15 +859,16 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
     // the row's band: 24 dB/oct high-pass and / or low-pass (BANDS on)
     {
         const int rng = rs.bandRange.load();
-        const auto bd = bandFor (row, rng);
-        if (bandOn && (bd.hp > 0.f || bd.lp > 0.f))
+        const bool own = hitHp > 0.f;   // the slice's own band (SLICE EDIT) wins over the rank's, also with BANDS off
+        const auto bd = own ? RowBand { hitHp, hitLp } : bandFor (row, rng);
+        if ((bandOn || own) && (bd.hp > 0.f || bd.lp > 0.f))
         {
-            if (bandRate != outRate || bandRng != rng)
+            if (bandRate != outRate || bandKeyHp != bd.hp || bandKeyLp != bd.lp)
             {
                 const double nyq = outRate * 0.45;
                 for (auto& f : bandHp) { f.set (4, outRate, juce::jmax (10.0, (double) bd.hp), 0.707, 0.0); f.reset(); }
                 for (auto& f : bandLp) { f.set (3, outRate, juce::jmin (nyq, (double) (bd.lp > 0.f ? bd.lp : 20000.f)), 0.707, 0.0); f.reset(); }
-                bandRate = outRate; bandRng = rng;
+                bandRate = outRate; bandKeyHp = bd.hp; bandKeyLp = bd.lp;
             }
             // MID BASS and BASSLINE keep their transients: for ~30 ms after each hit the sound skips the low-pass,
             // then it eases into the band (the low-pass alone made them sound muffled)

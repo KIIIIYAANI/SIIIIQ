@@ -314,30 +314,50 @@ private:
 
 // SLICE START: a close view of one slice's sound. Drag the lit line (or use the nudge keys) to move where the slice
 // starts; its end stays. The dim line is where the analysis cut it. Mouse wheel zooms.
-class SliceStartPanel : public juce::Component
+class SliceStartPanel : public juce::Component, private juce::Timer
 {
 public:
+    // SLICE EDIT: start, end (length) and the slice's own band. The view shows the source through that band (what sits on
+    // those frequencies), the overview above it the whole track. Wheels: ZOOM, CENTRE (Hz), RADIUS (octaves), LENGTH
     SliceStartPanel (MeltdeckProcessor&, int deck, int row, int hit, juce::Colour, std::function<void()> hear);
+    ~SliceStartPanel() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    // (tests)
+    Knob& centreKnob() { return centreK; }
+    Knob& radiusKnob() { return radiusK; }
+    Knob& lengthKnob() { return lenK; }
+    int filteredFor() const { return (int) filtKeyHp; }
 private:
     const bd::Hit* hitNow() const;
-    juce::Rectangle<float> view() const { return { 10.f, 30.f, (float) getWidth() - 20.f, 120.f }; }
+    juce::Rectangle<float> overview() const { return { 10.f, 28.f, (float) getWidth() - 20.f, 34.f }; }
+    juce::Rectangle<float> view() const { return { 10.f, 68.f, (float) getWidth() - 20.f, 150.f }; }
     double xToPos (float x) const;
     float posToX (double p) const;
-    void moveTo (double pos, bool hearIt);
+    void apply (double start, double len, bool hearIt);   // start / length (source samples)
+    void applyBand();
     void centre();
+    void syncKnobs();
+    void timerCallback() override;   // the filtered view, a moment after the band changes
+    void refilter();
+    bd::RowBand shownBand() const;
     MeltdeckProcessor& proc;
     int deck, row, hit;
     juce::Colour col;
     std::function<void()> hear;
     double v0 = 0.0, vLen = 1.0;   // the view (source samples)
-    bool dragging = false;
-    juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" }, resetBtn { "BACK TO CUT" };
+    int dragging = 0;              // 1 = start, 2 = end
+    bool syncing = false;
+    std::vector<float> filt;       // the source (mono) through the band shown
+    std::vector<float> ovLo, ovHi; // the overview: min / max of filt per column
+    float filtKeyHp = -9.f, filtKeyLp = -9.f;
+    Knob zoomK, centreK, radiusK, lenK;
+    juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" },
+                     resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" };
 };
 
 // SLICE BANK BROWSER: every slice you saved, by category and song. Click = hear it (your speakers only), the star =

@@ -2159,26 +2159,45 @@ juce::File MeltdeckProcessor::renderKitToFile (int deck, int rowMask, const juce
 
 bool MeltdeckProcessor::setSliceStart (int deck, int row, int hit, double pos)
 {
+    // the start moves, the end stays put (pos < 0 = back to the cut, length too)
+    auto k = kits[(size_t) deck].getKitForGui();
+    if (k == nullptr || row < 0 || row >= bd::numRows || hit < 0 || hit >= (int) k->rows[row].size()) return false;
+    const auto& h = k->rows[row][(size_t) hit];
+    if (pos < 0.0) return setSliceEdit (deck, row, hit, -1.0, -1.0, h.bandC, h.bandW);
+    const double end = h.start + h.len;
+    return setSliceEdit (deck, row, hit, pos, end - juce::jmin (pos, end - 0.005 * k->src->sampleRate), h.bandC, h.bandW);
+}
+
+bool MeltdeckProcessor::setSliceEdit (int deck, int row, int hit, double start, double len, float bandC, float bandW)
+{
     auto& kp = kits[(size_t) deck];
     auto k = kp.getKitForGui();
     if (k == nullptr || row < 0 || row >= bd::numRows || hit < 0 || hit >= (int) k->rows[row].size()) return false;
     auto nk = std::make_shared<bd::KitData> (*k);   // the audio keeps the old one until the swap
     auto& h = nk->rows[row][(size_t) hit];
-    const double end = h.start + h.len;
-    const double cut = h.cutStart >= 0.0 ? h.cutStart : h.start;
-    const double minLen = 0.005 * nk->src->sampleRate;
-    if (pos < 0.0) pos = cut;
-    pos = juce::jlimit (0.0, juce::jmax (0.0, end - minLen), pos);
-    h.len = end - pos;
-    h.start = pos;
-    h.cutStart = std::abs (pos - cut) < 0.5 ? -1.0 : cut;
+    const double sr = nk->src->sampleRate, srcLen = (double) nk->bufferFor (row).getNumSamples();
+    const double cut = h.cutStart >= 0.0 ? h.cutStart : h.start, cutLen = h.cutLen >= 0.0 ? h.cutLen : h.len;
+    if (start < 0.0) start = cut;
+    if (len <= 0.0) len = cutLen;
+    const double minLen = 0.005 * sr;
+    start = juce::jlimit (0.0, juce::jmax (0.0, srcLen - minLen), start);
+    len = juce::jlimit (minLen, juce::jmax (minLen, srcLen - start), len);
+    h.start = start; h.len = len;
+    h.cutStart = std::abs (start - cut) < 0.5 ? -1.0 : cut;
+    h.cutLen = std::abs (len - cutLen) < 0.5 ? -1.0 : cutLen;
+    h.bandC = bandC > 0.f ? juce::jlimit (20.f, 18000.f, bandC) : 0.f;
+    h.bandW = juce::jlimit (0.05f, 6.f, bandW);
     kp.setKit (nk, true);
-    // the session keeps it: "row:hit:cut:start" items for this file
+    // the session keeps it: "row:hit:cut:start:len:cutLen:bandC:bandW" items for this file
     juce::StringArray items;
     for (int r = 0; r < bd::numRows; ++r)
         for (int i = 0; i < (int) nk->rows[r].size(); ++i)
-            if (const auto& x = nk->rows[r][(size_t) i]; x.cutStart >= 0.0)
-                items.add (juce::String (r) + ":" + juce::String (i) + ":" + juce::String (x.cutStart, 1) + ":" + juce::String (x.start, 1));
+            if (const auto& x = nk->rows[r][(size_t) i]; x.edited())
+            {
+                const double c0 = x.cutStart >= 0.0 ? x.cutStart : x.start;
+                items.add (juce::String (r) + ":" + juce::String (i) + ":" + juce::String (c0, 1) + ":" + juce::String (x.start, 1) + ":" + juce::String (x.len, 1)
+                           + ":" + juce::String (x.cutLen, 1) + ":" + juce::String (x.bandC, 1) + ":" + juce::String (x.bandW, 3));
+            }
     apvts.state.setProperty (sliceEditsKey (deck), items.isEmpty() ? juce::String() : nk->src->file.getFullPathName() + "|" + items.joinIntoString (";"), nullptr);
     return true;
 }
@@ -2195,8 +2214,20 @@ void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
         if (r < 0 || r >= bd::numRows || i < 0 || i >= (int) k.rows[r].size()) continue;
         auto& h = k.rows[r][(size_t) i];
         if (std::abs (h.start - f[2].getDoubleValue()) > 1.0) continue;   // a different breakdown (RESCAN, new grid): skip it
-        const double end = h.start + h.len, pos = juce::jlimit (0.0, end - 16.0, f[3].getDoubleValue());
-        h.cutStart = h.start; h.len = end - pos; h.start = pos;
+        const double cut = h.start, cutLen = h.len, end = h.start + h.len;
+        if (f.size() >= 8)
+        {
+            const double st = juce::jmax (0.0, f[3].getDoubleValue()), ln = juce::jmax (16.0, f[4].getDoubleValue());
+            h.start = st; h.len = ln;
+            h.cutStart = std::abs (st - cut) < 0.5 ? -1.0 : cut;
+            h.cutLen = std::abs (ln - cutLen) < 0.5 ? -1.0 : cutLen;
+            h.bandC = (float) f[6].getDoubleValue(); h.bandW = (float) juce::jlimit (0.05, 6.0, f[7].getDoubleValue());
+        }
+        else
+        {
+            const double pos = juce::jlimit (0.0, end - 16.0, f[3].getDoubleValue());   // (older sessions: the start only)
+            h.cutStart = cut; h.len = end - pos; h.start = pos;
+        }
     }
 }
 
