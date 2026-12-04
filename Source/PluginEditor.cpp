@@ -2024,7 +2024,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     bandsBtn.setColour (juce::TextButton::textColourOnId, ink);
     bandsBtn.setToggleState (proc.getKit (d).bands.load(), juce::dontSendNotification);
     bandsBtn.setTooltip ("BANDS: each row plays only its own frequency band (SUB under 80 Hz, MID BASS 80-300 Hz, HAT over 5 kHz ...). "
-                         "Off: every slice plays full range.");
+                         "Off: every slice plays full range. Right-click a rank name > BAND RANGE to make one rank's band wider (clearer) or tighter.");
     bandsBtn.onClick = [this] { proc.getKit (deck).bands.store (bandsBtn.getToggleState()); };
     toneBtn.onClick = [this] { setBank (false); };
     fxBtn.onClick = [this] { setBank (true); };
@@ -2971,6 +2971,27 @@ void KitPage::sliceMenu (int r)
     juce::PopupMenu m;
     m.addItem (8, "Move the start of " + hitNm + "...");
     m.addSeparator();
+    {
+        // BAND RANGE: how wide this rank's band plays (wider = more of its tone and clarity, less of a thin layer)
+        auto hzTxt = [] (bd::RowBand b)
+        {
+            auto f = [] (float hz) { return hz >= 1000.f ? juce::String (hz / 1000.f, 1) + "k" : juce::String (juce::roundToInt (hz)); };
+            if (b.hp <= 0.f && b.lp <= 0.f) return juce::String ("all");
+            if (b.hp <= 0.f) return "under " + f (b.lp) + " Hz";
+            if (b.lp <= 0.f) return "over " + f (b.hp) + " Hz";
+            return f (b.hp) + "-" + f (b.lp) + " Hz";
+        };
+        const int cur = kit.rs[r].bandRange.load();
+        m.addSectionHeader ("BAND RANGE  " + bd::rowTitle (r) + ": " + hzTxt (bd::bandFor (r, cur)) + (kit.bands.load() ? "" : "  (BANDS is off)"));
+        juce::PopupMenu all;
+        for (int rg = bd::bandRangeMin; rg <= bd::bandRangeMax; ++rg)
+        {
+            m.addItem (100 + rg - bd::bandRangeMin, juce::String (bd::bandRangeName (rg)) + "   " + hzTxt (bd::bandFor (r, rg)), true, cur == rg);
+            all.addItem (200 + rg - bd::bandRangeMin, bd::bandRangeName (rg));
+        }
+        m.addSubMenu ("Every rank of this deck", all);
+        m.addSeparator();
+    }
     m.addSectionHeader ("SLICE BANK  " + bd::rowTitle (r) + " / " + proc.bankSongName (deck));
     m.addItem (1, inBank ? "Save " + hitNm + " to the bank again" : "Save " + hitNm + " to the bank");
     m.addItem (2, isFav ? "Remove " + hitNm + " from favourites" : "Save " + hitNm + " as a favourite");
@@ -2990,6 +3011,22 @@ void KitPage::sliceMenu (int r)
                          auto& pr = safe->proc;
                          const int d = safe->deck;
                          auto say = [&] (const juce::String& t) { safe->note = t; safe->noteUntil = juce::Time::getMillisecondCounter() + 4000; };
+                         if (res >= 100 && res < 100 + bd::bandRangeMax - bd::bandRangeMin + 1)
+                         {
+                             const int rg = res - 100 + bd::bandRangeMin;
+                             pr.getKit (d).rs[r].bandRange.store (rg);
+                             say (bd::rowTitle (r) + " band: " + bd::bandRangeName (rg));
+                             safe->repaint();
+                             return;
+                         }
+                         if (res >= 200 && res < 200 + bd::bandRangeMax - bd::bandRangeMin + 1)
+                         {
+                             const int rg = res - 200 + bd::bandRangeMin;
+                             for (auto& q : pr.getKit (d).rs) q.bandRange.store (rg);
+                             say (juce::String ("Every rank's band: ") + bd::bandRangeName (rg));
+                             safe->repaint();
+                             return;
+                         }
                          if (res == 9)
                          {
                              if (auto* ed = safe->findParentComponentOfClass<MeltdeckEditor>()) ed->showBankBrowser();
@@ -4387,10 +4424,22 @@ void EqScreen::paint (juce::Graphics& g)
     modeTabs();
 
     // CRT: scanlines and vignette, as on the other screens
-    g.setColour (juce::Colours::black.withAlpha (0.14f));
-    for (float y = f.getY(); y < f.getBottom(); y += 3.f) g.fillRect (f.getX(), y, f.getWidth(), 1.f);
-    juce::ColourGradient vg (juce::Colours::transparentBlack, f.getCentreX(), f.getCentreY(), juce::Colours::black.withAlpha (0.4f), f.getX(), f.getY(), true);
-    g.setGradientFill (vg); g.fillRect (f);
+    // made once per size into a picture at the screen's pixel scale (the radial shading cost a lot on every frame)
+    const float ps = juce::jmax (1.f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    const int iw = juce::roundToInt (f.getWidth() * ps), ih = juce::roundToInt (f.getHeight() * ps);
+    if (iw <= 0 || ih <= 0) return;
+    if (! crtImg.isValid() || crtImg.getWidth() != iw || crtImg.getHeight() != ih)
+    {
+        crtImg = juce::Image (juce::Image::ARGB, iw, ih, true);
+        juce::Graphics ig (crtImg);
+        ig.addTransform (juce::AffineTransform::scale (ps));
+        const auto lf = f.withZeroOrigin();
+        ig.setColour (juce::Colours::black.withAlpha (0.14f));
+        for (float y = 0.f; y < lf.getBottom(); y += 3.f) ig.fillRect (0.f, y, lf.getWidth(), 1.f);
+        juce::ColourGradient vg (juce::Colours::transparentBlack, lf.getCentreX(), lf.getCentreY(), juce::Colours::black.withAlpha (0.4f), 0.f, 0.f, true);
+        ig.setGradientFill (vg); ig.fillRect (lf);
+    }
+    g.drawImageTransformed (crtImg, juce::AffineTransform::scale (1.f / ps).translated (f.getX(), f.getY()));
 }
 
 void EqScreen::mouseMove (const juce::MouseEvent& e)
@@ -9302,12 +9351,15 @@ void Spectro::tick()
         // a new loop length: start a clean picture
         lastLoop = lb; lastX = -1;
         juce::Graphics g (img); g.fillAll (lut[0]);
+        repaint();
     }
+    const bool wasLive = live;
     live = proc.getDeck (deck).uiPlaying.load();
     const double beat = proc.uiBeat.load();
     const double ph = std::fmod (std::fmod (beat, lb) + lb, lb) / lb;
     const int x = juce::jlimit (0, W - 1, (int) (ph * W));
-    if (! live) { lastX = -1; repaint(); return; }
+    if (! live) { if (wasLive) repaint(); lastX = -1; return; }   // stopped: one repaint (dimmed), then no work
+    if (! wasLive) repaint();
     // the newest N samples of the deck's sound
     auto& sb = proc.getDeck (deck).scope;
     const int w = sb.write.load();
@@ -9332,12 +9384,18 @@ void Spectro::tick()
         for (int y = 0; y < H; ++y) img.setPixelAt (cx, y, lut[(int) (colv[y] * 255.f)]);
         ++columnsDrawn;
     };
-    if (lastX < 0) paintCol (x);
-    else if (x >= lastX) { for (int cx = lastX + 1; cx <= x; ++cx) paintCol (cx); }
-    else if (lastX - x > W / 2) { for (int cx = lastX + 1; cx < W; ++cx) paintCol (cx); for (int cx = 0; cx <= x; ++cx) paintCol (cx); }
-    else paintCol (x);   // the clock stepped back a little (a seek): just this column
+    // repaint only the columns that changed, and the old and new sweep line (not the whole scaled picture)
+    auto dirty = [this] (int c0, int c1)
+    {
+        const float k = (float) getWidth() / W;
+        const int x0 = (int) std::floor (c0 * k) - 3, x1 = (int) std::ceil ((c1 + 1) * k) + 3;
+        repaint (x0, 0, x1 - x0, getHeight());
+    };
+    if (lastX < 0) { paintCol (x); dirty (x, x); }
+    else if (x >= lastX) { for (int cx = lastX + 1; cx <= x; ++cx) paintCol (cx); dirty (lastX, x); }
+    else if (lastX - x > W / 2) { for (int cx = lastX + 1; cx < W; ++cx) paintCol (cx); for (int cx = 0; cx <= x; ++cx) paintCol (cx); dirty (lastX, W - 1); dirty (0, x); }
+    else { paintCol (x); dirty (x, lastX); }   // the clock stepped back a little (a seek): just this column
     lastX = x;
-    repaint();
 }
 
 void Spectro::paint (juce::Graphics& g)

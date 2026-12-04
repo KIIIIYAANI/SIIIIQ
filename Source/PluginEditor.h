@@ -782,6 +782,7 @@ public:
     std::function<void()> onModeChange;
     void resized() override;
 private:
+    juce::Image crtImg;   // the CRT scanlines + vignette, made once per size
     void timerCallback() override;
     juce::RangedAudioParameter* prm (const char* id) const;
     float val (const char* id) const;

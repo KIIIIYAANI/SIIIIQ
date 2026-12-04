@@ -34,7 +34,7 @@ juce::String rowTitle (int row)
     return o;
 }
 
-bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out)
+bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out, int range)
 {
     if (row < 0 || row >= numRows || hit < 0 || hit >= (int) kit.rows[row].size() || kit.src == nullptr) return false;
     const auto& h = kit.rows[row][(size_t) hit];
@@ -45,7 +45,7 @@ bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioB
     out.setSize (2, n);
     for (int c = 0; c < 2; ++c) out.copyFrom (c, 0, src, juce::jmin (c, src.getNumChannels() - 1), s0, n);
     const double fs = kit.src->sampleRate;
-    const auto b = rowBand[row];
+    const auto b = bandFor (row, range);
     if (bands && (b.hp > 0.f || b.lp > 0.f))
     {
         Biquad hp[2], lp[2];
@@ -855,15 +855,16 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
     }
     // the row's band: 24 dB/oct high-pass and / or low-pass (BANDS on)
     {
-        const auto bd = rowBand[row];
+        const int rng = rs.bandRange.load();
+        const auto bd = bandFor (row, rng);
         if (bandOn && (bd.hp > 0.f || bd.lp > 0.f))
         {
-            if (bandRate != outRate)
+            if (bandRate != outRate || bandRng != rng)
             {
                 const double nyq = outRate * 0.45;
                 for (auto& f : bandHp) { f.set (4, outRate, juce::jmax (10.0, (double) bd.hp), 0.707, 0.0); f.reset(); }
                 for (auto& f : bandLp) { f.set (3, outRate, juce::jmin (nyq, (double) (bd.lp > 0.f ? bd.lp : 20000.f)), 0.707, 0.0); f.reset(); }
-                bandRate = outRate;
+                bandRate = outRate; bandRng = rng;
             }
             // MID BASS and BASSLINE keep their transients: for ~30 ms after each hit the sound skips the low-pass,
             // then it eases into the band (the low-pass alone made them sound muffled)
@@ -1103,7 +1104,7 @@ void KitPlayer::resetAll()
     {
         q.vol = 1.f; q.pitch = 0.f; q.attack = 0.f; q.sustain = susNatural; q.low = q.mid = q.high = 0.f;
         q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f; q.chop = 0.f; q.glitch = 0.f;
-        q.mute = false; q.solo = false; q.backward = false; q.swing = false; q.sel = 0;
+        q.mute = false; q.solo = false; q.backward = false; q.bandRange = 0; q.swing = false; q.sel = 0;
         q.duckSrc = -1; q.duckAmt = 0.7f; q.duckRel = 0.35f; q.duckAtk = 0.16f; q.duckHold = 0.f; q.duckKnee = 0.f;
     }
     bands.store (true);
@@ -1137,7 +1138,7 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
                              { &a.dly, &b.dly }, { &a.dlyTime, &b.dlyTime }, { &a.drive, &b.drive }, { &a.crush, &b.crush },
                              { &a.filt, &b.filt }, { &a.chop, &b.chop }, { &a.glitch, &b.glitch } })
             x->store (y->load());
-        a.mute.store (b.mute.load()); a.solo.store (b.solo.load()); a.backward.store (b.backward.load()); a.swing.store (b.swing.load()); a.sel.store (b.sel.load());
+        a.mute.store (b.mute.load()); a.solo.store (b.solo.load()); a.backward.store (b.backward.load()); a.bandRange.store (b.bandRange.load()); a.swing.store (b.swing.load()); a.sel.store (b.sel.load());
         a.duckSrc.store (b.duckSrc.load()); a.duckAmt.store (b.duckAmt.load()); a.duckRel.store (b.duckRel.load());
         a.duckAtk.store (b.duckAtk.load()); a.duckHold.store (b.duckHold.load()); a.duckKnee.store (b.duckKnee.load());
     }

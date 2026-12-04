@@ -1892,6 +1892,29 @@ int main (int argc, char** argv)
                        && std::abs (sb.getSample (0, sb.getNumSamples() - 1)) < 1.0e-4f, "slice bank renders a slice (cut length, faded end)");
             check (! bd::renderSlice (*kb, r0, 999, true, sb), "slice bank refuses a slice that isn't there");
             {
+                // BAND RANGE: a wider band lets more of the sound over the normal low-pass through (MID BASS: 80-300 Hz)
+                int rb = -1;
+                for (int q : { (int) bd::midb, (int) bd::bass, (int) bd::sub, (int) bd::kick, (int) bd::perc })
+                    if (rb < 0 && ! kb->rows[q].empty()) rb = q;
+                if (rb >= 0)
+                {
+                    const float lp = bd::rowBand[rb].lp;
+                    auto above = [&] (int range)
+                    {
+                        juce::AudioBuffer<float> x;
+                        if (! bd::renderSlice (*kb, rb, 0, true, x, range)) return 0.f;
+                        juce::IIRFilter hp; hp.setCoefficients (juce::IIRCoefficients::makeHighPass (kb->src->sampleRate, lp * 1.5));
+                        hp.processSamples (x.getWritePointer (0), x.getNumSamples());
+                        return x.getRMSLevel (0, 0, x.getNumSamples());
+                    };
+                    const float n0 = above (0), w3 = above (3), op = above (bd::bandRangeMax);
+                    const auto b2 = bd::bandFor (bd::midb, 2);
+                    check (w3 > n0 * 1.2f && op >= w3 * 0.95f && std::abs (b2.hp - 40.f) < 0.5f && std::abs (b2.lp - 600.f) < 0.5f,
+                           juce::String ("BAND RANGE: ") + bd::rowNames[rb] + " wider = more over " + juce::String (juce::roundToInt (lp)) + " Hz ("
+                           + juce::String (n0, 4) + " -> " + juce::String (w3, 4) + ", open " + juce::String (op, 4) + "); +1 oct MID BASS = 40-600 Hz");
+                }
+            }
+            {
                 // SLICE START: move a slice's start 10 ms later; the end stays; the session re-applies it; back to the cut
                 const auto h0 = kb->rows[r0][0];
                 const double d10 = 0.01 * kb->src->sampleRate;

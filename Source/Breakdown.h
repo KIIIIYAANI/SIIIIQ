@@ -31,6 +31,27 @@ inline const RowBand rowBand[numRows] { { 0.f, 80.f },      // SUB BASS: the pro
                                          { 120.f, 0.f },     // VOX
                                          { 150.f, 0.f },     // ADLIB
                                          { 0.f, 0.f }, { 0.f, 0.f } };   // FILL, BREAK: open
+// BAND RANGE (per rank): how wide the band plays. -1 = tighter (1/2 octave in from each side), 0 = as set above,
+// 1..4 = wider by 1/2, 1, 2, 3 octaves each side, 5 = open (no band filter). Only the sound changes: which hits go in the
+// rank is still picked with the band above
+inline constexpr int bandRangeMin = -1, bandRangeMax = 5;
+inline RowBand bandFor (int row, int range)
+{
+    const auto b = rowBand[row];
+    if (range >= bandRangeMax) return { 0.f, 0.f };
+    static constexpr float oct[] { -0.5f, 0.f, 0.5f, 1.f, 2.f, 3.f };
+    const float k = std::pow (2.f, oct[juce::jlimit (0, 5, range + 1)]);
+    RowBand o { b.hp > 0.f ? b.hp / k : 0.f, b.lp > 0.f ? b.lp * k : 0.f };
+    if (o.hp > 0.f && o.hp < 12.f) o.hp = 0.f;        // under 12 Hz: open at the bottom
+    if (o.lp > 18000.f) o.lp = 0.f;                    // past 18 kHz: open at the top
+    if (o.hp > 0.f && o.lp > 0.f && o.lp < o.hp * 1.5f) o.lp = o.hp * 1.5f;   // never cross over
+    return o;
+}
+inline const char* bandRangeName (int range)
+{
+    static const char* n[] { "Tight (1/2 oct in)", "Normal", "Wide +1/2 oct", "Wider +1 oct", "Very wide +2 oct", "Huge +3 oct", "Open (no band)" };
+    return n[juce::jlimit (0, 6, range + 1)];
+}
 inline bool isDrumRow (int r) { return r == kick || r == snare || r == clap || r == hat || r == cym || r == perc; }
 inline bool isTonalRow (int r) { return r == sub || r == midb || r == bass || r == notes; }
 // older sessions: saved row -> row now (v1: 10 rows, v2: 13 rows, v3: 14 rows, v4: 15 rows in the old order)
@@ -94,7 +115,7 @@ inline const char* sliceSourceNames[numSliceSources] { "Auto (each rank its own 
 std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source = -1);
 // SLICE BANK: one slice as it sounds raw from its stem (bands = through the row's band, like BANDS on),
 // 0.5 ms fade in, 5 ms fade out, at the source rate (stereo). False if the row has no such hit.
-bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out);
+bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out, int range = 0);
 // the category folder name for a row: "Sub Bass", "Kick" ...
 juce::String rowTitle (int row);
 juce::String noteName (float hz);
@@ -108,6 +129,7 @@ struct RowSettings
     // row CHOP (a tempo gate: 1/8 .. 1/32) and GLITCH (on random 1/16 steps, a tiny piece repeats, sometimes backwards)
     std::atomic<float> chop { 0.f }, glitch { 0.f };
     std::atomic<bool> mute { false }, solo { false }, backward { false };   // backward: the row's slices play reversed
+    std::atomic<int> bandRange { 0 };    // BAND RANGE: see bandFor (-1 .. 5)
     std::atomic<bool> swing { false };   // SW: this rank's off-beat 1/16 steps are pushed late by the kit's SWING amount
     std::atomic<int> sel { 0 };   // hit the GUI paints with
     // DUCK (pickwhip): this rank dips each time rank duckSrc plays (-1 = off). duckAmt = depth 0..1, duckRel = release 0..1 (40 .. 600 ms)
@@ -146,6 +168,7 @@ struct RowEngine
     int next = 0;
     Biquad eq[3], bandHp[2], bandLp[2];        // the row's band (rowBand), before the EQ, when bandOn
     double bandRate = 0.0;
+    int bandRng = 0;   // the BAND RANGE the band filters are set for
     bool bandOn = true;
     float transEnv = 0.f;                      // MID BASS / BASSLINE: the attack of each hit skips the low-pass (keeps the pluck)
     // row FX

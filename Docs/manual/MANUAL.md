@@ -518,4 +518,5 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 - **DUCK tags** rest on the gap between two racks, where the cable crosses it.
 - **Value pop-ups**: only one shows at a time. When you click to type, the pop-up goes away.
 - **MID BASS and BASSLINE** keep the attack of each note: the first ~30 ms skips the band's low-pass, so these rows stay punchy with BANDS on.
+- **BAND RANGE** (right-click a rank name): with BANDS on, each rank plays only its own band of the track (for example MID BASS 80–300 Hz). If a rank sounds muddy or thin, make its band wider: **Tight** (½ octave in), **Normal**, **Wide** (+½ octave each side), **Wider** (+1: MID BASS becomes 40–600 Hz), **Very wide** (+2), **Huge** (+3), or **Open** (no band). The menu shows the Hz range of each choice. **Every rank of this deck** sets all ranks at once. It changes only the sound: the hits in the rank stay the same. It is saved with the session, and the slice bank and drag-out use it too.
 - **Volume** is in the left corner of every deck, open or compact.

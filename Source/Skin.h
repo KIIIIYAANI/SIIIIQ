@@ -1,4 +1,5 @@
 #pragma once
+#include <unordered_map>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <functional>
 #include <map>
@@ -81,11 +82,48 @@ inline float boostFor (float size) { return 1.f + (textBoost - 1.f) * juce::jlim
 
 // drawText that squeezes a long text to fit (down to 60% wide) instead of cutting it to "TEX...", while TEXT SIZE
 // is up; at normal size it is the plain drawText (cheaper)
+// The squeeze is cached: each (font, text) width is measured once, and each (font, squeeze) font is made once
+// (drawFittedText made a new native font for every squeezed label on every frame: a large part of the UI's CPU).
+namespace fitcache
+{
+    inline juce::String fontKey (const juce::Font& f)
+    {
+        return f.getTypefaceName() + "|" + f.getTypefaceStyle() + "|" + juce::String (juce::roundToInt (f.getHeight() * 16.f))
+             + "|" + juce::String (juce::roundToInt (f.getHorizontalScale() * 100.f)) + "|" + juce::String (f.getStyleFlags());
+    }
+    inline float width (const juce::Font& f, const juce::String& fk, const juce::String& t)
+    {
+        static std::unordered_map<juce::String, float> cache;
+        const auto key = fk + "#" + t;
+        if (auto it = cache.find (key); it != cache.end()) return it->second;
+        if (cache.size() > 6000) cache.clear();   // bounded (changing labels, like times, make new keys)
+        const float w = juce::GlyphArrangement::getStringWidth (f, t);
+        cache.emplace (key, w);
+        return w;
+    }
+    inline const juce::Font& squeezed (const juce::Font& f, const juce::String& fk, int pct)
+    {
+        static std::unordered_map<juce::String, juce::Font> cache;
+        const auto key = fk + "@" + juce::String (pct);
+        if (auto it = cache.find (key); it != cache.end()) return it->second;
+        if (cache.size() > 1000) cache.clear();
+        return cache.emplace (key, f.withHorizontalScale (f.getHorizontalScale() * (float) pct / 100.f)).first->second;
+    }
+}
+
 template <typename R>
 inline void fitText (juce::Graphics& g, const juce::String& t, R r, juce::Justification j, bool ellipsis = true)
 {
-    if (textBoost <= 1.001f) { g.drawText (t, r, j, ellipsis); return; }
-    g.drawFittedText (t, r.toFloat().toNearestInt(), j, 1, 0.6f);
+    if (textBoost <= 1.001f || t.isEmpty()) { g.drawText (t, r, j, ellipsis); return; }
+    const auto f = g.getCurrentFont();
+    const auto fk = fitcache::fontKey (f);
+    const float avail = (float) r.getWidth(), w = fitcache::width (f, fk, t);
+    if (w <= avail) { g.drawText (t, r, j, ellipsis); return; }
+    // squeeze in 5% steps (so only a few fonts are ever made), not under 60%; past that, cut it as drawText does
+    const int pct = juce::jmax (60, (int) std::floor (avail / juce::jmax (1.f, w) * 20.f) * 5);
+    juce::Graphics::ScopedSaveState ss (g);
+    g.setFont (fitcache::squeezed (f, fk, pct));
+    g.drawText (t, r, j, ellipsis);
 }
 
 inline juce::Font boldRaw (float size)   // not boosted: for menus and windows outside the board

@@ -1497,7 +1497,7 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
                              q.rev.load(), q.revSize.load(), q.dly.load(), q.dlyTime.load(), q.drive.load(), q.crush.load(), q.filt.load(),
                              q.chop.load(), q.glitch.load(), q.mute.load() ? 1.f : 0.f, q.solo.load() ? 1.f : 0.f, q.backward.load() ? 1.f : 0.f,
                              (float) q.sel.load(), q.swing.load() ? 1.f : 0.f, (float) q.duckSrc.load(), q.duckAmt.load(), q.duckRel.load(),
-                             q.duckAtk.load(), q.duckHold.load(), q.duckKnee.load() })
+                             q.duckAtk.load(), q.duckHold.load(), q.duckKnee.load(), (float) q.bandRange.load() })
                 u.kitVals.push_back (v);
     }
     return u;
@@ -1586,6 +1586,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
             q.swing.store (u.kitVals[kv++] > 0.5f);
             q.duckSrc.store ((int) u.kitVals[kv++]); q.duckAmt.store (u.kitVals[kv++]); q.duckRel.store (u.kitVals[kv++]);
             q.duckAtk.store (u.kitVals[kv++]); q.duckHold.store (u.kitVals[kv++]); q.duckKnee.store (u.kitVals[kv++]);
+            q.bandRange.store ((int) u.kitVals[kv++]);
         }
     }
 }
@@ -1742,7 +1743,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                             juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()),
                                             juce::String (q.chop.load()), juce::String (q.glitch.load()), juce::String ((int) q.swing.load()), juce::String (q.duckSrc.load()),
                                             juce::String (q.duckAmt.load()), juce::String (q.duckRel.load()),
-                                            juce::String (q.duckAtk.load()), juce::String (q.duckHold.load()), juce::String (q.duckKnee.load()) }.joinIntoString (","));
+                                            juce::String (q.duckAtk.load()), juce::String (q.duckHold.load()), juce::String (q.duckKnee.load()), juce::String (q.bandRange.load()) }.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
@@ -1967,6 +1968,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     q.duckAtk = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[24].getFloatValue()) : 0.16f;
                     q.duckHold = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[25].getFloatValue()) : 0.f;
                     q.duckKnee = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[26].getFloatValue()) : 0.f;
+                    q.bandRange = v.size() >= 28 ? juce::jlimit (bd::bandRangeMin, bd::bandRangeMax, v[27].getIntValue()) : 0;
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));
@@ -2228,7 +2230,7 @@ juce::File MeltdeckProcessor::saveSliceToBank (int deck, int row, int hit, bool 
     auto k = kits[(size_t) deck].getKitForGui();
     if (k == nullptr) return {};
     juce::AudioBuffer<float> buf;
-    if (! bd::renderSlice (*k, row, hit, kits[(size_t) deck].bands.load(), buf)) return {};
+    if (! bd::renderSlice (*k, row, hit, kits[(size_t) deck].bands.load(), buf, kits[(size_t) deck].rs[row].bandRange.load())) return {};
     juce::File last;
     for (int pass = 0; pass < (favourite ? 2 : 1); ++pass)   // a favourite is in the bank too
     {
