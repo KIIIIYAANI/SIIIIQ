@@ -2480,6 +2480,25 @@ int main (int argc, char** argv)
                     check (ok, "WHOLE TRACK drag-out: track + kit as 2 files and as 1, each the full track length (" + juce::String (n / 44100.0, 1) + " s)");
                 }
                 {
+                    // TYPE A VALUE on any knob: plain numbers, and the knob's own words (1/16, BARS, HP 40%, AS CUT)
+                    juce::Component holder; holder.setSize (300, 200);
+                    ui::Knob k; holder.addAndMakeVisible (k); k.setBounds (100, 80, 30, 30);
+                    k.setRange (-24.0, 24.0, 1.0);
+                    k.typeAndCommit ("7"); const bool plain = k.getValue() == 7.0;
+                    ui::Knob s2; holder.addAndMakeVisible (s2); s2.setBounds (10, 10, 30, 30); s2.setRange (0.0, 1.0, 0.0);
+                    s2.textFromValueFunction = [] (double v) { return bd::susText ((float) v); };
+                    s2.typeAndCommit ("as cut"); const bool asCut = bd::susText ((float) s2.getValue()) == "AS CUT";
+                    s2.typeAndCommit ("2 bars"); const auto twoBars = bd::susText ((float) s2.getValue());
+                    s2.typeAndCommit ("4/16"); const auto q16 = bd::susText ((float) s2.getValue());
+                    ui::Knob d3; holder.addAndMakeVisible (d3); d3.setRange (0.0, bd::numDlyTimes - 1.0, 1.0);
+                    d3.textFromValueFunction = [] (double v) { return juce::String (bd::dlyNames[juce::jlimit (0, bd::numDlyTimes - 1, (int) std::round (v))]); };
+                    d3.typeAndCommit ("3/8"); const bool dly = juce::String (bd::dlyNames[(int) d3.getValue()]) == "3/8";
+                    ui::Knob z; holder.addAndMakeVisible (z); z.setBounds (200, 150, 30, 30); z.setRange (0.0, 1.0);
+                    z.startTyping(); const bool box = z.isTyping();
+                    check (plain && asCut && twoBars.startsWith ("2") && twoBars.contains ("BAR") && q16.startsWith ("4") && q16.endsWith ("/16") && dly && box,
+                           "type a value on any knob: 7, AS CUT, " + twoBars + ", " + q16 + ", 3/8 delay; the box opens on a plain knob");
+                }
+                {
                     // MASTER > all decks in turn: every deck's kit A-D, one deck after another, in one file
                     long long want = 0; int decksWith = 0;
                     const double spStep = 0.25 * 60.0 / juce::jmax (1.0, (double) proc.uiBpm.load()) * 44100.0;

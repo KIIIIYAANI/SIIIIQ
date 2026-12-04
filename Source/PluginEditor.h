@@ -44,8 +44,19 @@ public:
     double snapValue (double attemptedValue, DragMode) override;
     juce::String popupName;           // shown with the value in the pop-up while the knob turns
     void valueChanged() override;
+    // TYPE A VALUE: every knob. A click without a drag opens a small box over the knob (Return sets it, Esc cancels).
+    // Knobs with their own typing (onClickToType) use theirs. Text like "1/16", "2 BARS", "HP 40%" or a plain number works
+    void startTyping();
+    double valueFromTyped (const juce::String& t);
+    bool isTyping() const { return typer != nullptr; }
+    void typeAndCommit (const juce::String& t) { setValue (valueFromTyped (t), juce::sendNotificationSync); }   // (tests)
+    ~Knob() override;
 private:
     bool dragged = false, resetClick = false, turning = false;
+    int typeTicket = 0;               // a pending "open the box" after one click (a double-click cancels it)
+    std::unique_ptr<juce::TextEditor> typer;
+    std::unique_ptr<ClickAwayCloser> clickAway;
+    void finishTyping (bool commit);
     // the pop-up over a knob while it turns: its name and value, in the skin's look
     struct ValueTip : public juce::Component, private juce::Timer
     {

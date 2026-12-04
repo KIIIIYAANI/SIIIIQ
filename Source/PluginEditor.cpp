@@ -219,6 +219,7 @@ void Knob::valueChanged()
 
 void Knob::mouseDown (const juce::MouseEvent& e)
 {
+    ++typeTicket;   // a second click (double-click reset) cancels the box the first click was about to open
     dragged = false;
     resetClick = e.mods.isAltDown();
     turning = true;
@@ -241,11 +242,93 @@ void Knob::mouseUp (const juce::MouseEvent& e)
     if (tip != nullptr) tip->hideSoon();
     if (resetClick) { resetClick = false; return; }
     juce::Slider::mouseUp (e);
-    if (! dragged && onClickToType && ! (learnActive && learnActive()))
+    if (dragged || (learnActive && learnActive()) || e.mods.isPopupMenu() || ! isEnabled()) return;
+    if (onClickToType)
     {
         if (tip != nullptr) tip->setVisible (false);   // the typing box takes its place
         onClickToType();
+        return;
     }
+    if (e.getNumberOfClicks() > 1) return;   // a double-click resets (where the knob does that), no box
+    if (! isDoubleClickReturnEnabled()) { startTyping(); return; }
+    // wait out the double-click time, so a double-click still resets
+    const int ticket = typeTicket;
+    juce::Component::SafePointer<Knob> safe (this);
+    juce::Timer::callAfterDelay (juce::MouseEvent::getDoubleClickTimeout() + 20, [safe, ticket]
+    {
+        if (safe != nullptr && safe->typeTicket == ticket && ! safe->isMouseButtonDown()) safe->startTyping();
+    });
+}
+
+Knob::~Knob() { clickAway.reset(); typer.reset(); }
+
+double Knob::valueFromTyped (const juce::String& raw)
+{
+    const auto t = raw.trim();
+    if (t.isEmpty()) return getValue();
+    if (valueFromTextFunction) return juce::jlimit (getMinimum(), getMaximum(), valueFromTextFunction (t));
+    auto norm = [] (const juce::String& s) { return s.toUpperCase().removeCharacters (" \t"); };
+    auto tagOf = [] (const juce::String& s) { return s.toUpperCase().removeCharacters (" \t0123456789.-+"); };
+    auto numOf = [] (const juce::String& s)   // the first number in the text ("4/16" = 4, "HP 40%" = 40, "-3.5 dB" = -3.5)
+    {
+        const int i = s.indexOfAnyOf ("0123456789.-");
+        if (i < 0) return 0.0;
+        int j = i + 1;
+        while (j < s.length() && juce::String ("0123456789.").containsChar (s[j])) ++j;
+        return s.substring (i, j).getDoubleValue();
+    };
+    const bool hasNum = t.containsAnyOf ("0123456789");
+    if (! textFromValueFunction) return juce::jlimit (getMinimum(), getMaximum(), numOf (t));
+    // the knob shows its own words (1/16, 2 BARS, HP 40%, AS CUT ...): find the value whose text matches what was typed
+    const auto nt = norm (t), tt = tagOf (t);
+    const double tn = numOf (t);
+    double best = getValue(), bestErr = 1.0e30;
+    const int N = 4000;
+    for (int i = 0; i <= N; ++i)
+    {
+        const double v = getMinimum() + (getMaximum() - getMinimum()) * i / N;
+        const auto d = getTextFromValue (v);
+        double err;
+        if (norm (d) == nt) err = std::abs (v - getValue()) * 1.0e-9;            // the very text: take it
+        else if (! hasNum) err = norm (d).startsWith (nt) ? 1.0 : 1.0e20;        // a word (OFF, STAB, AS CUT): its start is enough
+        else if (tt.isNotEmpty() && tagOf (d) != tt) continue;                   // a typed unit / side must match (BAR, /16, HP, %)
+        else err = 10.0 + std::abs (numOf (d) - tn);
+        if (err < bestErr) { bestErr = err; best = v; }
+    }
+    return bestErr < 1.0e19 ? best : getValue();
+}
+
+void Knob::startTyping()
+{
+    auto* parent = getParentComponent();
+    if (parent == nullptr || typer != nullptr) return;
+    if (tip != nullptr) tip->setVisible (false);
+    typer = std::make_unique<juce::TextEditor>();
+    typer->setFont (bold (13.f));
+    typer->setJustification (juce::Justification::centred);
+    typer->setText (getTextFromValue (getValue()), false);
+    typer->setSelectAllWhenFocused (true);
+    auto kb = getBounds().withSizeKeepingCentre (juce::jmax (60, getWidth()), 22);
+    kb = kb.constrainedWithin (parent->getLocalBounds());
+    typer->setBounds (kb);
+    typer->setAlwaysOnTop (true);
+    parent->addAndMakeVisible (*typer);
+    juce::Component::SafePointer<Knob> safe (this);
+    typer->onReturnKey = [safe] { if (safe) safe->finishTyping (true); };
+    typer->onEscapeKey = [safe] { if (safe) safe->finishTyping (false); };
+    typer->onFocusLost = [safe] { if (safe) safe->finishTyping (true); };
+    clickAway = std::make_unique<ClickAwayCloser> (*typer, [safe] { if (safe) safe->finishTyping (true); });
+    typer->grabKeyboardFocus();
+}
+
+void Knob::finishTyping (bool commit)
+{
+    if (typer == nullptr || ! typer->isVisible()) return;
+    typer->setVisible (false);
+    if (commit && typer->getText().trim().isNotEmpty())
+        setValue (valueFromTyped (typer->getText()), juce::sendNotificationSync);
+    juce::Component::SafePointer<Knob> safe (this);
+    juce::MessageManager::callAsync ([safe] { if (safe) { safe->clickAway.reset(); safe->typer.reset(); } });   // not inside its own callback
 }
 
 //==============================================================================
@@ -1943,7 +2026,19 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
                 kn->setColour (juce::Slider::rotarySliderFillColourId, rc);
                 if (k == 3) kn->textFromValueFunction = [] (double v) { return juce::String (bd::dlyNames[juce::jlimit (0, bd::numDlyTimes - 1, (int) std::round (v))]); };
                 if (k == 6) kn->textFromValueFunction = [] (double v) { return std::abs (v) < 0.02 ? juce::String ("OFF") : (v < 0 ? "LP " : "HP ") + juce::String ((int) std::round (std::abs (v) * 100)) + "%"; };
-                if (k == 6) { kn->detents.push_back (0.0); kn->majorDetent.push_back (true); }
+                if (k == 6)
+                {
+                    kn->detents.push_back (0.0); kn->majorDetent.push_back (true);
+                    // typed: "LP 40" / "-40" = low-pass 40%, "HP 40" / "40" = high-pass 40%, "off" / 0 = off
+                    kn->valueFromTextFunction = [] (const juce::String& s)
+                    {
+                        const auto u = s.toUpperCase();
+                        if (u.contains ("OFF")) return 0.0;
+                        double v = std::abs (u.retainCharacters ("0123456789.").getDoubleValue());
+                        if (v > 1.0 || u.contains ("%")) v /= 100.0;
+                        return (u.contains ("LP") || u.contains ("-")) ? -v : v;
+                    };
+                }
                 if (k == 7) kn->textFromValueFunction = [] (double v) { return v < 0.001 ? juce::String ("OFF") : juce::String (v < 0.34 ? "1/8" : (v < 0.67 ? "1/16" : "1/32")); };
                 if (k == 8) kn->textFromValueFunction = [] (double v) { return v < 0.001 ? juce::String ("OFF") : juce::String ((int) std::round (v * 100)) + "%"; };
                 kn->setValue (fv[k]->load(), juce::dontSendNotification);
