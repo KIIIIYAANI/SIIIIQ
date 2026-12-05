@@ -1973,6 +1973,64 @@ int main (int argc, char** argv)
                     juce::File epng (png.getSiblingFile ("slice_edit.png"));
                     epng.deleteFile();
                     if (auto os = epng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img2, *os); }
+                    {
+                        // SET START / SET END: lit, a click in the view puts that marker there
+                        auto v = se.viewArea();
+                        se.setStartButton().setToggleState (true, juce::sendNotificationSync);
+                        const juce::Point<float> at (v.getX() + v.getWidth() * 0.1f, v.getCentreY());
+                        auto click = [&] (juce::Point<float> pt)
+                        {
+                            juce::MouseEvent me (juce::Desktop::getInstance().getMainMouseSource(), pt, {}, 1.f, 0.f, 0.f, 0.f, 0.f, &se, &se,
+                                                 juce::Time::getCurrentTime(), pt, juce::Time::getCurrentTime(), 1, false);
+                            se.mouseDown (me); se.mouseUp (me);
+                        };
+                        const double s0 = kit.getKitForGui()->rows[r0][0].start, e0 = s0 + kit.getKitForGui()->rows[r0][0].len;
+                        click (at);
+                        auto ka = kit.getKitForGui();
+                        const double s1 = ka->rows[r0][0].start, e1 = s1 + ka->rows[r0][0].len;
+                        se.setEndButton().setToggleState (true, juce::sendNotificationSync);
+                        // just right of the start (nearer the start than the end): only SET END moves the end there
+                        const juce::Point<float> at2 (se.xOf (s1 + (e1 - s1) * 0.2), v.getCentreY());
+                        click (at2);
+                        auto kb2 = kit.getKitForGui();
+                        const double s2 = kb2->rows[r0][0].start, e2 = s2 + kb2->rows[r0][0].len;
+                        check (s1 < s0 && std::abs (e1 - e0) < 1.0 && std::abs (s2 - s1) < 1.0 && e2 < e1 && e2 > s1 && ! se.setStartButton().getToggleState()
+                                   && se.setEndButton().getToggleState(),
+                               "SET START: a click puts the start there (end stays); SET END: a click puts the end there (start stays); one lit at a time");
+                        auto img3 = se.createComponentSnapshot (se.getLocalBounds(), true, 2.f);
+                        juce::File e3 (png.getSiblingFile ("slice_edit_set.png"));
+                        e3.deleteFile();
+                        if (auto os = e3.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img3, *os); }
+                    }
+                    {
+                        // TEMPO FIT: a slice at fit 2 (master twice the track's tempo) lasts half as long; PIT +12 at fit 1
+                        // lasts as long as at PIT 0 (the pitch moves, the time does not)
+                        proc.setSliceEdit (0, r0, 0, -1.0, -1.0, 0.f, 1.f);
+                        auto kk = kit.getKitForGui();
+                        const int n = (int) (2.0 * sr);
+                        auto lenOf = [&] (double fit, float pit)
+                        {
+                            bd::RowEngine re;
+                            re.prepareFx (sr, n);
+                            re.fit = fit;
+                            re.bandOn = false;
+                            bd::RowSettings rs1;
+                            rs1.pitch.store (pit);
+                            std::vector<float> L ((size_t) n, 0.f), R ((size_t) n, 0.f), a ((size_t) n), b ((size_t) n);
+                            re.render (*kk, r0, rs1, L.data(), R.data(), n, sr, 0.125 * sr, 1.f, 1.f, { 0 }, { 0 | (bd::defVel << 8) }, a.data(), b.data());
+                            int last = 0;
+                            for (int i = 0; i < n; ++i) if (std::abs (L[(size_t) i]) > 1.0e-4f) last = i;
+                            return (double) last;
+                        };
+                        const double l1 = lenOf (1.0, 0.f), l2 = lenOf (2.0, 0.f), lp = lenOf (1.0, 12.f);
+                        check (l1 > 0.0 && std::abs (l2 / l1 - 0.5) < 0.08 && std::abs (lp / l1 - 1.0) < 0.08,
+                               "TEMPO FIT: x2 tempo = half as long (" + juce::String (l2 / juce::jmax (1.0, l1), 2) + "); PIT +12 keeps the length ("
+                               + juce::String (lp / juce::jmax (1.0, l1), 2) + ")");
+                        kit.fitOn.store (true); kit.trackBpm.store (100.f);
+                        check (std::abs (kit.fitFor (125.0) - 1.25) < 1.0e-6, "TEMPO FIT under SYNC: track 100, master 125 = x1.25");
+                        kit.fitOn.store (false);
+                        check (kit.fitFor (125.0) == 1.0, "TEMPO FIT off without SYNC");
+                    }
                     proc.setSliceEdit (0, r0, 0, -1.0, -1.0, 0.f, 1.f);
                     auto k6 = kit.getKitForGui();
                     check (std::abs (k6->rows[r0][0].len - h0.len) < 1.0 && ! k6->rows[r0][0].edited()
@@ -2954,6 +3012,71 @@ int main (int argc, char** argv)
         check (on > 0.01f && off < on * 0.5f && off <= zero * 1.3f + 0.01f && std::abs (back - on) < on * 0.25f,
                "LOOP off silences the loop (peak " + juce::String (off, 4) + ", the same as LOOP VOL 0: " + juce::String (zero, 4) + "; on "
                + juce::String (on, 4) + "), on brings it back (" + juce::String (back, 4) + ")");
+    }
+    {
+        // PITCH keeps the tempo, also with KEY off (last, so its time does not move the timing tests): a 440 Hz tone at
+        // track 100 / master 125 with KEY off sounds 550 Hz; PITCH +12 = 1100 Hz, and the track runs exactly as fast
+        for (int dd = 0; dd < 4; ++dd) if (proc.getDeck (dd).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, dd);
+        auto tone = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("meltdeck_tone440b.wav");
+        {
+            juce::AudioBuffer<float> b (2, 44100 * 8);
+            for (int i = 0; i < b.getNumSamples(); ++i) { const float v = 0.4f * (float) std::sin (juce::MathConstants<double>::twoPi * 440.0 * i / 44100.0); b.setSample (0, i, v); b.setSample (1, i, v); }
+            tone.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (tone), 44100.0, 2, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        }
+        check (proc.loadFile (1, tone), "load test tone (PITCH)");
+        // every setting back to its default (earlier tests leave effects on), the other decks silent
+        for (auto* prm : proc.getParameters())
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm)) rp->setValueNotifyingHost (rp->getDefaultValue());
+        for (int dd = 0; dd < 4; ++dd) if (dd != 1) setParam (proc, Params::d (dd, "gain"), 0.f);
+        rms (proc, 60);   // the other decks' tails die away
+        setParam (proc, Params::d (1, "sbpm"), 100.f);
+        setParam (proc, Params::d (1, "sync"), 1.f);
+        setParam (proc, Params::d (1, "wrap"), 1.f);
+        setParam (proc, Params::d (1, "keylock"), 0.f);
+        setParam (proc, Params::d (1, "kit"), 0.f);
+        setParam (proc, "hostSync", 0.f);
+        setParam (proc, "bpm", 125.f);
+        auto freqOf = [&]
+        {
+            juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi;
+            int crossings = 0; float prev = 0.f; long n = 0;
+            for (int b = 0; b < 120; ++b)
+            {
+                buf.clear(); proc.processBlock (buf, midi);
+                for (int i = 0; i < 512; ++i, ++n) { const float v = buf.getSample (0, i); if (prev <= 0.f && v > 0.f) ++crossings; prev = v; }
+            }
+            return crossings / (n / 44100.0);
+        };
+        auto adv = [&] (double& f)
+        {
+            // (a window that crosses the loop's wrap point is measured again)
+            double d = -1.0;
+            for (int tries = 0; tries < 4 && d < 0.0; ++tries)
+            {
+                const double a = proc.getDeck (1).uiPos.load();
+                f = freqOf();
+                d = proc.getDeck (1).uiPos.load() - a;
+            }
+            return d;
+        };
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
+        rms (proc, 150);   // the deck settles on the master tempo
+        double f0 = 0.0, f12 = 0.0;
+        const double d0 = adv (f0);
+        setParam (proc, Params::d (1, "pitch"), 12.f);
+        rms (proc, 20);
+        const double d12 = adv (f12);
+        setParam (proc, Params::d (1, "pitch"), 0.f);
+        check (std::abs (f0 - 550.0) < 8.0 && std::abs (f12 - 1100.0) < 20.0 && std::abs (d12 / juce::jmax (1.0, d0) - 1.0) < 0.03,
+               "PITCH +12 with KEY off: " + juce::String (f0, 0) + " -> " + juce::String (f12, 0) + " Hz, the tempo stays (" + juce::String (d12 / juce::jmax (1.0, d0), 3) + "x)");
+        proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
+        setParam (proc, Params::d (1, "keylock"), 1.f);
+        setParam (proc, "bpm", 120.f);
+        proc.unloadDeck (1);
+        tone.deleteFile();
     }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;

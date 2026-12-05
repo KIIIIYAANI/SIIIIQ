@@ -361,7 +361,7 @@ private:
     std::vector<bool> deckFx;
     std::array<bd::KitPlayer, Params::numDecks> kits;
     std::atomic<float> *pKit[Params::numDecks] {}, *pKitLen[Params::numDecks] {}, *pKitTrack[Params::numDecks] {}, *pRoute[Params::numDecks] {},
-        *pGainD[Params::numDecks] {}, *pTrimD[Params::numDecks] {}, *pPanD[Params::numDecks] {};
+        *pGainD[Params::numDecks] {}, *pSyncD[Params::numDecks] {}, *pTrimD[Params::numDecks] {}, *pPanD[Params::numDecks] {};
     std::atomic<float> *mbOn = nullptr, *mbAmt = nullptr, *mbLow = nullptr, *mbMid = nullptr, *mbHigh = nullptr, *mbClip = nullptr, *mbX1 = nullptr, *mbX2 = nullptr;
     void autoBreakDown();
     juce::String restoredKitFile[Params::numDecks];   // a saved session's kit pattern belongs to this file

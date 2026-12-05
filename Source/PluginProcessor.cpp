@@ -210,7 +210,7 @@ MeltdeckProcessor::MeltdeckProcessor()
     {
         auto dp = [&] (const char* n) { return apvts.getRawParameterValue (Params::d (i, n)); };
         pKit[i] = dp ("kit"); pKitLen[i] = dp ("kitLen"); pKitTrack[i] = dp ("kitTrack"); pRoute[i] = dp ("route");
-        pGainD[i] = dp ("gain"); pTrimD[i] = dp ("trim"); pPanD[i] = dp ("pan");
+        pGainD[i] = dp ("gain"); pSyncD[i] = dp ("sync"); pTrimD[i] = dp ("trim"); pPanD[i] = dp ("pan");
         pLoopVol[i] = dp ("loopVol"); pLoopAud[i] = dp ("loopAud"); pKitVol[i] = dp ("kitVol"); pLoopFx[i] = dp ("loopFx"); pKitFx[i] = dp ("kitFx");
         pLoopFxM[i] = dp ("loopFxM"); pLoopFxS[i] = dp ("loopFxS"); pKitFxM[i] = dp ("kitFxM"); pKitFxS[i] = dp ("kitFxS");
         pEq[i][0] = dp ("eqOn"); pEq[i][1] = dp ("eqOut");
@@ -746,6 +746,9 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         }
         else kitClockInit[i] = false;
         uiKitBpm[i].store ((float) kctx.bpm);
+        // TEMPO FIT: under SYNC the slices play at the master tempo (and keep their pitch)
+        if (dk.kitTrackBpm > 20.0) kit.trackBpm.store ((float) dk.kitTrackBpm);
+        kit.fitOn.store (pSyncD[i]->load() > 0.5f);
         kit.render (kt.tmp, n, kctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * juce::Decibels::decibelsToGain (pTrimD[i]->load()) * pKitVol[i]->load(), pPanD[i]->load());
         kitOnly[(size_t) i].clear (0, n);
         {

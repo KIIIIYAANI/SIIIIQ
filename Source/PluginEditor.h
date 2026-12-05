@@ -357,7 +357,13 @@ private:
     float filtKeyHp = -9.f, filtKeyLp = -9.f;
     Knob zoomK, centreK, radiusK, lenK;
     juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" },
-                     resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" };
+                     resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" }, setStartBtn { "SET START" }, setEndBtn { "SET END" };
+    int setMode = 0;   // SET START (1) / SET END (2) lit: a click in the view puts that marker there; the nudges move it
+public:
+    juce::TextButton& setStartButton() { return setStartBtn; }   // (tests)
+    juce::TextButton& setEndButton() { return setEndBtn; }
+    juce::Rectangle<float> viewArea() const { return view(); }
+    float xOf (double p) const { return posToX (p); }
 };
 
 // SLICE BANK BROWSER: every slice you saved, by category and song. Click = hear it (your speakers only), the star =

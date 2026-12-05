@@ -742,7 +742,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 }
 
 //==============================================================================
-void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed, double forceLen)
+void RowEngine::trigger (const Hit& h, double speed, double adv, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed, double forceLen)
 {
     // the next hit on the row cuts the one before it (a fast fade, no click), also one already in its release
     for (auto& vc : v) if (vc.active) vc.fadeStep = juce::jmax (vc.fadeStep, 1.f / 96.f);
@@ -751,12 +751,18 @@ void RowEngine::trigger (const Hit& h, double speed, float velGain, float sus, d
     next ^= 1;
     transEnv = 1.f;
     { const auto ob = h.ownBand(); hitHp = ob.hp; hitLp = ob.lp; }   // a slice with its own band (SLICE EDIT) plays through it
-    nv.active = true; nv.pos = h.start; nv.speed = speed; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
-    const double natural = h.len / juce::jmax (1.0e-6, speed);   // the slice as cut, in output samples
+    nv.active = true; nv.pos = h.start; nv.speed = speed; nv.adv = adv; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
+    nv.gran = std::abs (adv / juce::jmax (1.0e-6, speed) - 1.0) > 0.004;   // pitch and tempo differ: time-stretch
+    const double natural = h.len / juce::jmax (1.0e-6, adv);   // the slice in output samples (at the tempo)
     nv.end = h.start + h.len;
     nv.gate = -1.0;
     nv.dir = reversed ? -1 : 1;
     if (reversed) { nv.pos = h.start + h.len - 2.0; nv.end = h.start; }   // from the slice's end back to its start
+    {
+        // grain A starts at its loudest point right on the slice start, so the attack is kept
+        const double gl = 0.03 * outRate;
+        nv.gPhase = 0.5; nv.gStart[0] = nv.pos - nv.dir * 0.5 * gl * speed; nv.gStart[1] = nv.pos;
+    }
     if (sus < susNatural - 0.01f)
     {
         // shorter tail: hold part of the slice, then fade over a release that grows with it (0 = a sharp stab)
@@ -792,7 +798,10 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
     const int len = b.getNumSamples();
     const float* dl = b.getReadPointer (0);
     const float* dr = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
-    const double speed = std::pow (2.0, rs.pitch.load() / 12.0) * kit.src->sampleRate / outRate;
+    // PIT moves the pitch only; the time runs at the tempo (fit): they differ = the slice is time-stretched
+    const double base = kit.src->sampleRate / outRate;
+    const double speed = std::pow (2.0, rs.pitch.load() / 12.0) * base, adv = base * juce::jlimit (0.25, 4.0, fit);
+    const double grainLen = 0.03 * outRate;   // 30 ms grains, two of them half a grain apart
     const float atk = juce::jlimit (-1.f, 1.f, rs.attack.load());
     const float sus = juce::jlimit (0.f, 1.f, rs.sustain.load());
     // attack: left = fade in over up to ~300 ms, right = transient punch (up to +12 dB, falling away over ~60 ms)
@@ -816,7 +825,7 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             const float vg = vl > 0 ? std::pow ((float) vl / (float) defVel, 1.4f) : 1.f;
             const int pl = (code >> 16) & 7;   // pad SLICE LEN (0 = full)
             const double force = pl > 0 && pl < numPadLens ? padLenBeats[pl] * 4.0 * spStep : 0.0;
-            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, vg, sus, spStep, (double) len, outRate, rv, force);
+            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, adv, vg, sus, spStep, (double) len, outRate, rv, force);
         }
         float l = 0.f, r = 0.f;
         for (auto& vc : v)
@@ -825,18 +834,42 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             const int ip = (int) vc.pos;
             if (ip < 0 || ip + 1 >= len || (vc.dir > 0 ? vc.pos >= vc.end : vc.pos <= vc.end) || vc.fade <= 0.f) { vc.active = false; continue; }
             // 16-tap windowed sinc (Interp.h): linear reading dulled the slices' highs and transients
+            auto readAt = [&] (double p, float& ol, float& orr)
+            {
+                const int q = (int) p;
+                if (q - interp::half >= 0 && q + interp::half + 1 < len)
+                {
+                    ol = interp::read ([dl] (int k) { return dl[k]; }, p);
+                    orr = dl == dr ? ol : interp::read ([dr] (int k) { return dr[k]; }, p);
+                }
+                else
+                {
+                    const int last = len - 1;
+                    p = juce::jlimit (0.0, (double) last, p);
+                    ol = interp::read ([dl, last] (int k) { return dl[k < 0 ? 0 : (k > last ? last : k)]; }, p);
+                    orr = dl == dr ? ol : interp::read ([dr, last] (int k) { return dr[k < 0 ? 0 : (k > last ? last : k)]; }, p);
+                }
+            };
             float xl, xr;
-            if (ip - interp::half >= 0 && ip + interp::half + 1 < len)
+            if (vc.gran)
             {
-                xl = interp::read ([dl] (int k) { return dl[k]; }, vc.pos);
-                xr = dl == dr ? xl : interp::read ([dr] (int k) { return dr[k]; }, vc.pos);
+                // two Hann grains (their windows add up to 1); each restarts at the voice's place in the slice
+                // (which moves at the tempo) and reads at the pitch speed
+                xl = xr = 0.f;
+                for (int gi = 0; gi < 2; ++gi)
+                {
+                    const double ph = std::fmod (vc.gPhase + 0.5 * gi, 1.0);
+                    const float w = (float) std::pow (std::sin (juce::MathConstants<double>::pi * ph), 2.0);
+                    float a, b2;
+                    readAt (vc.gStart[gi] + vc.dir * ph * grainLen * vc.speed, a, b2);
+                    xl += a * w; xr += b2 * w;
+                }
+                const double before = vc.gPhase;
+                vc.gPhase += 1.0 / grainLen;
+                if (vc.gPhase >= 1.0) { vc.gPhase -= 1.0; vc.gStart[0] = vc.pos; }
+                if (before < 0.5 && vc.gPhase >= 0.5) vc.gStart[1] = vc.pos;
             }
-            else
-            {
-                const int last = len - 1;
-                xl = interp::read ([dl, last] (int k) { return dl[k < 0 ? 0 : (k > last ? last : k)]; }, vc.pos);
-                xr = dl == dr ? xl : interp::read ([dr, last] (int k) { return dr[k < 0 ? 0 : (k > last ? last : k)]; }, vc.pos);
-            }
+            else readAt (vc.pos, xl, xr);
             // attack on the hit's own clock
             const double t = vc.t;
             float g = vc.vg;
@@ -847,11 +880,11 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
                 vc.gate -= 1.0;
                 if (vc.gate <= 0.0 && vc.fadeStep == 0.f) vc.fadeStep = vc.relStep;   // the tail fades out
             }
-            const double left = (vc.dir > 0 ? vc.end - vc.pos : vc.pos - vc.end) / juce::jmax (1.0e-6, vc.speed);
+            const double left = (vc.dir > 0 ? vc.end - vc.pos : vc.pos - vc.end) / juce::jmax (1.0e-6, vc.adv);
             if (left < 96.0) g *= (float) (left / 96.0);             // fade at the end of the slice
             if (vc.fadeStep > 0.f) { vc.fade -= vc.fadeStep; g *= juce::jmax (0.f, vc.fade); }
             l += xl * g; r += xr * g;
-            vc.pos += vc.speed * vc.dir;
+            vc.pos += (vc.gran ? vc.adv : vc.speed) * vc.dir;
             vc.t += 1.0 / outRate;
         }
         sL[i] = l; sR[i] = r;
@@ -1159,6 +1192,7 @@ void KitPlayer::setKit (std::shared_ptr<KitData> k, bool keepPattern)
     }
     guiKit = k;   // the old kit is released here, on the message thread
     if (k == nullptr) return;
+    if (k->src != nullptr && k->src->detectedBpm > 20.0 && (! keepPattern || trackBpm.load() <= 20.f)) trackBpm.store ((float) k->src->detectedBpm);
     for (int r = 0; r < numRows; ++r) rs[r].sel.store (juce::jlimit (0, juce::jmax (0, (int) k->rows[r].size() - 1), rs[r].sel.load()));
     for (auto& pn : padNext) pn.store (0);
     if (! keepPattern) { clearPattern (-2); loadGroove (0); }
@@ -1355,6 +1389,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
         trigAt[r].push_back (0); trigHit[r].push_back ((a % 256) | (defVel << 8));
     }
     const bool run = on && playing;
+    { const double f = fitFor (ctx.bpm); for (auto& re : rows) re.fit = f; }
     double spStep = 0.25 / juce::jmax (1.0e-9, ctx.beatsPerSample);
     if (run) lastSpStep = spStep;
     else if (lastSpStep > 0.0) spStep = lastSpStep;
@@ -1654,6 +1689,7 @@ void KitPlayer::renderSequence (int rowMask, const std::vector<int>& patsIn, dou
                 if (((rowMask >> r) & 1) == 0) continue;
                 const float g = rowGain (r, anySolo);
                 eng[(size_t) r].bandOn = bands.load();
+                eng[(size_t) r].fit = fitFor (bpm);
                 eng[(size_t) r].beat0 = pos / spStep * 0.25; eng[(size_t) r].bps = 0.25 / spStep;
                 const int ds = rs[r].duckSrc.load();
                 if (ds >= 0 && ds < numRows && ds != r)

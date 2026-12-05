@@ -2650,10 +2650,30 @@ void KitPage::showDuckShape (int r)
 SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juce::Colour c, std::function<void()> hr)
     : proc (p), deck (d), row (r), hit (h), col (c), hear (std::move (hr))
 {
-    setSize (760, 330);
-    for (auto* b : { &b10L, &b1L, &b1R, &b10R, &snapBtn, &hearBtn, &resetBtn, &bandOffBtn }) addAndMakeVisible (b);
+    setSize (860, 330);
+    for (auto* b : { &b10L, &b1L, &b1R, &b10R, &snapBtn, &hearBtn, &resetBtn, &bandOffBtn, &setStartBtn, &setEndBtn }) addAndMakeVisible (b);
     auto sr = [this] { auto k = proc.getKit (deck).getKitForGui(); return k != nullptr ? k->src->sampleRate : 44100.0; };
-    auto ms = [this, sr] (double m) { if (auto* x = hitNow()) { const double end = x->start + x->len, ns = x->start + m * 0.001 * sr(); apply (ns, end - ns, true); } };
+    // the nudges move the START (the end stays), or the END with SET END lit
+    auto ms = [this, sr] (double m)
+    {
+        if (auto* x = hitNow())
+        {
+            const double end = x->start + x->len, d = m * 0.001 * sr();
+            if (setMode == 2) apply (x->start, x->len + d, true);
+            else apply (x->start + d, end - (x->start + d), true);
+        }
+    };
+    // SET START / SET END: lit = the next clicks in the view put that marker there (click it again: off)
+    setStartBtn.setClickingTogglesState (true);
+    setEndBtn.setClickingTogglesState (true);
+    setStartBtn.setColour (juce::TextButton::buttonOnColourId, ck::lime);
+    setStartBtn.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    setEndBtn.setColour (juce::TextButton::buttonOnColourId, ck::orange);
+    setEndBtn.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    setStartBtn.setTooltip ("SET START: lit = click in the view to put the START (green) there; the nudges move the start. Click again: off");
+    setEndBtn.setTooltip ("SET END: lit = click in the view to put the END (orange) there; the nudges move the end. Click again: off");
+    setStartBtn.onClick = [this] { setMode = setStartBtn.getToggleState() ? 1 : 0; setEndBtn.setToggleState (false, juce::dontSendNotification); repaint(); };
+    setEndBtn.onClick = [this] { setMode = setEndBtn.getToggleState() ? 2 : 0; setStartBtn.setToggleState (false, juce::dontSendNotification); repaint(); };
     b10L.onClick = [ms] { ms (-10.0); };
     b1L.onClick = [ms] { ms (-1.0); };
     b1R.onClick = [ms] { ms (1.0); };
@@ -2841,6 +2861,8 @@ void SliceStartPanel::resized()
     hearBtn.setBounds (btns.removeFromLeft (64).reduced (2, 0));
     resetBtn.setBounds (btns.removeFromLeft (110).reduced (2, 0));
     bandOffBtn.setBounds (btns.removeFromLeft (100).reduced (2, 0));
+    setEndBtn.setBounds (btns.removeFromRight (84).reduced (2, 0));
+    setStartBtn.setBounds (btns.removeFromRight (90).reduced (2, 0));
     r.removeFromBottom (4);
     auto knobs = r.removeFromBottom (64);
     const int kw = knobs.getWidth() / 4;
@@ -2934,9 +2956,17 @@ void SliceStartPanel::paint (juce::Graphics& g)
         {
             juce::Path t; t.addTriangle (sx - 6.f, v.getY(), sx + 6.f, v.getY(), sx, v.getY() + 8.f);
             g.setColour (c); g.fillPath (t);
+            // a flag with its name: START to the right of the green line, END to the left of the orange one
+            const bool isStart = c == ck::lime;
+            const bool armed = setMode == (isStart ? 1 : 2);
+            auto fr = juce::Rectangle<float> (isStart ? sx + 1.f : sx - 41.f, v.getY() + 10.f, 40.f, 14.f);
+            g.setColour (c.withAlpha (armed ? 1.f : 0.85f)); g.fillRect (fr);
+            if (armed) { g.setColour (juce::Colours::white); g.drawRect (fr.expanded (1.f), 1.f); }
+            g.setColour (juce::Colours::black); g.setFont (ck::mono (9.f));
+            g.drawText (isStart ? "START" : "END", fr, juce::Justification::centred);
         }
     g.setColour (ck::stencil.withAlpha (0.8f)); g.setFont (ck::mono (8.5f));
-    g.drawText ("drag the green START or the orange END  /  wheel = zoom  /  click the strip above to look there  ("
+    g.drawText ((setMode == 1 ? juce::String ("SET START is lit: click to put the START there  /  ") : setMode == 2 ? juce::String ("SET END is lit: click to put the END there  /  ") : juce::String()) + "drag the green START or the orange END  /  wheel = zoom  /  click the strip above to look there  ("
                 + juce::String (vLen / sr * 1000.0 < 1000.0 ? juce::String (juce::roundToInt (vLen / sr * 1000.0)) + " ms" : juce::String (vLen / sr, 1) + " s") + " on screen)",
                 v.reduced (4.f, 2.f), juce::Justification::bottomLeft);
     // the wheels' names and values
@@ -2964,8 +2994,12 @@ void SliceStartPanel::mouseDown (const juce::MouseEvent& e)
     }
     if (! view().contains (e.position)) return;
     // the nearer line: the start (green) or the end (orange)
-    const float sx = posToX (x->start), ex = posToX (x->start + x->len);
-    dragging = std::abs (e.position.x - ex) < std::abs (e.position.x - sx) ? 2 : 1;
+    if (setMode != 0) dragging = setMode;   // SET START / SET END lit: that marker jumps to the click
+    else
+    {
+        const float sx = posToX (x->start), ex = posToX (x->start + x->len);
+        dragging = std::abs (e.position.x - ex) < std::abs (e.position.x - sx) ? 2 : 1;
+    }
     mouseDrag (e);
 }
 
@@ -2976,8 +3010,10 @@ void SliceStartPanel::mouseDrag (const juce::MouseEvent& e)
     auto v = view();
     const double p = xToPos (juce::jlimit (v.getX(), v.getRight(), e.position.x));
     const double end = x->start + x->len;
-    if (dragging == 1) apply (p, end - p, false);
-    else apply (x->start, p - x->start, false);
+    auto k = proc.getKit (deck).getKitForGui();
+    const double minLen = 0.005 * (k != nullptr ? k->src->sampleRate : 44100.0);
+    if (dragging == 1) { const double ns = juce::jmin (p, end - minLen); apply (ns, end - ns, false); }
+    else apply (x->start, juce::jmax (minLen, p - x->start), false);
 }
 
 void SliceStartPanel::mouseUp (const juce::MouseEvent&)

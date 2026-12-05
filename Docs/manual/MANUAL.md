@@ -78,7 +78,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 ![Deck header, waveform and live scope](img/03-deck-header-waveform.png)
 
-**Header** (left to right): a stripe in the deck colour (hover the title to see the deck number), track title, the deck menu (**▾**: load a track, fresh deck, export), **STEMS** (shows only when a split needs you: to start it by hand or to retry; stems split on their own when a track loads, and the stem controls stay grey with the reason until they are ready), **GRID** (set the downbeat at the playhead), **M** mute, **S** solo, **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
+**Header** (left to right): a stripe in the deck colour (hover the title to see the deck number), track title, the deck menu (**▾**: load a track, fresh deck, export), **STEMS** (shows only when a split needs you: to start it by hand or to retry; stems split on their own when a track loads, and the stem controls stay grey with the reason until they are ready), **GRID** (set the downbeat at the playhead), **M** mute, **S** solo, **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock: tempo changes keep the pitch; off = tempo changes bend the pitch), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
 
 **Waveform**: the whole track, coloured by frequency (red = bass, green = mids, blue = highs).
 
@@ -177,12 +177,15 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 
 **Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 
+**PIT and TEMPO FIT**: a rank's **PIT** moves the pitch only. The slices stay as long as before (they are time-stretched). With the deck on **SYNC**, every slice also plays at the master tempo. For example, a track at 100 BPM with a master at 125 BPM: each slice is 1.25 times shorter, and its pitch stays the same. With SYNC off, the slices play as cut. The drag-outs do the same.
+
 **Slice edit**
 
 Right-click a rank name or its slice name and pick **Edit slice ... (start, length, frequencies)**. A window opens.
 
 - **The strip at the top** shows the whole track through the slice's band. This is everything on those frequencies, from start to end. The lime mark is the slice. The light box is the part that the big view shows. Click the strip to look at that part.
 - **The big view** shows the sound through the band. The lit part is the slice. Drag the green line (START) or the orange line (END). The dim dashed lines are where the analysis cut it.
+- **SET START** (green) and **SET END** (orange): click one to light it. While it is lit, a click in the view puts that marker there, and the **< 10ms** ... **10ms >** buttons move that marker. Click it again to turn it off. Only one is lit at a time. With both off, a click or drag moves the nearer marker. The markers have flags: **START** and **END**. The start can not go past the end.
 - **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel over the view zooms too.
 - **CENTRE**: the middle of the frequencies that the slice plays (like a wavetable position). Type "1.2k" for 1200 Hz.
 - **RADIUS**: how far above and below the centre the slice reaches, in octaves. Wider = more of the sound.
@@ -247,7 +250,7 @@ From top to bottom:
 2. **Step sequencer**: **SEQ** on/off, the lane (Slices, or one effect lane: Chop, Stutter, Repeat, Glitch, Rev, Mash), **CLR**, length (**1 Bar**), step size (**1/16**), **REC**, **TRACK** (play the slices over the track). Click a step to light it.
 3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. The key under it is lit (coloured glass) while the stem plays. Click it to turn the stem off (the key goes dark). Click it again to turn the stem on. (On the KIT tab the same stems are slide bars.)
 4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
-5. **Loop and mixer row**: **LOOP ON** (the repeat mode), **LOOP AUDIO** (the track's sound on / off with one click; lit = on; LOOP VOL stays where it is), **LOOP LEN**, **PAN**, **PITCH**, **RATE** (only with SYNC off), **JUMP GRID**.
+5. **Loop and mixer row**: **LOOP ON** (the repeat mode), **LOOP AUDIO** (the track's sound on / off with one click; lit = on; LOOP VOL stays where it is), **LOOP LEN**, **PAN**, **PITCH** (moves the pitch only: the tempo stays, with KEY on or off), **RATE** (only with SYNC off), **JUMP GRID**.
 
 ### DRAG LOOP
 

@@ -128,6 +128,7 @@ public:
     // the track's own clock, for its kit (audio thread): beats per output sample and the beat the playhead is on.
     // The kit runs on this, so loop and kit stay together whatever the deck's SYNC, pitch or stretch does.
     bool kitClockOk = false;
+    double kitTrackBpm = 0.0;   // the track's own tempo at the playhead (the kit's TEMPO FIT)
     double kitClockBps = 0.0, kitClockBeat = 0.0;
     void cueDown (int cue, const BeatContext& ctx);
     void cueUp (int cue);
@@ -361,6 +362,7 @@ private:
     float klTonal = 0.f;   // keylock tonality limit (fraction of the sample rate)
     int klLatency = 0;
     bool klWasOn = false;
+    bool pitchKl = false;   // PITCH moved with KEY off: the stretcher holds the tempo (it stays on until PITCH is 0 and the deck stops)
     juce::AudioBuffer<float> klIn, klOut, klGain;
     // Grid lock: synced decks are nudged (or snapped, after an effect lets go) onto the master beat phase
     double phaseNudge = 1.0;

@@ -168,9 +168,12 @@ struct Biquad
 // One row's playback: two voices (a new hit crossfades the old one out), shaper, EQ
 struct RowEngine
 {
-    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; int dir = 1; };
+    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0, adv = 1.0, gPhase = 0.0, gStart[2] { 0.0, 0.0 }; bool gran = false; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; int dir = 1; };
     Voice v[2];
     int next = 0;
+    // TEMPO FIT: how much faster than the track the slices play in time (master BPM / track BPM under SYNC; 1 = as cut).
+    // The pitch (PIT) stays apart: a slice is time-stretched with two crossfading grains when the two differ
+    double fit = 1.0;
     Biquad eq[3], bandHp[2], bandLp[2];        // the row's band (rowBand), before the EQ, when bandOn
     double bandRate = 0.0;
     float bandKeyHp = -2.f, bandKeyLp = -2.f;   // the band the band filters are set for
@@ -202,7 +205,7 @@ struct RowEngine
     void stop (double outRate, int fxSamples);
     float eqKey[3] { 1e9f, 1e9f, 1e9f };
     float level = 0.f;
-    void trigger (const Hit& h, double speed, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false, double forceLen = 0.0);
+    void trigger (const Hit& h, double speed, double adv, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false, double forceLen = 0.0);
     // adds this row into L/R (n samples); gain includes row volume, mute/solo and the deck gain.
     // trigHit: hit index | velocity << 8
     void render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, double samplesPerStep,
@@ -303,6 +306,11 @@ public:
     std::atomic<bool> padRec { false }, noteRepeat { false }, fullLevel { false }, erase { false };
     std::atomic<int> swingGrid { 0 };     // 0 = 1/16 swing (the second 1/16 of each 1/8 is late), 1 = 1/8 swing (the "and" of each beat is late)
     bool swungStep (long long a) const { return swingGrid.load() == 1 ? (((a % 4) + 4) % 4) == 2 : (a & 1) != 0; }
+    // TEMPO FIT (set by the processor each block): the track's own BPM and whether the deck is on SYNC.
+    // Under SYNC each slice plays at the master tempo (shorter / longer) and keeps its pitch
+    std::atomic<float> trackBpm { 0.f };
+    std::atomic<bool> fitOn { false };
+    double fitFor (double bpm) const { const double t = trackBpm.load(); return fitOn.load() && t > 20.0 && bpm > 20.0 ? juce::jlimit (0.25, 4.0, bpm / t) : 1.0; }
     std::atomic<float> swing { 0.62f };   // kit SWING: 0.50 = straight .. 0.75 = hard shuffle (share of each 1/8 the first 1/16 takes)
     std::atomic<bool> bands { true };   // BANDS: each row plays through its own frequency band (rowBand)
     std::atomic<int> nrRate { 2 };

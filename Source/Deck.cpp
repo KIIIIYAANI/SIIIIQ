@@ -1238,7 +1238,12 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     out.clear();
     kitTapUsed = false;
     // With keylock the engine runs ahead by the stretcher's latency, so what you hear is exactly on the grid
-    const bool klOn = pKeylock->load() > 0.5f;
+    // KEY on: tempo changes keep the pitch, PITCH keeps the tempo. KEY off: tempo changes bend the pitch (varispeed),
+    // but PITCH still keeps the tempo (the stretcher moves the pitch only)
+    const bool keyOn = pKeylock->load() > 0.5f;
+    if (std::abs (pPitch->load()) > 0.005f) pitchKl = true;
+    else if (! uiPlaying.load()) pitchKl = false;
+    const bool klOn = keyOn || pitchKl;
     BeatContext ctx = stretched (hostCtx);
     if (klOn) ctx.beatPos += klLatency * ctx.beatsPerSample;
     {
@@ -1267,6 +1272,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     const bool wrap = pWrap->load() > 0.5f || pKitOn->load() > 0.5f;   // KIT ON: the track always loops (the kit keeps its clock)
     const double headSpeed = srcRatio * tempoRatio * (keylock ? 1.0 : pitchRatio);
     kitClockOk = spbLocal > 1.0;
+    kitTrackBpm = kitClockOk ? sample->sampleRate * 60.0 / spbLocal : 0.0;
     kitClockBps = kitClockOk ? headSpeed / spbLocal : 0.0;
     kitClockBeat = kitClockOk ? g.beat (main.pos) : 0.0;
 
@@ -1682,7 +1688,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     if (keylock)
     {
         const double heard = tempoRatio * phaseNudge * (klTdPitch ? 1.0 : juce::jmax (0.05, std::abs (tdSpeed)));
-        stretch.setTransposeFactor ((float) juce::jlimit (0.25, 4.0, pitchRatio / heard), klTonal);
+        stretch.setTransposeFactor ((float) juce::jlimit (0.25, 4.0, keyOn ? pitchRatio / heard : pitchRatio), klTonal);
         const float* ins[2] { L, R };
         float* outs[2] { klOut.getWritePointer (0), klOut.getWritePointer (1) };
         stretch.process (ins, numSamples, outs, numSamples);
@@ -1708,7 +1714,9 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     {
         const float pan = pPan->load(), g = pGain->load() * juce::Decibels::decibelsToGain (pTrim->load());
         // keylock: hits keep their pitch and follow the tempo (time-stretched); off: varispeed, like the deck
-        renderHits (L, R, numSamples, srcRatio * pitchRatio * (keylock ? 1.0 : tempoRatio), srcRatio * tempoRatio * (keylock ? 1.0 : pitchRatio),
+        // (PITCH with KEY off: the pitch moves, the time follows the tempo, varispeed for tempo changes)
+        const bool hk = keylock && keyOn;
+        renderHits (L, R, numSamples, srcRatio * pitchRatio * (hk ? 1.0 : tempoRatio), srcRatio * tempoRatio * (keylock ? 1.0 : pitchRatio),
                     g * juce::jmin (1.f, 1.f - pan), g * juce::jmin (1.f, 1.f + pan));
     }
 
