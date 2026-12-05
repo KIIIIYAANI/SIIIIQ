@@ -4,7 +4,7 @@
 
 // COMPUTER AUDIO: records what the computer plays (a video, a call, a movie clip) through a macOS audio tap
 // (macOS 14.2 or later). Nothing runs until you pick the Computer Audio source; then macOS asks once for
-// permission. STEM SIIQ's own output is left out of the tap, so it never records itself.
+// permission. SIIIIQ's own output is left out of the tap, so it never records itself.
 class SystemAudio
 {
 public:

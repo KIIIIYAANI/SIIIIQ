@@ -6117,7 +6117,7 @@ void DeckStrip::chooseFile()
         auto f = fc.getResult();
         if (f.existsAsFile()) proc.backup ("before load deck " + juce::String (deck + 1));
         if (f.existsAsFile() && ! proc.loadFile (deck, f))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "STEM SIIQ", "Couldn't read " + f.getFileName());
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "SIIIIQ", "Couldn't read " + f.getFileName());
     });
 }
 
@@ -8414,7 +8414,7 @@ void MeltdeckEditor::mouseDown (const juce::MouseEvent& e)
 // Writes the manual that's built into the app/plugin next to the recordings and opens it in the browser
 static void openManual()
 {
-    auto f = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ/STEM SIIQ Manual.html");
+    auto f = juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SIIIIQ/SIIIIQ Manual.html");
     f.getParentDirectory().createDirectory();
     f.replaceWithData (BinaryData::Manual_html, (size_t) BinaryData::Manual_htmlSize);
     f.startAsProcess();
@@ -8453,7 +8453,7 @@ void MeltdeckEditor::offerCrashRestore()
     if (files.isEmpty()) return;
     std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getLastModificationTime() > b.getLastModificationTime(); });
     const auto f = files[0];
-    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "STEM SIIQ did not close normally",
+    juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "SIIIIQ did not close normally",
         "Open your last autosave?\n\n" + f.getFileNameWithoutExtension() + "\nsaved " + f.getLastModificationTime().formatted ("%d %b %H:%M:%S"),
         "Open it", "Not now", this,
         juce::ModalCallbackFunction::create ([this, f] (int r)
@@ -8572,7 +8572,7 @@ public:
             auto res = juce::File::getSpecialLocation (juce::File::currentApplicationFile).getChildFile ("Contents/Resources/Source");
             if (res.isDirectory()) res.revealToUser();
             else juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Source code",
-                     "The source code ships inside the STEM SIIQ app: right-click the app > Show Package Contents > Contents/Resources/Source.");
+                     "The source code ships inside the SIIIIQ app: right-click the app > Show Package Contents > Contents/Resources/Source.");
         };
         filter();
         setSize (760, 560);
@@ -8629,7 +8629,7 @@ private:
         {
             const auto f = fc.getResult();
             if (f == juce::File()) return;
-            juce::XmlElement x ("STEM_SIIQ_SETTINGS");
+            juce::XmlElement x ("SIIIIQ_SETTINGS");
             for (auto* p : all)
             {
                 auto* e = x.createNewChildElement ("param");
@@ -8647,7 +8647,7 @@ private:
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
         {
             auto x = juce::XmlDocument::parse (fc.getResult());
-            if (x == nullptr || ! x->hasTagName ("STEM_SIIQ_SETTINGS")) return;
+            if (x == nullptr || ! (x->hasTagName ("SIIIIQ_SETTINGS") || x->hasTagName ("STEM_SIIQ_SETTINGS"))) return;
             for (auto* e : x->getChildWithTagNameIterator ("param"))
                 if (auto* p = proc.apvts.getParameter (e->getStringAttribute ("id")))
                     p->setValueNotifyingHost (p->convertTo0to1 (p->getNormalisableRange().snapToLegalValue ((float) e->getDoubleAttribute ("raw", p->convertFrom0to1 (p->getValue())))));
@@ -8814,7 +8814,7 @@ void MeltdeckEditor::showFilesMenu()
     {
         juce::DialogWindow::LaunchOptions lo;
         lo.content.setOwned (new MatrixAdmin (proc));
-        lo.dialogTitle = "STEM SIIQ  //  MATRIX ADMIN";
+        lo.dialogTitle = "SIIIIQ  //  MATRIX ADMIN";
         lo.dialogBackgroundColour = juce::Colour (0xff020604);
         lo.escapeKeyTriggersCloseButton = true;
         lo.resizable = true;
@@ -8823,7 +8823,7 @@ void MeltdeckEditor::showFilesMenu()
         lo.launchAsync();
     });
     m.addSeparator();
-    // sessions: every run autosaves (each minute and on close) to its own file in ~/Music/STEM SIIQ/Sessions
+    // sessions: every run autosaves (each minute and on close) to its own file in ~/Music/SIIIIQ/Sessions
     m.addSectionHeader ("SESSION");
     m.addItem ("New session (fresh decks)", [this]
     {
@@ -8893,7 +8893,7 @@ void MeltdeckEditor::showFilesMenu()
     m.addItem ("Delete all stems now", [this]
     {
         juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::WarningIcon, "Delete all stems?",
-            "Deletes every separated stem folder in ~/Music/STEM SIIQ/Stems. Decks keep the stems they have loaded until you load a new track.",
+            "Deletes every separated stem folder in ~/Music/SIIIIQ/Stems. Decks keep the stems they have loaded until you load a new track.",
             "Delete", "Cancel", this,
             juce::ModalCallbackFunction::create ([this] (int r)
             {
@@ -9415,7 +9415,7 @@ void MeltdeckEditor::openAudioSetup()
     sel->setSize (520, 420);
     juce::DialogWindow::LaunchOptions o;
     o.content.setOwned (sel);
-    o.dialogTitle = "STEM SIIQ Virtual Out / External In";
+    o.dialogTitle = "SIIIIQ Virtual Out / External In";
     o.dialogBackgroundColour = plate2;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;

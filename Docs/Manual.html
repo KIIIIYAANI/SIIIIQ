@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>STEM SIIQ Manual</title>
+<title>SIIIIQ Manual</title>
 <style>
 :root {
   --bg: #0e0f13; --panel: #171920; --panel2: #1f222b; --text: #e9ebf2; --dim: #9aa0ae; --line: #2b2f3a;
@@ -83,7 +83,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 </nav>
 <main>
 
-<h1>STEM SIIQ</h1>
+<h1>SIIIIQ</h1>
 <p class="lead">Four-deck hot-cue sampler and glitch machine. This manual explains every control: what it does, its range, and how it plays with the others.</p>
 
 <h2 id="quick">Quick start</h2>
@@ -129,13 +129,13 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <h2 id="tempo">Tempo &amp; grid</h2>
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
-<tr><td>Beat tracking</td><td>When a track loads, STEM SIIQ detects its tempo (to 0.01 BPM) and its first downbeat, puts the grid there and switches SYNC on, so the master BPM drives it straight away.</td></tr>
+<tr><td>Beat tracking</td><td>When a track loads, SIIIIQ detects its tempo (to 0.01 BPM) and its first downbeat, puts the grid there and switches SYNC on, so the master BPM drives it straight away.</td></tr>
 <tr><td>Tempo display</td><td>With SYNC on it shows the <b>master</b> tempo (drag it to change the master), with the track's own BPM underneath. With SYNC off it shows and sets the track's BPM.</td></tr>
 <tr><td>M / S</td><td>Mute this deck / solo it (only soloed decks are heard).</td></tr>
 <tr><td>ARM / TAKE</td><td><b>TAKE</b> (top bar) records the master mix (<b>Mix</b>) and every deck with <b>ARM</b> lit, each to its own WAV in one folder (Recordings/Take_&lt;date&gt;: Master.wav, Deck 1.wav ...), sample-aligned, after each deck's FX, mute and solo. Bar Sync and Format apply. Files menu: Show last take.</td></tr>
 <tr><td>Stretch</td><td>Beside KEY: the deck plays at 1/4x ... 4x the master tempo and stays on the grid (1/2x = half time). KEY on keeps the pitch. Slice hits follow too: with KEY on they're time-stretched, so a slice lasts its musical length at any tempo.</td></tr>
 <tr><td>Loop scrub</td><td>Drag a running loop on the waveform to slide it along the track in beats. It keeps its length and stays on the beat. Lengths (Loop, Jump Grid, Chop and Glitch windows) go up to 32 bars.</td></tr>
-<tr><td>Beat map</td><td>Real tracks drift (live drummers, vinyl rips, tempo automation), so one BPM can be 25–30 ms off by the end of a track. STEM SIIQ tracks <b>every beat</b> and builds a beat map: loops, quantize, jumps, slices, Stutter/Repeat/Chop/Glitch and the step sequencer all count the track's real beats, and synced playback stretches each beat onto the master beat. Loops are exactly N real beats long, so they cut on the music. Steady tracks keep a straight grid. Typing or dragging SMP BPM switches to a straight grid at that tempo; GRID snaps the downbeat to the nearest tracked beat.</td></tr>
+<tr><td>Beat map</td><td>Real tracks drift (live drummers, vinyl rips, tempo automation), so one BPM can be 25–30 ms off by the end of a track. SIIIIQ tracks <b>every beat</b> and builds a beat map: loops, quantize, jumps, slices, Stutter/Repeat/Chop/Glitch and the step sequencer all count the track's real beats, and synced playback stretches each beat onto the master beat. Loops are exactly N real beats long, so they cut on the music. Steady tracks keep a straight grid. Typing or dragging SMP BPM switches to a straight grid at that tempo; GRID snaps the downbeat to the nearest tracked beat.</td></tr>
 <tr><td>SMP BPM (big display)</td><td>The tempo the sample was recorded at, detected on load. If a track is mis-detected (rare: free-tempo or beatless music), drag it or press GRID on a downbeat. Drag it, click to type, or right-click for ×2 / ½.</td></tr>
 <tr><td>SYNC lamp</td><td>On: the deck plays at the master tempo (stretched by Master BPM ÷ Smp BPM). Off: the <b>Rate</b> knob sets the speed instead.</td></tr>
 <tr><td>Bottom line</td><td>The tempo the deck is actually playing at. Green <b>ON GRID</b> means it matches the master.</td></tr>
@@ -237,10 +237,10 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td><code>A S D F</code></td><td><code>J K L ;</code></td><td>5–8</td></tr>
 <tr><td><code>Z X C V</code></td><td><code>M , . /</code></td><td>1–4</td></tr>
 </table>
-<p>With Slices On, keys play slices 1–16; with it off, keys 1–8 play the hot cues. Holding a key is a held pad (for Gate). Keys arrive as MIDI notes on channel 16, so <b>MIDI LEARN</b> works with them: click any control, then press a key. Shortcuts with Cmd, Ctrl or Alt still work. In a DAW, click STEM SIIQ's window first, and switch off the host's own computer-keyboard MIDI if it grabs the keys.</p>
+<p>With Slices On, keys play slices 1–16; with it off, keys 1–8 play the hot cues. Holding a key is a held pad (for Gate). Keys arrive as MIDI notes on channel 16, so <b>MIDI LEARN</b> works with them: click any control, then press a key. Shortcuts with Cmd, Ctrl or Alt still work. In a DAW, click SIIIIQ's window first, and switch off the host's own computer-keyboard MIDI if it grabs the keys.</p>
 
 <h2 id="chop">Chop, explained</h2>
-<p>Chop is a live re-arranger. While it's on, every <b>Chop Step</b> STEM SIIQ plays a different beat-aligned chunk of the track instead of what's under the playhead. It picks those chunks at random from a <b>window</b> around the playhead.</p>
+<p>Chop is a live re-arranger. While it's on, every <b>Chop Step</b> SIIIIQ plays a different beat-aligned chunk of the track instead of what's under the playhead. It picks those chunks at random from a <b>window</b> around the playhead.</p>
 
 <figure>
 <svg viewBox="0 0 760 250" width="100%" role="img" aria-label="Chop window diagram">
@@ -342,7 +342,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 
 <h2 id="stems">Stems</h2>
 <p>Every track is separated automatically when it loads (or press <b>STEMS</b>) into <b>Vocals</b>, <b>Drums</b>, <b>Bass</b> (everything that isn't vocals or drums, below 230 Hz) and <b>Music</b> (the same, 230 Hz–20 kHz).</p>
-<p>Separation is <b>native</b>: the htdemucs network runs inside STEM SIIQ through Apple CoreML on the GPU, with the spectrogram and segment blending done in C++ exactly as Demucs does them. It's about 7× faster than real time and <b>progressive</b>: it starts at the playhead, so the stems are live where you're playing within about 1.5 seconds while the rest fills in. The button shows <code>STEMS n%</code>; parts of the track that aren't split yet play the full mix through every stem. The model is stored in <code>~/Library/Application Support/STEM SIIQ/models/</code>. If it's missing, STEM SIIQ falls back to Python Demucs.</p><p> Separated tracks are cached, so loading the same file again brings its stems back instantly (until they're auto-deleted). WAVs of each stem are saved in <code>~/Music/STEM SIIQ/Stems/&lt;track&gt;/</code> for dragging into Ableton.</p>
+<p>Separation is <b>native</b>: the htdemucs network runs inside SIIIIQ through Apple CoreML on the GPU, with the spectrogram and segment blending done in C++ exactly as Demucs does them. It's about 7× faster than real time and <b>progressive</b>: it starts at the playhead, so the stems are live where you're playing within about 1.5 seconds while the rest fills in. The button shows <code>STEMS n%</code>; parts of the track that aren't split yet play the full mix through every stem. The model is stored in <code>~/Library/Application Support/SIIIIQ/models/</code>. If it's missing, SIIIIQ falls back to Python Demucs.</p><p> Separated tracks are cached, so loading the same file again brings its stems back instantly (until they're auto-deleted). WAVs of each stem are saved in <code>~/Music/SIIIIQ/Stems/&lt;track&gt;/</code> for dragging into Ableton.</p>
 
 <h2 id="kit">Breakdown (KIT tab)</h2>
 <p>Every track you load is cut into labelled hits on 15 rows. Each row is one layer of the track with its own frequency band; the rows run from low to high.</p>
@@ -456,9 +456,9 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <h2 id="sessions">Sessions</h2>
 <p><b>Save progress:</b> click <b>SAVE</b> in the top bar or press <b>Cmd+S</b>. It saves now, also when no deck has a track. <b>Shift+click</b> or <b>Shift+Cmd+S</b> = Save as.</p>
 <p><b>Autosave is a safety net, and it is always on.</b> Within 5 s of any change, the session is written to its file. Each save goes to a temporary file first, and replaces the old file only when the new one reads back whole. So a crash or a full disk during a save cannot damage your last good save.</p>
-<p><b>Backups:</b> STEM SIIQ keeps older copies in <code>~/Music/STEM SIIQ/Sessions/Backups/&lt;session&gt;/</code>. It makes one every 5 minutes when something changed. It also makes one <b>before</b> each risky action: CLEAR, GROOVE, DICE, clear row, delete or paste steps, a pattern copy or clear, loading a track, Fresh deck, New session and Open session. It keeps the newest 40 per session. Use <b>MENU &gt; SESSION &gt; Restore a backup...</b>: your current session is backed up first, and the backup opens as a new "(restored)" session.</p>
+<p><b>Backups:</b> SIIIIQ keeps older copies in <code>~/Music/SIIIIQ/Sessions/Backups/&lt;session&gt;/</code>. It makes one every 5 minutes when something changed. It also makes one <b>before</b> each risky action: CLEAR, GROOVE, DICE, clear row, delete or paste steps, a pattern copy or clear, loading a track, Fresh deck, New session and Open session. It keeps the newest 40 per session. Use <b>MENU &gt; SESSION &gt; Restore a backup...</b>: your current session is backed up first, and the backup opens as a new "(restored)" session.</p>
 <p><b>After a crash:</b> if the app did not close normally, the next start asks if you want to open your last autosave.</p>
-<p>Every run is <b>saved by itself</b>, every minute and when you close, to its own file in <code>~/Music/STEM SIIQ/Sessions/</code> (once a deck has a track). <b>MENU &gt; SESSION</b>: <b>New session</b> (fresh decks, everything to default; your MIDI mappings stay), <b>Save session now</b>, <b>Save session as...</b>, <b>Open session...</b>, <b>Recent sessions</b>, <b>Open Sessions folder</b>. When you open a session, it keeps saving into that file.</p>
+<p>Every run is <b>saved by itself</b>, every minute and when you close, to its own file in <code>~/Music/SIIIIQ/Sessions/</code> (once a deck has a track). <b>MENU &gt; SESSION</b>: <b>New session</b> (fresh decks, everything to default; your MIDI mappings stay), <b>Save session now</b>, <b>Save session as...</b>, <b>Open session...</b>, <b>Recent sessions</b>, <b>Open Sessions folder</b>. When you open a session, it keeps saving into that file.</p>
 <h2 id="dragout">Drag-out (into your DAW)</h2>
 <p>Drag any of these straight into Ableton, Logic or Finder:</p>
 <table>
@@ -469,7 +469,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>MASTER (top bar)</td><td>The master file from the last <b>TAKE</b>.</td></tr>
 <tr><td>TAKE (deck header)</td><td>That deck's file from the last TAKE (arm the deck first).</td></tr>
 </table>
-<p>Kit renders are written to <code>~/Music/STEM SIIQ/Recordings/Breakdown/</code> as 24-bit WAV, named after the track, row and tempo. A handle is greyed out until there's something to drag.</p>
+<p>Kit renders are written to <code>~/Music/SIIIIQ/Recordings/Breakdown/</code> as 24-bit WAV, named after the track, row and tempo. A handle is greyed out until there's something to drag.</p>
 
 <h2 id="fx">FX rack (bottom row)</h2>
 <p>Each unit has an on button, a <b>SEQ</b> button, a row of target buttons and three knobs. Chain order is always Pitch Dist → Distort → Gate → Melt → Freeze → PingPong → Reverb. Every unit fades in and out, so switching it never clicks.</p>
@@ -515,7 +515,7 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <table>
 <tr><th>Control</th><th>What it does</th></tr>
 <tr><td>Rec To</td><td>The deck the finished take loads into.</td></tr>
-<tr><td>Rec Source</td><td><b>Plugin/App Input</b>: your audio interface or mic (standalone: Options → Audio/MIDI Settings → Input). <b>External Input</b>: the input chosen in AUDIO I/O. <b>Master (Resample)</b>: STEM SIIQ's own output.</td></tr>
+<tr><td>Rec Source</td><td><b>Plugin/App Input</b>: your audio interface or mic (standalone: Options → Audio/MIDI Settings → Input). <b>External Input</b>: the input chosen in AUDIO I/O. <b>Master (Resample)</b>: SIIIIQ's own output.</td></tr>
 <tr><td>Bar Sync</td><td>Recording starts on the next bar and stops at the end of a bar, so the take loops cleanly at the master tempo.</td></tr>
 <tr><td>Format</td><td>WAV 24-bit, MP3 320 kbps or AAC 320 kbps. A WAV is always kept; MP3/AAC is an extra copy.</td></tr>
 <tr><td>REC</td><td>Start/stop. There's no length limit (takes stream to disk). The take loads into <i>Rec To</i>.</td></tr>
@@ -523,11 +523,11 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 <tr><td>Input meter</td><td>The recording source's level. <b>NO SIGNAL</b> means the take will be silent: check the input device.</td></tr>
 </table>
 
-<h2 id="virtual">Virtual out (record STEM SIIQ in Ableton)</h2>
+<h2 id="virtual">Virtual out (record SIIIIQ in Ableton)</h2>
 <ol>
   <li>Click <b>VIRTUAL OUT</b>, then <b>AUDIO I/O</b>, and choose <b>BlackHole 2ch</b> as the output.</li>
   <li>In Ableton, set the audio input to BlackHole 2ch (or use an Aggregate Device with your interface).</li>
-  <li>Arm a track with that input and record. You still hear STEM SIIQ on your normal output.</li>
+  <li>Arm a track with that input and record. You still hear SIIIIQ on your normal output.</li>
 </ol>
 
 <h2 id="midi">MIDI</h2>
@@ -585,14 +585,14 @@ ol li, ul li { margin: 4px 0; max-width: 72ch; }
 </table>
 
 <h2 id="matrix">Matrix admin and source code</h2>
-<p>MENU &gt; <b>Matrix admin</b> opens a list of every setting in the app (more than 300). Type in the search box to find one (by name or id: <code>d1_</code> = deck 1, <code>eq</code>, <code>kit</code>, <code>rec</code> ...). Change it there, or press <b>DEF</b> to set it back to its default. <b>SAVE XML</b> writes every setting to a plain XML file you can read and edit; <b>LOAD XML</b> reads it back. <b>ALL DEFAULT</b> resets every setting (your patterns, kits and tracks stay). <b>SOURCE CODE</b> opens the app's source, which ships inside the app (STEM SIIQ.app &gt; Show Package Contents &gt; Contents/Resources/Source).</p>
-<p><b>Privacy and access.</b> STEM SIIQ has no network code: it does not go online, send data or check for updates. It asks for the microphone only when you record or monitor an input, and for computer audio only when you pick COMPUTER in the sampler. It writes only to ~/Music/STEM SIIQ (recordings, stems, sessions) and ~/Library/Application Support/STEM SIIQ (settings and the stem model). The only outside programs it can start are <code>lame</code> (for MP3 export, if you installed it) and an optional Python stem engine you set up yourself.</p>
+<p>MENU &gt; <b>Matrix admin</b> opens a list of every setting in the app (more than 300). Type in the search box to find one (by name or id: <code>d1_</code> = deck 1, <code>eq</code>, <code>kit</code>, <code>rec</code> ...). Change it there, or press <b>DEF</b> to set it back to its default. <b>SAVE XML</b> writes every setting to a plain XML file you can read and edit; <b>LOAD XML</b> reads it back. <b>ALL DEFAULT</b> resets every setting (your patterns, kits and tracks stay). <b>SOURCE CODE</b> opens the app's source, which ships inside the app (SIIIIQ.app &gt; Show Package Contents &gt; Contents/Resources/Source).</p>
+<p><b>Privacy and access.</b> SIIIIQ has no network code: it does not go online, send data or check for updates. It asks for the microphone only when you record or monitor an input, and for computer audio only when you pick COMPUTER in the sampler. It writes only to ~/Music/SIIIIQ (recordings, stems, sessions) and ~/Library/Application Support/SIIIIQ (settings and the stem model). The only outside programs it can start are <code>lame</code> (for MP3 export, if you installed it) and an optional Python stem engine you set up yourself.</p>
 
 <h2 id="files">Files &amp; stem cleanup</h2>
 <table>
 <tr><th>Item</th><th>Where / what</th></tr>
-<tr><td>Recordings</td><td><code>~/Music/STEM SIIQ/Recordings/</code></td></tr>
-<tr><td>Stems</td><td><code>~/Music/STEM SIIQ/Stems/</code></td></tr>
+<tr><td>Recordings</td><td><code>~/Music/SIIIIQ/Recordings/</code></td></tr>
+<tr><td>Stems</td><td><code>~/Music/SIIIIQ/Stems/</code></td></tr>
 <tr><td>Stem auto-delete</td><td>MENU → Stem auto-delete: 4, 6, 12 or 24 hours (default), or never. The clock starts when the stems are made. Cleanup runs at startup and every 10 minutes, and never touches a separation that's still running. Decks keep stems they've already loaded.</td></tr>
 <tr><td>Delete all stems now</td><td>MENU → Delete all stems now (asks first).</td></tr>
 </table>

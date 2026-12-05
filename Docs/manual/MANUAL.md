@@ -1,7 +1,7 @@
-# STEM SIIQ user manual
+# SIIIIQ user manual
 
-STEM SIIQ is a four-deck loop and breakdown instrument. It runs as a Mac app (Standalone) and as a VST3 / AU plug-in.
-Load a track. STEM SIIQ finds the tempo, splits the stems and cuts the track into drum and music hits (the **kit**).
+SIIIIQ is a four-deck loop and breakdown instrument. It runs as a Mac app (Standalone) and as a VST3 / AU plug-in.
+Load a track. SIIIIQ finds the tempo, splits the stems and cuts the track into drum and music hits (the **kit**).
 Then you play the track (the **loop**) and the kit together, add effects, and drag the result into your DAW.
 
 The pictures in this manual come from the app's own test snapshots.
@@ -206,7 +206,7 @@ Right-click a rank name or its slice name and pick **Edit slice ... (start, leng
 
 Right-click a rank name or its slice name to open the slice bank menu.
 
-- **Save to the bank**: the slice goes to `~/Music/STEM SIIQ/Slice Bank/<Category>/<Song>/`. The file name is `<Song> - <Category> 01 [slice name].wav`.
+- **Save to the bank**: the slice goes to `~/Music/SIIIIQ/Slice Bank/<Category>/<Song>/`. The file name is `<Song> - <Category> 01 [slice name].wav`.
 - **Save as a favourite**: the slice goes to the bank and also to `Slice Bank/Favourites/<Category>/<Song>/`.
 - **Save all slices** of the rank, or of every rank, in one step.
 - A dot in the slice name box means the slice is in the bank. A star means it is a favourite.
@@ -445,7 +445,7 @@ Seven units: **PITCH DIST**, **DISTORT**, **GATE**, **MELT**, **FREEZE**, **PING
 
 ## 14. Drag out and export
 
-All files go to `~/Music/STEM SIIQ/Recordings/Breakdown/`.
+All files go to `~/Music/SIIIIQ/Recordings/Breakdown/`.
 
 | Where | What you get |
 |---|---|
@@ -533,8 +533,8 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 
 - The session saves by itself within 5 seconds of a change, and backups are kept. After a crash, the next start offers the last autosave.
 - **MENU > Session**: New, Save, Save as, Open, Recent, Restore a backup.
-- Stems are written to `~/Music/STEM SIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**).
-- Recordings and takes: `~/Music/STEM SIIQ/Recordings/`.
+- Stems are written to `~/Music/SIIIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**).
+- Recordings and takes: `~/Music/SIIIIQ/Recordings/`.
 
 ## Small notes
 

@@ -8,7 +8,7 @@
 class RecordWriterThread : public juce::Thread
 {
 public:
-    explicit RecordWriterThread (MeltdeckProcessor& p) : juce::Thread ("STEM SIIQ recorder"), proc (p) {}
+    explicit RecordWriterThread (MeltdeckProcessor& p) : juce::Thread ("SIIIIQ recorder"), proc (p) {}
     ~RecordWriterThread() override { stopThread (4000); }
 
     void run() override
@@ -39,7 +39,7 @@ private:
     {
         auto folder = proc.getRecordingsFolder();
         folder.createDirectory();
-        file = folder.getNonexistentChildFile ("STEMSIIQ_D" + juce::String (proc.recDeck.load() + 1) + "_"
+        file = folder.getNonexistentChildFile ("SIIIIQ_D" + juce::String (proc.recDeck.load() + 1) + "_"
                                                    + juce::Time::getCurrentTime().formatted ("%Y%m%d_%H%M%S"), ".wav");
         written = 0;
         std::unique_ptr<juce::FileOutputStream> os (file.createOutputStream());
@@ -78,7 +78,7 @@ private:
 class TakeWriterThread : public juce::Thread
 {
 public:
-    explicit TakeWriterThread (MeltdeckProcessor& p) : juce::Thread ("STEM SIIQ takes"), proc (p) {}
+    explicit TakeWriterThread (MeltdeckProcessor& p) : juce::Thread ("SIIIIQ takes"), proc (p) {}
     ~TakeWriterThread() override { stopThread (4000); }
 
     void run() override
@@ -156,21 +156,27 @@ private:
     bool open = false, finalising = false;
 };
 
-// The app was called Meltdeck: move its folders (recordings, stems, models) to the STEM SIIQ names, once
+// Old names: the app was Meltdeck, then STEM SIIQ. Move its folders (recordings, stems, sessions, models) to the
+// SIIIIQ names, once. A link stays at the old name (the stem engine's Python setup has the old path inside it)
 static bool migrateOldFolders()
 {
+    if (juce::SystemStats::getEnvironmentVariable ("SIIQ_HOME", {}).isNotEmpty()) return false;   // (tests: never your folders)
     auto move = [] (const juce::File& from, const juce::File& to)
     {
-        if (from.isDirectory() && ! to.exists()) from.moveFileTo (to);
+        if (from.isDirectory() && ! from.isSymbolicLink() && ! to.exists() && from.moveFileTo (to))
+            to.createSymbolicLink (from, false);
     };
     const auto music = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
     const auto app = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Application Support");
-    move (music.getChildFile ("Meltdeck"), music.getChildFile ("STEM SIIQ"));
-    move (app.getChildFile ("Meltdeck"), app.getChildFile ("STEM SIIQ"));
+    for (const char* old : { "STEM SIIQ", "Meltdeck" })
+    {
+        move (music.getChildFile (old), music.getChildFile ("SIIIIQ"));
+        move (app.getChildFile (old), app.getChildFile ("SIIIIQ"));
+    }
     // the standalone's saved setup (audio device, last session)
-    if (const auto oldSet = app.getChildFile ("Meltdeck.settings"), newSet = app.getChildFile ("STEM SIIQ.settings");
-        oldSet.existsAsFile() && ! newSet.exists())
-        oldSet.copyFileTo (newSet);
+    for (const char* old : { "STEM SIIQ.settings", "Meltdeck.settings" })
+        if (const auto oldSet = app.getChildFile (old), newSet = app.getChildFile ("SIIIIQ.settings"); oldSet.existsAsFile() && ! newSet.exists())
+            oldSet.copyFileTo (newSet);
     return true;
 }
 
@@ -1291,11 +1297,11 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 }
 
 //==============================================================================
-// the app's home folder (Music/STEM SIIQ). SIIQ_HOME moves it (the tests use a scratch folder, never yours)
+// the app's home folder (Music/SIIIIQ). SIIQ_HOME moves it (the tests use a scratch folder, never yours)
 static juce::File siiqHome()
 {
     if (const auto t = juce::SystemStats::getEnvironmentVariable ("SIIQ_HOME", {}); t.isNotEmpty()) return juce::File (t);
-    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("STEM SIIQ");
+    return juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("SIIIIQ");
 }
 
 juce::File MeltdeckProcessor::getRecordingsFolder() const
@@ -1363,7 +1369,7 @@ void MeltdeckProcessor::finishRecording (const juce::File& f, juce::int64 sample
             auto dest = f.withFileExtension (aac ? "m4a" : "mp3");
             TrackInfo tags;
             tags.title = "Deck " + juce::String (deck + 1) + " take " + juce::Time::getCurrentTime().formatted ("%H:%M:%S");
-            tags.artist = "STEM SIIQ";
+            tags.artist = "SIIIIQ";
             encodeState = 1;
             auto alive = aliveFlag;
             juce::Thread::launch ([this, alive, f, dest, tags, aac]
@@ -1397,7 +1403,7 @@ void MeltdeckProcessor::finishTake (const juce::File& folder, const juce::Array<
             {
                 TrackInfo tags;
                 tags.title = f.getFileNameWithoutExtension() + " (" + stamp + ")";
-                tags.artist = "STEM SIIQ";
+                tags.artist = "SIIIIQ";
                 ok = encodeCompressed (f, f.withFileExtension (aac ? "m4a" : "mp3"), 320, tags, aac) && ok;
                 if (! alive->load()) return;
             }
@@ -2315,7 +2321,7 @@ void MeltdeckProcessor::restoreLastRecordings()
     if (lastRecordedFile.isEmpty())
     {
         juce::File best; juce::Time bt;
-        for (auto& f : dir.findChildFiles (juce::File::findFiles, false, "STEMSIIQ_*.wav"))
+        for (auto& f : dir.findChildFiles (juce::File::findFiles, false, "SIIIIQ_*.wav;STEMSIIQ_*.wav"))
             if (f.getLastModificationTime() > bt) { best = f; bt = f.getLastModificationTime(); }
         if (best != juce::File()) lastRecordedFile = best.getFullPathName();
     }
@@ -2590,7 +2596,7 @@ bool writeWavStamped (const juce::File& f, const juce::AudioBuffer<float>& b, do
     f.deleteFile();
     auto os = f.createOutputStream();
     if (os == nullptr) return false;
-    auto meta = juce::WavAudioFormat::createBWAVMetadata (desc.substring (0, 250), "STEM SIIQ", {}, juce::Time::getCurrentTime(), timeRef, {});
+    auto meta = juce::WavAudioFormat::createBWAVMetadata (desc.substring (0, 250), "SIIIIQ", {}, juce::Time::getCurrentTime(), timeRef, {});
     if (! cues.empty())
     {
         meta.set ("NumCuePoints", juce::String ((int) cues.size()));
@@ -2768,7 +2774,7 @@ juce::String MeltdeckProcessor::renderDecksInTurn()
     dir.createDirectory();
     auto f = dir.getChildFile ("Master decks " + used + " A-D in turn " + juce::String (juce::roundToInt (bpm)) + " BPM "
                                + juce::Time::getCurrentTime().formatted ("%H-%M-%S") + ".wav");
-    if (! writeWavStamped (f, mix, rate, 0, cues, "STEM SIIQ | decks " + used + ", each deck's kit A-D, one after another | "
+    if (! writeWavStamped (f, mix, rate, 0, cues, "SIIIIQ | decks " + used + ", each deck's kit A-D, one after another | "
                                                     + juce::String (bpm, 2) + " bpm"))
         return {};
     return f.getFullPathName();
@@ -2866,7 +2872,7 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
     };
     auto toMp3 = [&] (const juce::File& wav)
     {
-        TrackInfo tags; tags.title = wav.getFileNameWithoutExtension(); tags.artist = "STEM SIIQ";
+        TrackInfo tags; tags.title = wav.getFileNameWithoutExtension(); tags.artist = "SIIIIQ";
         auto mp3 = wav.withFileExtension ("mp3");
         if (encodeCompressed (wav, mp3, 320, tags, false)) { wav.deleteFile(); return mp3; }
         return wav;   // no encoder: hand over the WAV
@@ -2910,7 +2916,7 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
                 juce::MidiMessageSequence meta;
                 meta.addEvent (juce::MidiMessage::tempoMetaEvent ((int) std::lround (60000000.0 / juce::jmax (1.0, bpm))), 0);
                 meta.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0);
-                meta.addEvent (juce::MidiMessage::textMetaEvent (3, "STEM SIIQ " + track), 0);
+                meta.addEvent (juce::MidiMessage::textMetaEvent (3, "SIIIIQ " + track), 0);
                 mf.addTrack (meta);
             }
             auto gmNote = [] (int r)

@@ -61,7 +61,7 @@ bool SystemAudio::start (double hostRate)
                 [exclude addObject: @(me)];
         }
         CATapDescription* desc = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses: exclude];
-        desc.name = @"STEM SIIQ computer audio";
+        desc.name = @"SIIIIQ computer audio";
         desc.privateTap = YES;
         desc.muteBehavior = CATapUnmuted;
         if (AudioHardwareCreateProcessTap (desc, &impl->tap) != noErr || impl->tap == kAudioObjectUnknown)
@@ -76,7 +76,7 @@ bool SystemAudio::start (double hostRate)
         }
         // a private aggregate device that holds only the tap
         NSString* uid = [[NSUUID UUID] UUIDString];
-        NSDictionary* d = @{ @kAudioAggregateDeviceNameKey: @"STEM SIIQ tap", @kAudioAggregateDeviceUIDKey: uid,
+        NSDictionary* d = @{ @kAudioAggregateDeviceNameKey: @"SIIIIQ tap", @kAudioAggregateDeviceUIDKey: uid,
                              @kAudioAggregateDeviceIsPrivateKey: @YES, @kAudioAggregateDeviceTapAutoStartKey: @YES,
                              @kAudioAggregateDeviceTapListKey: @[ @{ @kAudioSubTapUIDKey: desc.UUID.UUIDString, @kAudioSubTapDriftCompensationKey: @YES } ] };
         if (AudioHardwareCreateAggregateDevice ((__bridge CFDictionaryRef) d, &impl->agg) != noErr)

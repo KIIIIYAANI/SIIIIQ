@@ -65,7 +65,7 @@ static void setMask (Deck& d, int lane, uint32_t mask)
 
 int main (int argc, char** argv)
 {
-    // the tests never touch your Music/STEM SIIQ folder: sessions, recordings and the slice bank go to a scratch home
+    // the tests never touch your Music/SIIIIQ folder: sessions, recordings and the slice bank go to a scratch home
     const auto testHome = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("siiq_test_home");
     testHome.deleteRecursively();
     setenv ("SIIQ_HOME", testHome.getFullPathName().toRawUTF8(), 1);

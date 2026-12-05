@@ -23,7 +23,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "STEM SIIQ"; }
+    const juce::String getName() const override { return "SIIIIQ"; }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 4.0; }
@@ -164,7 +164,7 @@ public:
     KitOut kitOutOptions (int deck) const;
     void setKitOutOptions (int deck, const KitOut&);
     juce::StringArray renderKitFiles (int deck, int rowMask, const juce::String& label);
-    // SLICE BANK (Music/STEM SIIQ/Slice Bank): <Category>/<Song>/<Song> - <Category> nn [hit].wav;
+    // SLICE BANK (Music/SIIIIQ/Slice Bank): <Category>/<Song>/<Song> - <Category> nn [hit].wav;
     // favourites also go to Favourites/<Category>/<Song>/ (message thread)
     juce::File getSliceBankFolder() const;
     juce::String bankSongName (int deck) const;
