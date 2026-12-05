@@ -162,7 +162,7 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 | Control | What it does |
 |---|---|
 | **KIT ON** | Play the kit with the track. |
-| **LOOP** | The loop (track) audio on / off, with one click, as KIT ON is for the kit. LOOP VOL stays where it is. The same switch is under EQ ON on the EQ screen (**LOOP** and **KIT**). |
+| **LOOP** | The loop (track) audio on / off, with one click, as KIT ON is for the kit. LOOP VOL stays where it is. The same switch is under EQ ON on the EQ screen (**LOOP** and **KIT**), and on the LOOP tab as **LOOP AUDIO**. |
 | **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. **DRUMS and MUSIC cue apart**: a click acts only on the page you see, so the drums can play A while the music plays C. **Shift-click** = both pages. When the pages play different patterns, the status line says DRUMS / MUSIC for each. |
 | **CHAIN** | Play A → B → C → D, each for its count. |
 | **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. CUE END also works with **REV** on (the pattern "ends" at its top). **NOW** = at once (on the next 1/16), and the new pattern goes on from the same place in the bar, so you can switch when you want. |
@@ -247,7 +247,7 @@ From top to bottom:
 2. **Step sequencer**: **SEQ** on/off, the lane (Slices, or one effect lane: Chop, Stutter, Repeat, Glitch, Rev, Mash), **CLR**, length (**1 Bar**), step size (**1/16**), **REC**, **TRACK** (play the slices over the track). Click a step to light it.
 3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. The key under it is lit (coloured glass) while the stem plays. Click it to turn the stem off (the key goes dark). Click it again to turn the stem on. (On the KIT tab the same stems are slide bars.)
 4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
-5. **Loop and mixer row**: **LOOP ON**, **LOOP LEN**, **PAN**, **PITCH**, **RATE** (only with SYNC off), **JUMP GRID**.
+5. **Loop and mixer row**: **LOOP ON** (the repeat mode), **LOOP AUDIO** (the track's sound on / off with one click; lit = on; LOOP VOL stays where it is), **LOOP LEN**, **PAN**, **PITCH**, **RATE** (only with SYNC off), **JUMP GRID**.
 
 ### DRAG LOOP
 

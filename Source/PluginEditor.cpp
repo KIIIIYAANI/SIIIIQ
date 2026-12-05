@@ -5024,8 +5024,10 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
 
     // Pages
     auto page = [&] (int pg, const char* id, const char* label) { add (pageCtrls[pg], id, label, col); };
+    page (pgLoop, "loopAud", "Loop Audio");
+    pageCtrls[pgLoop].getLast()->getButton()->setTooltip ("LOOP AUDIO: the track's sound on / off (one click; LOOP VOL stays where it is). LOOP ON is the repeat mode, not the sound");
     page (pgLoop, "loopLen", "Loop Len");
-    pageHelp[pgLoop] = "LOOP: repeats the next Loop Len from the grid point at the playhead.";
+    pageHelp[pgLoop] = "LOOP ON: repeats the next Loop Len from the grid point at the playhead. LOOP AUDIO: the track's sound on / off.";
     page (pgRepeat, "repLen", "Repeat Len"); page (pgRepeat, "repKit", "Kit Too");
     pageHelp[pgRepeat] = "REPEAT: beat-repeats Repeat Len; the track keeps running underneath (slip). Kit Too: the kit repeats with it.";
     page (pgStutter, "stutRate", "Rate"); page (pgStutter, "stutRoll", "Roll"); page (pgStutter, "stutDecay", "Decay"); page (pgStutter, "stutKit", "Kit Too");
