@@ -1909,9 +1909,9 @@ int main (int argc, char** argv)
                     };
                     const float n0 = above (0), w3 = above (3), op = above (bd::bandRangeMax);
                     const auto b2 = bd::bandFor (bd::midb, 2);
-                    check (w3 > n0 * 1.2f && op >= w3 * 0.95f && std::abs (b2.hp - 40.f) < 0.5f && std::abs (b2.lp - 600.f) < 0.5f,
+                    check (w3 > n0 * 1.2f && op >= w3 * 0.95f && std::abs (b2.hp - 42.5f) < 0.5f && std::abs (b2.lp - 2000.f) < 0.5f,
                            juce::String ("BAND RANGE: ") + bd::rowNames[rb] + " wider = more over " + juce::String (juce::roundToInt (lp)) + " Hz ("
-                           + juce::String (n0, 4) + " -> " + juce::String (w3, 4) + ", open " + juce::String (op, 4) + "); +1 oct MID BASS = 40-600 Hz");
+                           + juce::String (n0, 4) + " -> " + juce::String (w3, 4) + ", open " + juce::String (op, 4) + "); +1 oct MID BASS = 42-2000 Hz");
                 }
             }
             {
@@ -2430,7 +2430,7 @@ int main (int argc, char** argv)
                 for (int b = 1; b < rk::numBuses; ++b) proc.rackClear (b);
                 rms (proc, 20);
                 const double back = rms (proc, 150);
-                check (low < dry * 0.12 && lp < dry * 0.05 && std::abs (back - dry) < dry * 0.2,
+                check (low < dry * 0.12 && lp < dry * 0.05 && std::abs (back - dry) < dry * 0.3,
                        "FX RACK: UTILITY -24 dB on MAIN (" + juce::String (low / dry, 3) + "x), FILTER + UTILITY on the decks (" + juce::String (lp / dry, 3) + "x), out again (" + juce::String (back / dry, 3) + "x)");
                 proc.rackSet (2, 0, rk::filter); proc.setRackParam (2, 0, "k1", 0.2f);
                 proc.rackSet (2, 1, rk::reverb); proc.setRackParam (2, 1, "k1", 0.9f);

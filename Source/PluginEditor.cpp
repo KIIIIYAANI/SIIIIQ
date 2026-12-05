@@ -2271,7 +2271,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     bandsBtn.setColour (juce::TextButton::buttonOnColourId, ck::lime);
     bandsBtn.setColour (juce::TextButton::textColourOnId, ink);
     bandsBtn.setToggleState (proc.getKit (d).bands.load(), juce::dontSendNotification);
-    bandsBtn.setTooltip ("BANDS: each row plays only its own frequency band (SUB under 80 Hz, MID BASS 80-300 Hz, HAT over 5 kHz ...). "
+    bandsBtn.setTooltip ("BANDS: each row plays only its own frequency band (SUB under 80 Hz, MID BASS 85 Hz-1 kHz: body + harmonics, HAT over 5 kHz ...). "
                          "Off: every slice plays full range. Right-click a rank name > BAND RANGE to make one rank's band wider (clearer) or tighter.");
     bandsBtn.onClick = [this] { proc.getKit (deck).bands.store (bandsBtn.getToggleState()); };
     toneBtn.onClick = [this] { setBank (false); };

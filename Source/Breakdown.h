@@ -19,7 +19,7 @@ inline const char* rowNames[] { "SUB BASS", "KICK", "MID BASS", "BASSLINE", "SNA
 struct RowBand { float hp, lp; };
 inline const RowBand rowBand[numRows] { { 0.f, 80.f },      // SUB BASS: the prominent stuff under 80 Hz
                                          { 30.f, 8000.f },   // KICK: low end + punch + beater click
-                                         { 80.f, 300.f },    // MID BASS
+                                         { 85.f, 1000.f },   // MID BASS: body 90-200 Hz over the sub, its harmonics (200-800 Hz+) give it its character
                                          { 30.f, 2000.f },   // BASSLINE: the whole bass part (its pluck and growl reach up to ~2 kHz)
                                          { 150.f, 0.f },     // SNARE: body + crack
                                          { 400.f, 0.f },     // CLAP: no body, all crack
