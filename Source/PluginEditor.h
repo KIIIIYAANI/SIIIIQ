@@ -700,6 +700,7 @@ class KitPage : public juce::Component, public juce::DragAndDropTarget
 public:
     KitPage (MeltdeckProcessor&, int deck, juce::Colour, const SkinState&);
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;   // the ranks' scroll bar
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -721,13 +722,19 @@ public:
     void itemDropped (const SourceDetails& d) override;
     void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
     void itemDragExit (const SourceDetails&) override { dropHover = false; repaint(); }
-    static constexpr int headH = 64, bodyH = 300;   // the rows' area (both rank pages share it)
-    // two rank pages: 0 = SUB BASS .. CYMBAL (the drums and bass), 1 = MELODY .. BREAK. Swipe up / down to switch
-    static constexpr int pageSplit = 9;
-    int rowPage() const { return rowPg; }
-    void setRowPage (int pg);
-    int pageR0() const { return rowPg == 0 ? 0 : pageSplit; }
-    int pageR1() const { return rowPg == 0 ? pageSplit : bd::numRows; }
+    static constexpr int headH = 64, bodyH = 300;   // the rows' area
+    // ONE rank list (no DRUMS / MUSIC pages): rowsVis ranks on screen, scroll up / down (wheel, trackpad, the scroll bar)
+    static constexpr int pageSplit = 9, rowsVis = 9;
+    int rowPage() const { return bd::groupOf (rowTop + rowsVis / 2); }   // the group most of the view shows (status, follow)
+    void setRowPage (int pg) { scrollRowsTo (pg == 0 ? 0 : bd::numRows - rowsVis); }   // (shows that group's ranks)
+    void scrollRowsTo (int top);
+    int rowTopNow() const { return rowTop; }
+    int viewFirst() const { return pageFirst(); }   // (tests) the first step on screen
+    void stepScroll (int halves) { pageBy (halves); }   // (tests) the steps by half a view
+    void setZoomSteps (int steps) { setZoom (steps); }   // (tests)
+    int visSteps() const { return vis(); }   // (tests)
+    int pageR0() const { return rowTop; }
+    int pageR1() const { return rowTop + rowsVis; }
     bool onPage (int r) const { return r >= pageR0() && r < pageR1(); }
     int rowAt (float y) const;   // the rank under y on this page (-1 = none)
     // set by the editor: true while the laptop KEYS play the decks (then plain letter hotkeys need Shift)
@@ -743,9 +750,10 @@ private:
     bool follow = true;
     struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, sw, dk, m, s, drag; };
     Cols cols() const;
-    int rowPg = 0, rowH = 20;   // rowH: set in resized() from the page's rank count (evenly spaced)
-    float swipeAcc = 0.f; juce::uint32 swipeAt = 0, swipeLast = 0;
-    juce::TextButton pageBtns[2];
+    int rowTop = 0, rowH = 20;   // rowTop: the first rank on screen; rowH: set in resized() (evenly spaced)
+    float swipeAcc = 0.f, stepAcc = 0.f; juce::uint32 swipeAt = 0, swipeLast = 0, edgeScrollAt = 0;
+    juce::Rectangle<float> rowBar() const;   // the ranks' scroll bar (left edge)
+    bool rowBarDrag = false;
     juce::Rectangle<float> rowRect (int r) const
     { return onPage (r) ? juce::Rectangle<float> { 0.f, (float) headH + (r - pageR0()) * rowH, (float) getWidth(), (float) rowH } : juce::Rectangle<float> { 0.f, -10000.f, (float) getWidth(), (float) rowH }; }
     juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }

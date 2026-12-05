@@ -96,7 +96,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 - **Precise jumps**: Shift-click jumps to exactly that point (no jump-grid snap). Zoomed in, drag the waveform left / right to move the track under the playhead, like moving a record.
 
 **LOOP CLOCK**: shows where the deck is in its loop, so you can time the next sequence on this deck or on another deck. It is on the open deck (right end of the waveform row), on each card, and on each small deck when the FX RACK is open.
-- One loop wide: the kit pattern (DRUMS page) when KIT ON, else the LOOP when LOOP ON is on, else 1 bar of the master clock.
+- One loop wide: the kit pattern (the group most of the rank list shows) when KIT ON, else the LOOP when LOOP ON is on, else 1 bar of the master clock.
 - Each bar is a block with its number; thin ticks are the beats. The beat now is lit, the part played so far is filled, and the white line is the playhead.
 - Top line: the playing pattern and the bar (for example **A  BAR 2/4**). Bottom: the time to the end (**1.5 BARS LEFT**, then **BEATS LEFT** in the last bar).
 - A cued pattern shows a blinking line with its letter at the point where it takes over (at the kit's CUE timing).
@@ -148,22 +148,20 @@ The kit has 15 **ranks** (rows). Each rank holds one kind of sound from the trac
 
 SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yellow) · MELODY, UNIQUE (blue) · VOX, ADLIB (green) · FILL, BREAK (grey).
 
-**Two rank pages.** The ranks are on two pages, so each row is taller and easier to read:
+**One rank list that scrolls.** All 15 ranks are in one list. 9 ranks show at a time, so each row stays tall and easy to read.
 
-- **DRUMS**: SUB BASS to CYMBAL (9 ranks).
-- **MUSIC**: MELODY to BREAK (6 ranks).
+- Swipe up or down on the trackpad (or turn the mouse wheel) over the rank names, the gap left of the grid, or the knobs. Each notch moves the list one rank. Over the steps and the hit names, the wheel still changes hits.
+- Or drag the slim **scroll bar** at the left edge of the ranks. Small arrows show when more ranks are above or below.
+- The ranks are still in two groups: **DRUMS** (SUB BASS to CYMBAL) and **MUSIC** (MELODY to BREAK). Each group can play its own pattern.
 
-To change the page:
+The app remembers the scroll place for each deck. A DUCK link to a rank that is off screen goes to the top or bottom edge, with that rank's name there.
 
-- Click **DRUMS** or **MUSIC** (left of the grid, on the second line).
-- Or swipe up or down on the trackpad (or turn the mouse wheel) over the rank names, the gap left of the grid, or the knobs. Swipe up for MUSIC, down for DRUMS. Over the steps and the hit names, the wheel still changes hits.
-
-The app remembers the page for each deck. A DUCK link to a rank on the other page goes to the edge of the page, with that rank's name there.
-
-**Duck across the pages** (for example the MUSIC ranks under the KICK):
-- Drag a rank's **DK** whip and hold it over **DRUMS** or **MUSIC**: that page comes up, and you can drop the whip on a rank there.
+**Duck across the groups** (for example the MUSIC ranks under the KICK):
+- Drag a rank's **DK** whip and hold it at the top or bottom edge of the ranks: the list scrolls, and you can drop the whip on any rank.
 - Or click the DK dot: **Duck under** lists every rank, in DRUMS and MUSIC groups.
-- The same menu has **Every MUSIC rank ducks under** (pick a drum rank) and **Every DRUMS rank ducks under** (pick a music rank): one click for a whole page. **Off for every rank** removes all duck links.
+- The same menu has **Every MUSIC rank ducks under** (pick a drum rank) and **Every DRUMS rank ducks under** (pick a music rank): one click for a whole group. **Off for every rank** removes all duck links.
+
+**Steps scroll by 2 bars.** The grid shows **4 bars** at a time (the zoom key can show 1, 2, 8 or 16). `<` and `>`, the `[` and `]` keys, or a side-to-side swipe (or Shift + wheel) over the steps move the view by **half** of it: 2 bars at a time, so you always see where you came from. With **FOLLOW** on, the view moves the same way with the playhead: 2 bars at a time, with the next 2 bars ahead in view.
 
 **Header row**
 
@@ -171,7 +169,7 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 |---|---|
 | **KIT ON** | Play the kit with the track. |
 | **LOOP** | The loop (track) audio on / off, with one click, as KIT ON is for the kit. LOOP VOL stays where it is. The same switch is under EQ ON on the EQ screen (**LOOP** and **KIT**), and on the LOOP tab as **LOOP AUDIO**. |
-| **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count. **DRUMS and MUSIC cue apart**: a click acts only on the page you see, so the drums can play A while the music plays C. **Shift-click** = both pages. When the pages play different patterns, the status line says DRUMS / MUSIC for each. |
+| **A B C D** | Patterns. Click to edit. While playing, a click cues the pattern for the next cycle. Right-click: copy, clear, chain count, and **Cue for DRUMS only** / **Cue for MUSIC only**. A click cues the pattern for every rank. The groups can still play apart (from the right-click menu): for example the drums play A while the music plays C. Then each rank shows its own group's playhead, and the status line says DRUMS / MUSIC. |
 | **CHAIN** | Play A → B → C → D, each for its count. |
 | **CUE** | When a pattern you pick takes over while the kit plays. **END** = when the playing pattern ends. **1 BAR, 1/2, 1/4, 1/8, 1/16** = on the next bar, half bar, beat, 1/8 or 1/16 of the master clock. The new pattern starts from its top. CUE END also works with **REV** on (the pattern "ends" at its top). **NOW** = at once (on the next 1/16), and the new pattern goes on from the same place in the bar, so you can switch when you want. |
 | **4 Bars** | The pattern length (1 to 32 bars). |
@@ -181,7 +179,7 @@ The app remembers the page for each deck. A DUCK link to a rank on the other pag
 | **SELECT** | Draw a box to copy, paste, duplicate or delete. |
 | **Kit loop · WAV** and **DRAG OUT** | Drag the kit (or rows, MIDI, track loop, stems) into your DAW. See [section 14](#14-drag-out-and-export). |
 
-**Second row**: `<` `>` page, **FOLLOW** (the view follows the playhead), **zoom** (1, 2, 4, 8 or 16 bars on screen; keys `-` and `=`), **GROOVE**, **DICE ALL**, **CLEAR**, **RESCAN**, **COPY**, **PASTE**, **DUP**.
+**Second row**: `<` `>` (2 bars back / on), **FOLLOW** (the view follows the playhead), **zoom** (1, 2, 4, 8 or 16 bars on screen; keys `-` and `=`), **GROOVE**, **DICE ALL**, **CLEAR**, **RESCAN**, **COPY**, **PASTE**, **DUP**.
 
 **Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 

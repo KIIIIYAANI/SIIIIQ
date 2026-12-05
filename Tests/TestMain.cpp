@@ -2507,14 +2507,15 @@ int main (int argc, char** argv)
                 const auto plain = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
                 std::vector<int> before;
                 for (int r = 0; r < 4; ++r) for (int st = 0; st < 32; ++st) before.push_back (kt.hitAt (ep, r, st));
-                // the page the view shows now (it may follow the playhead): go to bars 1-2 first
-                if (auto* pb = btn ("<")) pb->onClick();
+                // 2 bars on screen (= zooms in from the 4-bar default; the view moves 1 bar per < >): go to bars 1-2 first
+                kp->keyPressed (juce::KeyPress ('=', 0, '='));
+                for (int k = 0; k < 4; ++k) if (auto* pb = btn ("<")) pb->onClick();
                 pump (50);
                 kp->mouseDown (ev (at (0, 0), at (0, 0), shift, false));
                 kp->mouseDrag (ev (at (3, 31), at (0, 0), shift, true));
                 kp->mouseUp (ev (at (3, 31), at (0, 0), shift, true));
                 kp->keyPressed (juce::KeyPress ('c', juce::ModifierKeys::commandModifier, 0));
-                if (auto* nb = btn (">")) nb->onClick();
+                for (int k = 0; k < 2; ++k) if (auto* nb = btn (">")) nb->onClick();   // 2 bars on (half a view each)
                 pump (50);
                 kp->mouseDown (ev (at (0, 0), at (0, 0), shift, false));
                 kp->mouseUp (ev (at (0, 0), at (0, 0), shift, false));
@@ -2539,9 +2540,9 @@ int main (int argc, char** argv)
                 check (wrapped, "a paste after the last bar wraps round to bar 1");
                 // view hotkeys: = zooms in, - zooms out, Shift+F turns FOLLOW off and on
                 kp->keyPressed (juce::KeyPress ('=', 0, '='));
-                const int z1 = (int) proc.apvts.state.getProperty ("kitZoom0", 0);
+                const int z1 = (int) proc.apvts.state.getProperty ("kitZoom4_0", 0);
                 kp->keyPressed (juce::KeyPress ('-', 0, '-')); kp->keyPressed (juce::KeyPress ('-', 0, '-'));
-                const int z2 = (int) proc.apvts.state.getProperty ("kitZoom0", 0);
+                const int z2 = (int) proc.apvts.state.getProperty ("kitZoom4_0", 0);
                 kp->keyPressed (juce::KeyPress ('F', juce::ModifierKeys::shiftModifier, 'F'));
                 const bool f1 = (bool) proc.apvts.state.getProperty ("kitFollow0", true);
                 kp->keyPressed (juce::KeyPress ('F', juce::ModifierKeys::shiftModifier, 'F'));
@@ -2557,19 +2558,37 @@ int main (int argc, char** argv)
                 bool cut = true;
                 for (int st = 0; st < 4; ++st) cut &= kt.hitAt (ep, 0, st) == 0;
                 check (cut, "Cmd+X from the editor cuts the kit selection");
-                // rank pages: DRUMS (SUB BASS .. CYMBAL) and MUSIC (MELODY .. BREAK), evenly spaced; a swipe up goes to MUSIC
+                // ONE rank list: 9 ranks on screen, a notch scrolls one rank, a long swipe reaches BREAK; steps move by 2 of 4 bars
                 {
+                    kp->setRowPage (0);
                     const int y0 = (int) kp->cellRect (0, 0).getCentreY();
-                    kp->setRowPage (0);
                     const float h0 = kp->cellRect (1, 0).getY() - kp->cellRect (0, 0).getY();
-                    juce::MouseWheelDetails w {}; w.deltaY = -0.3f; w.isSmooth = true;
                     const juce::Point<float> nameAt (20.f, (float) y0);
+                    juce::MouseWheelDetails w {}; w.deltaY = -0.07f; w.isSmooth = true;
                     kp->mouseWheelMove (ev (nameAt, nameAt, juce::ModifierKeys(), false), w);
-                    const bool music = kp->rowPage() == 1 && kp->rowAt ((float) ui::KitPage::headH + 2.f) == bd::notes;
-                    const float h1 = kp->cellRect (bd::notes + 1, 0).getY() - kp->cellRect (bd::notes, 0).getY();
+                    const bool one = kp->rowTopNow() == 1 && kp->rowAt ((float) ui::KitPage::headH + 2.f) == 1;
+                    w.deltaY = -2.f;
+                    kp->mouseWheelMove (ev (nameAt, nameAt, juce::ModifierKeys(), false), w);
+                    const bool end = kp->rowTopNow() == bd::numRows - ui::KitPage::rowsVis
+                                     && kp->rowAt ((float) ui::KitPage::headH + (ui::KitPage::rowsVis - 1) * h0 + 2.f) == bd::numRows - 1;
                     kp->setRowPage (0);
-                    const bool drums = kp->rowAt ((float) ui::KitPage::headH + 2.f) == bd::sub && kp->rowAt ((float) ui::KitPage::headH + 8 * h0 + 2.f) == bd::cym;
-                    check (music && drums && h0 >= 30.f && h1 >= h0, "kit rank pages: swipe up = MELODY..BREAK, DRUMS = SUB BASS..CYMBAL; rows " + juce::String (h0, 0) + " / " + juce::String (h1, 0) + " px tall (were 20)");
+                    const bool back = kp->rowTopNow() == 0 && kp->rowAt ((float) ui::KitPage::headH + 2.f) == bd::sub;
+                    // steps: an 8-bar pattern, 4 bars on screen, the view moves 2 bars at a time
+                    const int ep2 = kt.editPat.load(), li = kt.lenIdx[ep2].load();
+                    kt.lenIdx[ep2].store (3);   // 8 bars
+                    const bool fol = (bool) proc.apvts.state.getProperty ("kitFollow0", true);
+                    juce::ignoreUnused (fol);
+                    kp->setZoomSteps (64);   // the default: 4 bars
+                    const int f0 = kp->viewFirst();
+                    kp->stepScroll (1);
+                    const int f1 = kp->viewFirst();
+                    kp->stepScroll (5);
+                    const int f2 = kp->viewFirst();
+                    kp->stepScroll (-10);
+                    kt.lenIdx[ep2].store (li);
+                    check (one && end && back && h0 >= 30.f && f1 - f0 == 32 && f2 == 64,
+                           "kit: one rank list (a notch = 1 rank, the end shows BREAK, back to SUB BASS; rows " + juce::String (h0, 0)
+                           + " px); steps move 2 bars at a time with 4 on screen (" + juce::String (f0) + " > " + juce::String (f1) + " > " + juce::String (f2) + ")");
                 }
                 bool startedForSplit = false;
                 {

@@ -1994,27 +1994,15 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     dupBtn.onClick = [this] { duplicateSel(); };
     prevBtn.onClick = [this] { pageBy (-1); };
     nextBtn.onClick = [this] { pageBy (1); };
-    prevBtn.setTooltip ("Previous bars (hotkey: [ )");
-    nextBtn.setTooltip ("Next bars (hotkey: ] )");
+    prevBtn.setTooltip ("Back half a view: 2 bars when 4 are on screen (hotkey: [ ). Or swipe side to side / Shift + wheel over the steps");
+    nextBtn.setTooltip ("On half a view: 2 bars when 4 are on screen (hotkey: ] ). Or swipe side to side / Shift + wheel over the steps");
     addAndMakeVisible (followBtn);
     addAndMakeVisible (zoomBtn);
-    for (int pg = 0; pg < 2; ++pg)
-    {
-        auto& b = pageBtns[pg];
-        addAndMakeVisible (b);
-        b.setButtonText (pg == 0 ? "DRUMS" : "MUSIC");
-        b.setClickingTogglesState (false);
-        b.setColour (juce::TextButton::buttonOnColourId, col);
-        b.setTooltip (pg == 0 ? "Ranks SUB BASS - CYMBAL (swipe down over the rank names to come back here)"
-                              : "Ranks MELODY - BREAK (swipe up over the rank names to get here)");
-        b.onClick = [this, pg] { setRowPage (pg); };
-    }
-    rowPg = juce::jlimit (0, 1, (int) proc.apvts.state.getProperty ("kitRowPage" + juce::String (d), 0));
-    pageBtns[rowPg].setToggleState (true, juce::dontSendNotification);
+    rowTop = juce::jlimit (0, bd::numRows - rowsVis, (int) proc.apvts.state.getProperty ("kitRowTop" + juce::String (d), 0));
     toggle (followBtn, ck::phos);
     followBtn.setTooltip ("FOLLOW: the view moves with the playhead. Off: the view stays where you put it (use < > or [ ]). Hotkey: F");
     followBtn.onClick = [this] { setFollow (followBtn.getToggleState()); };
-    zoomBtn.setTooltip ("Zoom: show 1, 2 or 4 bars. Fewer bars = bigger steps. Hotkeys: - and =");
+    zoomBtn.setTooltip ("Zoom: show 1, 2, 4 (default), 8 or 16 bars. The view moves by half of it. Hotkeys: - and =");
     zoomBtn.onClick = [this]
     {
         juce::PopupMenu m;
@@ -2023,7 +2011,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     };
     follow = (bool) proc.apvts.state.getProperty ("kitFollow" + juce::String (d), true);
     followBtn.setToggleState (follow, juce::dontSendNotification);
-    setZoom ((int) proc.apvts.state.getProperty ("kitZoom" + juce::String (d), 32));
+    setZoom ((int) proc.apvts.state.getProperty ("kitZoom4_" + juce::String (d), 64));   // 4 bars on screen (scrolls by 2)
     // what DRAG OUT hands over: the kit loop (WAV / MP3 / MIDI / one WAV per row) or the track itself (a loop of the
     // pattern's length from the playhead's bar, WAV / MP3 / stems). Loops are exactly the pattern's length.
     addAndMakeVisible (exportBox);
@@ -2296,7 +2284,7 @@ KitPage::Cols KitPage::cols() const
     Cols c {};
     const float W = (float) getWidth();
     // one cluster per row on the left: PLAY, name, < slice >, M, S, dice, clear. Then the grid, the knobs, reverse, drag.
-    c.play = 0.f; c.name = 2.f;   /* (no HEAR column: KIT / LOOP tabs sit left of the page) */ c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
+    c.play = 0.f; c.name = 7.f;   /* (the ranks' scroll bar sits at the left edge) */   /* (no HEAR column: KIT / LOOP tabs sit left of the page) */ c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
     c.m = c.hitR + 15.f; c.s = c.m + 21.f; c.dice = c.s + 22.f; c.clr = c.dice + 21.f;
     c.grid = c.clr + 24.f;
     c.drag = W; c.rv = c.drag - 23.f;   /* (no WAV column: drag a rank name for its WAV) */ c.sw = c.rv - 23.f; c.dk = c.sw - 23.f; c.knobs = c.dk - knobBankW - 4.f;
@@ -2368,11 +2356,8 @@ void KitPage::resized()
         }
     }
     {
-        // left of the grid: the two rank pages, then PLAYING / EDIT / NEXT
-        auto pb = juce::Rectangle<int> (2, y2, juce::jmin (124, (int) c.grid - 34), 22);
-        pageBtns[0].setBounds (pb.removeFromLeft (pb.getWidth() / 2).reduced (1, 0));
-        pageBtns[1].setBounds (pb.reduced (1, 0));
-        status.setBounds (pb.getRight() + 4, y2, juce::jmax (0, (int) c.grid - 30 - pb.getRight() - 4), 22);
+        // left of the grid: PLAYING / EDIT / NEXT (one rank list now: no DRUMS / MUSIC page keys)
+        status.setBounds (4, y2, juce::jmax (0, (int) c.grid - 34), 22);
     }
     {
         auto bank = juce::Rectangle<int> ((int) c.knobs, y2, (int) knobBankW, 22);
@@ -2439,14 +2424,16 @@ void KitPage::setView (bool pads)
 
 int KitPage::pageFirst() const
 {
+    // the view moves by HALF of itself (4 bars on screen: 2 bars at a time), never a whole page
     const int total = totalSteps();
-    const int vs = vis();
-    const int pages = juce::jmax (1, (total + vs - 1) / vs);
+    const int vs = vis(), half = juce::jmax (1, vs / 2);
+    const int maxFirst = juce::jmax (0, ((total - vs + half - 1) / half) * half);
     auto& kit = proc.getKit (deck);
-    const int ps = kit.uiStepG[rowPg].load();
-    if (follow && ps >= 0 && kit.uiPatG[rowPg].load() == kit.editPat.load() && juce::Time::getMillisecondCounter() > manualUntil && drag == Drag::none)
-        return juce::jlimit (0, pages - 1, ps / vs) * vs;
-    return juce::jlimit (0, pages - 1, page) * vs;
+    const int g = rowPage();
+    const int ps = kit.uiStepG[g].load();
+    if (follow && ps >= 0 && kit.uiPatG[g].load() == kit.editPat.load() && juce::Time::getMillisecondCounter() > manualUntil && drag == Drag::none)
+        return juce::jlimit (0, maxFirst, (ps / half) * half);
+    return juce::jlimit (0, maxFirst, page * half);
 }
 
 int KitPage::stepAt (float x) const
@@ -2461,8 +2448,8 @@ void KitPage::setZoom (int steps)
     // steps = the 4/4 count (16 per bar), as saved: 1, 2, 4, 8 or 16 bars of the time signature on screen
     zoomBars = 1;
     while (zoomBars * bd::stepsPerBar < steps && zoomBars < 16) zoomBars *= 2;
-    page = first / vis();
-    proc.apvts.state.setProperty ("kitZoom" + juce::String (deck), zoomBars * bd::stepsPerBar, nullptr);
+    page = first / juce::jmax (1, vis() / 2);
+    proc.apvts.state.setProperty ("kitZoom4_" + juce::String (deck), zoomBars * bd::stepsPerBar, nullptr);
     const int bars = zoomBars;
     zoomBtn.setButtonText (juce::String (bars) + (bars == 1 ? " BAR" : " BARS"));
     repaint();
@@ -2470,7 +2457,7 @@ void KitPage::setZoom (int steps)
 
 void KitPage::setFollow (bool on)
 {
-    page = pageFirst() / vis();   // the view stays where it is
+    page = pageFirst() / juce::jmax (1, vis() / 2);   // the view stays where it is
     follow = on;
     proc.apvts.state.setProperty ("kitFollow" + juce::String (deck), on, nullptr);
     followBtn.setToggleState (on, juce::dontSendNotification);
@@ -2479,22 +2466,27 @@ void KitPage::setFollow (bool on)
 
 void KitPage::pageBy (int delta)
 {
-    const int pages = juce::jmax (1, (totalSteps() + vis() - 1) / vis());
-    page = juce::jlimit (0, pages - 1, pageFirst() / vis() + delta);
+    // delta = halves of the view (2 bars when 4 are on screen)
+    const int vs = vis(), half = juce::jmax (1, vs / 2);
+    const int maxFirst = juce::jmax (0, ((totalSteps() - vs + half - 1) / half) * half);
+    page = juce::jlimit (0, maxFirst / half, pageFirst() / half + delta);
     manualUntil = juce::Time::getMillisecondCounter() + 4000;
     repaint();
 }
 
-void KitPage::setRowPage (int pg)
+void KitPage::scrollRowsTo (int top)
 {
-    pg = juce::jlimit (0, 1, pg);
-    for (int i = 0; i < 2; ++i) pageBtns[i].setToggleState (i == pg, juce::dontSendNotification);
-    if (pg == rowPg) return;
-    rowPg = pg;
-    proc.getKit (deck).editPat.store (proc.getKit (deck).editG[pg].load());   // the grid shows what this page plays / last edited
-    proc.apvts.state.setProperty ("kitRowPage" + juce::String (deck), pg, nullptr);
+    top = juce::jlimit (0, bd::numRows - rowsVis, top);
+    if (top == rowTop) return;
+    rowTop = top;
+    proc.apvts.state.setProperty ("kitRowTop" + juce::String (deck), top, nullptr);
     resized();
     repaint();
+}
+
+juce::Rectangle<float> KitPage::rowBar() const
+{
+    return { 0.f, (float) headH + 2.f, 4.f, (float) (rowsVis * rowH) - 4.f };
 }
 
 int KitPage::rowAt (float y) const
@@ -2655,6 +2647,9 @@ void KitPage::patternMenu (int p)
         if (q != p) copyTo.addItem (10 + q, juce::String::charToString ((juce::juce_wchar) ('A' + q)));
     m.addSubMenu ("Copy " + nm + " to", copyTo);
     m.addItem (2, "Clear " + nm);
+    m.addSeparator();
+    m.addItem (3, "Cue " + nm + " for DRUMS only (SUB BASS - CYMBAL)");
+    m.addItem (4, "Cue " + nm + " for MUSIC only (MELODY - BREAK)");
     for (int n = 0; n <= 8; ++n) reps.addItem (100 + n, n == 0 ? juce::String ("Skip (0)") : juce::String::charToString (0xd7) + juce::String (n), true, kit.reps[p].load() == n);
     reps.addItem (116, juce::String::charToString (0xd7) + "16", true, kit.reps[p].load() == 16);
     m.addSubMenu ("Chain: plays " + nm, reps);
@@ -2666,6 +2661,8 @@ void KitPage::patternMenu (int p)
                          if ((res >= 10 && res < 10 + bd::numPats) || res == 2) safe->proc.backup (res == 2 ? "before clear pattern" : "before copy pattern");
                          if (res >= 10 && res < 10 + bd::numPats) k.copyPattern (p, res - 10);
                          else if (res == 2) k.clearPattern (p);
+                         else if (res == 3 || res == 4)
+                             k.selectPatternFor (res - 3, p, k.uiStepG[0].load() >= 0 || k.uiStepG[1].load() >= 0);
                          else if (res >= 100) k.reps[p].store (res - 100);
                          safe->repaint();
                      });
@@ -3667,7 +3664,7 @@ void KitPage::pasteAt (int step, int row)
     selR0 = juce::jlimit (0, bd::numRows - 1, r0); selR1 = juce::jlimit (0, bd::numRows - 1, r0 + clip.rows - 1);
     selS0 = juce::jlimit (0, total - 1, step); selS1 = juce::jlimit (0, total - 1, step + clip.steps - 1);
     cursorSt = (step + clip.steps) % juce::jmax (1, total);
-    if (selS0 < pageFirst() || selS0 >= pageFirst() + vis()) { page = selS0 / vis(); manualUntil = juce::Time::getMillisecondCounter() + 4000; }
+    if (selS0 < pageFirst() || selS0 >= pageFirst() + vis()) { page = selS0 / juce::jmax (1, vis() / 2); manualUntil = juce::Time::getMillisecondCounter() + 4000; }
     repaint();
 }
 
@@ -3748,12 +3745,12 @@ void KitPage::tick()
     auto L = [] (int p) { return juce::String::charToString ((juce::juce_wchar) ('A' + p)); };
     if (st == 1) t = "BREAKING DOWN...";
     else if (k == nullptr) t = proc.getDeck (deck).getSampleForGui() != nullptr ? "WAITING" : "DROP A TRACK";
-    else if (kit.uiStepG[rowPg].load() >= 0)
+    else if (const int vg = rowPage(); kit.uiStepG[vg].load() >= 0)
     {
-        const int pp = kit.uiPatG[rowPg].load();
-        t = juce::String (kit.groupsSplit() ? (rowPg == 0 ? "DRUMS " : "MUSIC ") : "") + "PLAYING " + L (pp);
-        if (kit.chain.load()) t << " " << (kit.uiRepG[rowPg].load() + 1) << "/" << juce::jmax (1, kit.reps[pp].load());
-        if (const int c = kit.cuedG[rowPg].load(); c >= 0) t << "  NEXT " << L (c);
+        const int pp = kit.uiPatG[vg].load();
+        t = juce::String (kit.groupsSplit() ? (vg == 0 ? "DRUMS " : "MUSIC ") : "") + "PLAYING " + L (pp);
+        if (kit.chain.load()) t << " " << (kit.uiRepG[vg].load() + 1) << "/" << juce::jmax (1, kit.reps[pp].load());
+        if (const int c = kit.cuedG[vg].load(); c >= 0) t << "  NEXT " << L (c);
         t << "  EDIT " << L (kit.editPat.load());
     }
     else
@@ -3774,7 +3771,7 @@ void KitPage::tick()
     status.setText (t, juce::dontSendNotification);
     if (drag == Drag::none && dragInfo.isNotEmpty() && ! isMouseOver (true)) dragInfo.clear();
     const int first = pageFirst();
-    page = first / vis();
+    page = first / juce::jmax (1, vis() / 2);   // (page counts halves of the view)
     if (lenCombo.getSelectedId() != kit.lenIdx[kit.editPat.load()].load() + 1)
         lenCombo.setSelectedId (kit.lenIdx[kit.editPat.load()].load() + 1, juce::dontSendNotification);
     if (nrCombo.getSelectedId() != kit.nrRate.load() + 1) nrCombo.setSelectedId (kit.nrRate.load() + 1, juce::dontSendNotification);
@@ -3843,8 +3840,10 @@ void KitPage::paint (juce::Graphics& g)
     const int ep = kit.editPat.load();
     const int vs = vis();
     const int total = totalSteps(), first = pageFirst(), count = juce::jmin (vs, total - first);
-    const bool showHead = kit.uiPatG[rowPg].load() == ep;
-    const int playing = showHead ? kit.uiStepG[rowPg].load() : -1;
+    const int vg = rowPage();
+    // each rank shows the playhead of its own group (DRUMS and MUSIC can play different patterns)
+    const int playingG[2] { kit.uiPatG[0].load() == ep ? kit.uiStepG[0].load() : -1, kit.uiPatG[1].load() == ep ? kit.uiStepG[1].load() : -1 };
+    const int playing = playingG[vg];
     const float cw = c.gridW / (float) vs;
     const auto now = juce::Time::getMillisecondCounter();
 
@@ -3852,7 +3851,8 @@ void KitPage::paint (juce::Graphics& g)
     for (int p = 0; p < bd::numPats; ++p)
     {
         auto b = patRect (p);
-        const bool isPlay = kit.uiStepG[rowPg].load() >= 0 && kit.uiPatG[rowPg].load() == p, cued = kit.cuedG[rowPg].load() == p;
+        const bool isPlay = (kit.uiStepG[0].load() >= 0 && kit.uiPatG[0].load() == p) || (kit.uiStepG[1].load() >= 0 && kit.uiPatG[1].load() == p),
+                   cued = kit.cuedG[0].load() == p || kit.cuedG[1].load() == p;
         g.setColour (p == ep ? col : ck::inkC);
         g.fillRoundedRectangle (b, 3.f);
         if (isPlay) ck::glowRect (g, b.reduced (1.f), ck::phos, 0.55f);
@@ -3998,7 +3998,7 @@ void KitPage::paint (juce::Graphics& g)
                     fitText (g, juce::String (v), cell.withTrimmedBottom (2.f), juce::Justification::centred);
                 }
             }
-            if (st == playing)
+            if (st == playingG[bd::groupOf (r)])
             {
                 g.setColour (ck::paper.withAlpha (0.85f));
                 ck::brackets (g, cell.expanded (1.f, 2.f), 3.f, 1.2f);
@@ -4186,8 +4186,32 @@ void KitPage::paint (juce::Graphics& g)
     for (auto* line : help) { g.drawFittedText (line, hl.toNearestInt(), juce::Justification::topLeft, 2, 1.f); hl.translate (0.f, 24.f); }
 }
 
+void KitPage::paintOverChildren (juce::Graphics& g)
+{
+    if (padView) return;
+    // the rank list's scroll bar: where the 9 ranks on screen sit in all 15 (drag it, or scroll over the rank names)
+    auto bar = rowBar();
+    g.setColour (ck::inkC.withAlpha (0.8f));
+    g.fillRoundedRectangle (bar, 2.f);
+    const float n = (float) bd::numRows;
+    auto thumb = bar.withY (bar.getY() + bar.getHeight() * rowTop / n).withHeight (bar.getHeight() * rowsVis / n);
+    g.setColour (col.withAlpha (rowBarDrag ? 1.f : 0.75f));
+    g.fillRoundedRectangle (thumb, 2.f);
+    // a hint that more ranks sit above / below
+    g.setColour (ck::stencil);
+    g.setFont (ck::mono (8.f));
+    if (rowTop > 0) g.drawText (juce::CharPointer_UTF8 ("\xe2\x96\xb2"), juce::Rectangle<float> (6.f, (float) headH - 11.f, 10.f, 10.f), juce::Justification::centred);
+    if (rowTop < bd::numRows - rowsVis) g.drawText (juce::CharPointer_UTF8 ("\xe2\x96\xbc"), juce::Rectangle<float> (6.f, bar.getBottom() + 1.f, 10.f, 10.f), juce::Justification::centred);
+}
+
 void KitPage::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.eventComponent == this && ! padView && ! e.mods.isPopupMenu() && rowBar().expanded (4.f, 0.f).contains (e.position))
+    {
+        rowBarDrag = true;
+        mouseDrag (e);
+        return;
+    }
     if (e.eventComponent != this)   // a bank tab (listened to): right-click renames it; a left click is the tab's own
     {
         for (int b = 0; b < bd::numPadBanks; ++b)
@@ -4205,10 +4229,9 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         if (patRect (q).contains (p))
         {
             if (e.mods.isPopupMenu()) { patternMenu (q); return; }
-            // this page's ranks only (DRUMS or MUSIC play their own pattern); Shift+click = both
+            // every rank (DRUMS and MUSIC); for one group only: right-click > Cue for DRUMS / MUSIC only
             const bool playingNow = kit.uiStepG[0].load() >= 0 || kit.uiStepG[1].load() >= 0;
-            if (e.mods.isShiftDown()) kit.selectPattern (q, playingNow);
-            else kit.selectPatternFor (rowPg, q, playingNow);
+            kit.selectPattern (q, playingNow);
             hasSel = false;
             page = 0;
             repaint();
@@ -4349,6 +4372,13 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
 void KitPage::mouseDrag (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this) return;
+    if (rowBarDrag)
+    {
+        auto bar = rowBar();
+        const float f = (e.position.y - bar.getY()) / juce::jmax (1.f, bar.getHeight());
+        scrollRowsTo (juce::roundToInt (f * bd::numRows - rowsVis * 0.5f));
+        return;
+    }
     auto& kit = proc.getKit (deck);
     auto c = cols();
     const int ep = kit.editPat.load();
@@ -4356,9 +4386,13 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     if (drag == Drag::whip)
     {
         whipPos = e.position;
-        // hold the whip over DRUMS / MUSIC: that page comes up, so it can be dropped on a rank there
-        for (int pg = 0; pg < 2; ++pg)
-            if (pg != rowPg && pageBtns[pg].isVisible() && pageBtns[pg].getBounds().toFloat().contains (e.position)) setRowPage (pg);
+        // hold the whip at the top or bottom edge of the ranks: the list scrolls, so it can be dropped on any rank
+        if (const auto now = juce::Time::getMillisecondCounter(); now > edgeScrollAt)
+        {
+            const float top = (float) headH, bot = (float) (headH + rowsVis * rowH);
+            if (e.position.y < top + 10.f && rowTop > 0) { scrollRowsTo (rowTop - 1); edgeScrollAt = now + 180; }
+            else if (e.position.y > bot - 10.f && rowTop < bd::numRows - rowsVis) { scrollRowsTo (rowTop + 1); edgeScrollAt = now + 180; }
+        }
         repaint();
         return;
     }
@@ -4398,8 +4432,8 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     {
         const int r = juce::jlimit (pageR0(), pageR1() - 1, pageR0() + (int) std::floor ((e.position.y - headH) / (float) rowH));
         // past the right / left edge of the grid: the view pages on, so a box can reach any bar
-        if (e.position.x > c.grid + c.gridW + 8.f && pageFirst() + vis() < total && juce::Time::getMillisecondCounter() > manualUntil - 3600) { page = pageFirst() / vis() + 1; manualUntil = juce::Time::getMillisecondCounter() + 4000; }
-        else if (e.position.x < c.grid - 8.f && pageFirst() > 0 && juce::Time::getMillisecondCounter() > manualUntil - 3600) { page = pageFirst() / vis() - 1; manualUntil = juce::Time::getMillisecondCounter() + 4000; }
+        if (e.position.x > c.grid + c.gridW + 8.f && pageFirst() + vis() < total && juce::Time::getMillisecondCounter() > manualUntil - 3600) { pageBy (1); manualUntil = juce::Time::getMillisecondCounter() + 4000; }
+        else if (e.position.x < c.grid - 8.f && pageFirst() > 0 && juce::Time::getMillisecondCounter() > manualUntil - 3600) { pageBy (-1); manualUntil = juce::Time::getMillisecondCounter() + 4000; }
         const int st = juce::jlimit (pageFirst(), juce::jmin (total - 1, pageFirst() + vis() - 1), stepAt (juce::jlimit (c.grid, c.grid + c.gridW - 1.f, e.position.x)));
         selR0 = juce::jmin (anchorR, r); selR1 = juce::jmax (anchorR, r);
         selS0 = juce::jmin (anchorS, st); selS1 = juce::jmax (anchorS, st);
@@ -4459,6 +4493,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
 void KitPage::mouseUp (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this) return;
+    if (rowBarDrag) { rowBarDrag = false; repaint(); return; }
     auto& kit = proc.getKit (deck);
     if (drag == Drag::pad && padDownIdx >= 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, deck, padDownIdx);
     if (drag == Drag::rankName && dragRow >= 0)
@@ -4496,22 +4531,31 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
         if (patRect (q).contains (e.position)) { kit.reps[q].store (juce::jlimit (0, 16, kit.reps[q].load() + (w.deltaY > 0 ? 1 : -1))); repaint(); return; }
     auto c = cols();
     if (e.position.y < headH) return;
-    // swipe up / down (trackpad or wheel) over the rank names, the gaps, or the knobs: the other rank page.
+    // side to side (trackpad, or Shift + wheel) over the steps: the view moves by half of itself (2 of 4 bars)
+    if (! padView && (std::abs (w.deltaX) > std::abs (w.deltaY) || e.mods.isShiftDown()) && e.position.x >= c.grid - 4.f)
+    {
+        const float d = std::abs (w.deltaX) > 0.f ? -w.deltaX : w.deltaY;
+        if (const auto now = juce::Time::getMillisecondCounter(); now - swipeLast > 300) stepAcc = 0.f;
+        swipeLast = juce::Time::getMillisecondCounter();
+        stepAcc += d;
+        if (std::abs (stepAcc) > 0.15f) { pageBy (stepAcc < 0 ? 1 : -1); stepAcc = 0.f; }
+        return;
+    }
+    // up / down (trackpad or wheel) over the rank names, the gaps, or the knobs: the rank list scrolls.
     // (Over the steps and the hit names the wheel still flips hits.)
     const bool swipeZone = ! padView && (e.position.x < c.hitL || (e.position.x >= c.hitR && e.position.x < c.grid)
                                          || e.position.x >= c.knobs - 4.f || e.position.y > headH + (pageR1() - pageR0()) * rowH);
     if (swipeZone)
     {
         const auto now = juce::Time::getMillisecondCounter();
-        if (now < swipeAt) return;                       // the rest of the last swipe's momentum is let go
         if (std::abs (w.deltaY) < 0.002f) return;
         if (now - swipeLast > 300) swipeAcc = 0.f;   // a new gesture
         swipeLast = now;
         swipeAcc += w.deltaY;
-        if (std::abs (swipeAcc) > 0.12f)
+        while (std::abs (swipeAcc) > 0.06f)          // one rank per notch
         {
-            setRowPage (swipeAcc < 0 ? 1 : 0);   // swipe up (content up) = the page below; swipe down = the page above
-            swipeAcc = 0.f; swipeAt = now + 450;
+            scrollRowsTo (rowTop + (swipeAcc < 0 ? 1 : -1));
+            swipeAcc += swipeAcc < 0 ? 0.06f : -0.06f;
         }
         return;
     }
