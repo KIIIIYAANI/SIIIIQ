@@ -40,6 +40,13 @@ From top to bottom:
 - **Effects rack**: seven master / insert effects and the SQUASH compressor.
 - **Status line**: tips and the MIDI map in short form.
 
+**Right-click = menus only.** A right-click (or Ctrl-click) never presses a button, turns a knob, plays a pad or changes a step. It opens a menu with more features and settings for that part:
+
+- A knob: **Type a value...** and **Back to default**.
+- A switch: **Switch on / off** and **Back to default**.
+- A part with its own menu (a hot cue, a step, a rank, a pattern, a duck cable, the waveform, an EQ band): that menu.
+- Anywhere else on a deck: the deck menu.
+
 ---
 
 ## 2. Top bar
@@ -62,7 +69,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 | | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Format and Bar Sync apply to REC too. **MASTER** drag-out gives the last 8 bars of the master as you hear it now (whole bars, to the last downbeat; made fresh each drag). The **▾** menu: 4 / 8 / 16 bars, the last TAKE (with each armed deck as its own file), **each deck: the whole track + its kit looped over it** (one file per loaded deck, not looped), **all decks in turn** (one file: deck 1's kit patterns A→D, then deck 2's A→D, and on; only patterns with notes; at the master tempo, each deck's FX tail rings into the next; a cue marker at each deck and pattern), and the file type. A silent master gives no file. A REC recording does not come out of MASTER: drag it from the deck it went to. |
 | **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the SEQ lanes in the effects rack. |
 | **SETUP** | **MENU, SAVE, UNDO, REDO** | Sessions, skins, stems, the manual; save (Cmd+S); undo and redo. |
-| | **MIDI LEARN, AUDIO I/O, MAGNET** | Map a controller (right-click MIDI LEARN to clear the map); audio and MIDI devices; knobs snap to musical values. |
+| | **MIDI LEARN, AUDIO I/O, MAGNET** | Map a controller (right-click MIDI LEARN for its menu: clear the map); audio and MIDI devices; knobs snap to musical values. |
 
 **CLEAR MAP** and **VIRTUAL OUT** are in **MENU** now.
 
@@ -246,7 +253,7 @@ The same grid in the Cyber City skin:
 
 From top to bottom:
 
-1. **Cue pads 1 to 8**: click an empty pad to set a cue, click a set pad to play from it. Shift-click or right-click clears it.
+1. **Cue pads 1 to 8**: click an empty pad to set a cue, click a set pad to play from it. Shift-click clears it. Right-click opens its menu (Clear this cue).
 2. **Step sequencer**: **SEQ** on/off, the lane (Slices, or one effect lane: Chop, Stutter, Repeat, Glitch, Rev, Mash), **CLR**, length (**1 Bar**), step size (**1/16**), **REC**, **TRACK** (play the slices over the track). Click a step to light it.
 3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. The key under it is lit (coloured glass) while the stem plays. Click it to turn the stem off (the key goes dark). Click it again to turn the stem on. (On the KIT tab the same stems are slide bars.)
 4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
@@ -370,7 +377,7 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 - Each card has **PLAY** and **STOP** on the far left, in the same column as the open deck's PLAY / STOP, so every transport is in one line down the window. Then **M**, **S**, **OPEN**, the art and tempo, the waveform, 8 pads, volume and a small screen.
 - **CUES / SEQ** (left of the pads on a card): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence (KIT ON goes on if it was off). While the kit plays, it takes over at the kit's CUE timing. **Right-click a tab** to set the CUE timing: END, next BAR, 1/2, beat, 1/8, 1/16, or **NOW**. Lit = playing, blinking = cued, dim = empty.
 - **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). Cables bend away from the mouse, so you can see and use the controls under them. The DUCK tag leans toward the mouse when you come near it. **To unplug:** hold **Shift** (the cable comes back) and right-click it, or right-click the DUCK tag > Unplug.
-- Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip to unhook it.
+- Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip for its menu (Unhook this duck cable).
 - Drop a track on a card to load it. Click a card to open it.
 
 ---

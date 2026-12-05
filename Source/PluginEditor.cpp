@@ -389,6 +389,104 @@ static juce::String describeParam (const juce::String& id, const juce::String& n
     return name + ".";
 }
 
+//==============================================================================
+namespace ui::rclick
+{
+static std::map<int, std::function<void()>>& menus() { static std::map<int, std::function<void()>> m; return m; }
+void setMenu (juce::Component& c, std::function<void()> fn)
+{
+    static int next = 1;
+    int id = (int) c.getProperties().getWithDefault ("rmenu", 0);
+    if (id == 0) { id = next++; c.getProperties().set ("rmenu", id); }
+    menus()[id] = std::move (fn);
+}
+bool callMenu (juce::Component& c)
+{
+    const int id = (int) c.getProperties().getWithDefault ("rmenu", 0);
+    if (id == 0) return false;
+    auto it = menus().find (id);
+    if (it == menus().end() || it->second == nullptr) return false;
+    auto fn = it->second;   // (a copy: the menu may replace itself)
+    fn();
+    return true;
+}
+}
+
+// the menu of a knob or a switch: type a value, back to default (switch on / off from the menu)
+static void controlMenu (juce::Component& at)
+{
+    ParamControl* pc = nullptr;
+    Knob* kn = nullptr;
+    for (auto* x = &at; x != nullptr; x = x->getParentComponent())
+    {
+        if (kn == nullptr) kn = dynamic_cast<Knob*> (x);
+        if ((pc = dynamic_cast<ParamControl*> (x)) != nullptr) break;
+    }
+    if (pc == nullptr && kn == nullptr) return;
+    juce::PopupMenu m;
+    juce::String name = pc != nullptr && pc->param != nullptr ? pc->param->getName (40) : (kn != nullptr ? kn->popupName : juce::String());
+    if (name.isNotEmpty()) m.addSectionHeader (name.toUpperCase());
+    if (kn != nullptr) m.addItem (1, "Type a value...");
+    if (pc != nullptr && pc->isToggle() && pc->param != nullptr) m.addItem (3, pc->param->getValue() > 0.5f ? "Switch off" : "Switch on");
+    m.addItem (2, "Back to default");
+    juce::Component::SafePointer<juce::Component> sk (kn), sp (pc);
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [sk, sp] (int res)
+    {
+        auto* k = dynamic_cast<Knob*> (sk.getComponent());
+        auto* c = dynamic_cast<ParamControl*> (sp.getComponent());
+        if (res == 1 && k != nullptr) k->startTyping();
+        if (res == 2)
+        {
+            if (c != nullptr && c->param != nullptr) c->param->setValueNotifyingHost (c->param->getDefaultValue());
+            else if (k != nullptr) k->setValue (k->defaultValue, juce::sendNotificationSync);
+        }
+        if (res == 3 && c != nullptr && c->param != nullptr) c->param->setValueNotifyingHost (c->param->getValue() > 0.5f ? 0.f : 1.f);
+    });
+}
+
+RightClickGuard::RightClickGuard (juce::Component& r) : root (r)
+{
+    setAlwaysOnTop (true);
+    setInterceptsMouseClicks (true, false);
+}
+
+juce::Component* RightClickGuard::targetAt (juce::Point<int> p)
+{
+    probing = true;
+    auto* t = root.getComponentAt (p);
+    probing = false;
+    return t;
+}
+
+bool RightClickGuard::takes (juce::Point<int> p)
+{
+    auto* t = targetAt (p);
+    return t != nullptr && ! t->getProperties().contains ("rclick");
+}
+
+bool RightClickGuard::hitTest (int x, int y)
+{
+    if (probing || ! juce::ModifierKeys::currentModifiers.isPopupMenu()) return false;
+    return takes (juce::Point<int> (x, y) + getPosition());
+}
+
+void RightClickGuard::toParent (juce::Component& from, const juce::MouseEvent& e)
+{
+    for (auto* c = from.getParentComponent(); c != nullptr; c = c->getParentComponent())
+        if (c->getProperties().contains ("rclick")) { c->mouseDown (e.getEventRelativeTo (c)); return; }
+}
+
+void RightClickGuard::mouseDown (const juce::MouseEvent& e)
+{
+    const auto p = root.getLocalPoint (this, e.getPosition());
+    for (auto* c = targetAt (p); c != nullptr && c != &root; c = c->getParentComponent())
+    {
+        if (rclick::callMenu (*c)) return;
+        if (dynamic_cast<Knob*> (c) != nullptr || dynamic_cast<ParamControl*> (c) != nullptr) { controlMenu (*c); return; }
+        if (c->getProperties().contains ("rclick")) { c->mouseDown (e.getEventRelativeTo (c)); return; }
+    }
+}
+
 ParamControl::ParamControl (MeltdeckProcessor& p, const juce::String& id, const juce::String& text_, juce::Colour accent) : proc (p)
 {
     target = proc.targetForParam (id);
@@ -1159,6 +1257,7 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
         ignoreClick = true;
         return;
     }
+    if (e.mods.isPopupMenu()) { ignoreClick = true; RightClickGuard::toParent (*this, e); return; }   // right-click never seeks
     // KIT ON: the scope is not for seeking (kit scope only: none of it; split: the lower part)
     const int mode = kitOn() ? kitScreen() : -1;
     ignoreClick = mode == 0 || (mode == 1 && e.y > getHeight() * trackShare());
@@ -1241,6 +1340,7 @@ void Waveform::mouseUp (const juce::MouseEvent& e)
 //==============================================================================
 BigBpm::BigBpm (MeltdeckProcessor& p, int d, juce::Colour c) : proc (p), deck (d), accent (c)
 {
+    rclick::flag (*this);
     getProperties().set ("lt", proc.targetForParam (deck < 0 ? "bpm" : Params::d (deck, "sbpm")));
     setTooltip (deck < 0 ? "Master tempo: drag, or click to type. Right-click: x2 / half."
                          : "SYNC on: shows (and drags) the master tempo; the track's own BPM is underneath. SYNC off: the track's BPM (sets its grid). Click to type, right-click for x2 / half.");
@@ -1346,7 +1446,7 @@ void BigBpm::mouseDown (const juce::MouseEvent& e)
 {
     dragged = false;
     if (proc.learnMode.load()) return;
-    if (deck >= 0 && lampArea().contains (e.position))
+    if (deck >= 0 && lampArea().contains (e.position) && ! e.mods.isPopupMenu())
     {
         auto* s = proc.apvts.getParameter (Params::d (deck, "sync"));
         s->setValueNotifyingHost (s->getValue() > 0.5f ? 0.f : 1.f);
@@ -1440,6 +1540,7 @@ void InputMeter::paint (juce::Graphics& g)
 //==============================================================================
 CuePad::CuePad (MeltdeckProcessor& p, int d, int c) : proc (p), deck (d), cue (c)
 {
+    rclick::flag (*this);
     getProperties().set ("lt", proc.targetForCue (d, c));
 }
 
@@ -1549,7 +1650,20 @@ void CuePad::paint (juce::Graphics& g)
 void CuePad::mouseDown (const juce::MouseEvent& e)
 {
     if (proc.learnMode.load()) return; // editor handles learn selection
-    if (e.mods.isShiftDown() || e.mods.isPopupMenu()) { proc.sendCommand (MeltdeckProcessor::CmdType::CueClear, deck, cue); return; }
+    if (e.mods.isPopupMenu())
+    {
+        // right-click: the cue's menu (it does not play or clear the cue by itself)
+        juce::PopupMenu m;
+        m.addSectionHeader ("HOT CUE " + juce::String (cue + 1));
+        m.addItem (1, "Clear this cue (or Shift-click)");
+        juce::Component::SafePointer<CuePad> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int res)
+        {
+            if (safe != nullptr && res == 1) safe->proc.sendCommand (MeltdeckProcessor::CmdType::CueClear, safe->deck, safe->cue);
+        });
+        return;
+    }
+    if (e.mods.isShiftDown()) { proc.sendCommand (MeltdeckProcessor::CmdType::CueClear, deck, cue); return; }
     down = true;
     proc.sendCommand (MeltdeckProcessor::CmdType::CueDown, deck, cue);
     repaint();
@@ -1774,6 +1888,7 @@ void KitPage::refreshDragOptsTip()
 KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& s)
     : proc (p), deck (d), col (c), skin (s), dragAll (c, "DRAG OUT")
 {
+    rclick::flag (*this);
     setWantsKeyboardFocus (true);
     onBtn = std::make_unique<ParamControl> (p, Params::d (d, "kit"), "Kit On", c);
     trackBtn = std::make_unique<ParamControl> (p, Params::d (d, "loopAud"), "Loop", c);
@@ -1955,7 +2070,12 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     {
         auto& bb = bankBtns[i];
         bb.setButtonText (bankLabel (i));
-        bb.addMouseListener (this, false);   // right-click: rename
+        rclick::setMenu (bb, [this, b = i]
+        {
+            juce::PopupMenu m;
+            m.addItem (1, "Rename this bank...");
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [this, b] (int res) { if (res == 1) renameBank (b); });
+        });   // right-click: its menu (rename)
         bb.setClickingTogglesState (true);
         bb.setRadioGroupId (500 + d);
         bb.setColour (juce::TextButton::buttonOnColourId, ck::orange);
@@ -4094,9 +4214,22 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
             repaint();
             return;
         }
-    if (p.y < headH) return;
+    if (p.y < headH) { if (e.mods.isPopupMenu()) RightClickGuard::toParent (*this, e); return; }
     if (e.mods.isPopupMenu())
-        if (const int wr = whipAt (p); wr >= 0) { kit.rs[wr].duckSrc.store (-1); repaint(); return; }   // right-click a whip: unhook it
+        if (const int wr = whipAt (p); wr >= 0)
+        {
+            // right-click a whip: its menu (unhook)
+            juce::PopupMenu m;
+            m.addItem (1, "Unhook this duck cable");
+            juce::Component::SafePointer<KitPage> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, wr] (int res)
+            {
+                if (safe == nullptr || res != 1) return;
+                safe->proc.getKit (safe->deck).rs[wr].duckSrc.store (-1);
+                safe->repaint();
+            });
+            return;
+        }
     auto c = cols();
     if (padView && p.x >= c.grid && p.x < c.grid + c.gridW)
     {
@@ -4117,9 +4250,18 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         return;
     }
     const int r = rowAt (p.y);
-    if (r < 0) return;
+    if (r < 0) { if (e.mods.isPopupMenu()) RightClickGuard::toParent (*this, e); return; }
     auto k = kit.getKitForGui();
     const bool has = k != nullptr && ! k->rows[r].empty();
+    if (e.mods.isPopupMenu())
+    {
+        // right-click on a rank: only menus (duck, slice bank, step), never a step, a hit or a play
+        if (p.x >= c.dk && p.x < c.dk + 21.f) { duckMenu (r); return; }
+        if (p.x >= c.name && p.x < c.hitR + 14.f) { if (has) sliceMenu (r); return; }
+        if (! padView && p.x >= c.grid && p.x < c.grid + c.gridW)
+            if (const int st = stepAt (p.x); st >= 0 && st < totalSteps()) { cursorR = r; cursorSt = st; stepMenu (r, st); }
+        return;
+    }
     if (p.x >= c.dk && p.x < c.dk + 21.f)   // DUCK whip: drag onto another rank; right-click for depth / release
     {
         if (e.mods.isPopupMenu()) { duckMenu (r); return; }
@@ -4412,6 +4554,7 @@ namespace
 
 EqScreen::EqScreen (MeltdeckProcessor& p, int d) : proc (p), deck (d)
 {
+    rclick::flag (*this);
     setOpaque (false);
     addChildComponent (takeOut);
     takeOut.setTooltip ("The last recording: drag it onto any deck, or out to your DAW / Finder");
@@ -4894,7 +5037,24 @@ void EqScreen::mouseDown (const juce::MouseEvent& e)
     if (dragBand >= 0)
     {
         const auto onId = eqId (dragBand, "On");
-        if (e.mods.isPopupMenu()) { set (onId.toRawUTF8(), val (onId.toRawUTF8()) > 0.5f ? 0.f : 1.f); dragBand = -1; repaint(); return; }   // right-click: band on / off
+        if (e.mods.isPopupMenu())
+        {
+            // right-click: the band's menu (on / off)
+            const int b = dragBand;
+            dragBand = -1;
+            juce::PopupMenu m;
+            m.addSectionHeader ("EQ BAND " + juce::String (b + 1));
+            m.addItem (1, val (onId.toRawUTF8()) > 0.5f ? "Switch this band off" : "Switch this band on");
+            juce::Component::SafePointer<EqScreen> safe (this);
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, b] (int res)
+            {
+                if (safe == nullptr || res != 1) return;
+                const auto id = eqId (b, "On");
+                safe->set (id.toRawUTF8(), safe->val (id.toRawUTF8()) > 0.5f ? 0.f : 1.f);
+                safe->repaint();
+            });
+            return;
+        }
         if (val (onId.toRawUTF8()) < 0.5f) set (onId.toRawUTF8(), 1.f);   // grabbing an off band switches it on
         for (const char* w : { "Hz", "Db" }) if (auto* p = prm (eqId (dragBand, w).toRawUTF8())) p->beginChangeGesture();
     }
@@ -4947,6 +5107,7 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
       bpm (p, d, deckCol[d]),
       playBtn (p, "PLAY", p.targetForPlay (d)), stopBtn (p, "STOP", -1), wave (p, d, s), vis (s, deckCol[d], 11 + d * 17), eq (p, d)
 {
+    rclick::flag (*this);
     addAndMakeVisible (vis);
     vis.setLabel ("VIS-" + juce::String (d + 1) + "  SIGNAL MONITOR");
     addAndMakeVisible (eq);
@@ -6040,6 +6201,7 @@ FxUnit::FxUnit (MeltdeckProcessor& p, int u, const juce::StringArray& ids, const
 XyPad::XyPad (MeltdeckProcessor& p, int u, juce::StringArray i, juce::StringArray l, juce::Colour c)
     : proc (p), unit (u), ids (std::move (i)), labels (std::move (l)), col (c)
 {
+    rclick::flag (*this);
     pressure::start();
     getProperties().set ("overlay", true);   // it lies over the unit's screen on purpose
     setMouseCursor (juce::MouseCursor::CrosshairCursor);
@@ -6475,6 +6637,7 @@ void SeqGrid::mouseDrag (const juce::MouseEvent& e)
 //==============================================================================
 SeqStrip::SeqStrip (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& sk) : proc (p), deck (d), col (c), skin (sk)
 {
+    rclick::flag (*this);
     auto mk = [&] (const char* id, const char* label)
     {
         auto pc = std::make_unique<ParamControl> (p, Params::d (d, id), label, c);
@@ -6782,6 +6945,21 @@ void SeqStrip::paint (juce::Graphics& g)
 void SeqStrip::mouseDown (const juce::MouseEvent& e)
 {
     dragMode = 0;
+    if (e.mods.isPopupMenu())
+    {
+        // right-click: the step's menu (it does not set or clear a step by itself); elsewhere the deck menu
+        const int st = barsArea().contains (e.position) ? -1 : stepAt (e.position);
+        if (st < 0) { RightClickGuard::toParent (*this, e); return; }
+        juce::PopupMenu m;
+        m.addSectionHeader ("STEP " + juce::String (st + 1));
+        m.addItem (1, "Clear this step (or Alt-click)", getStep (st) != 0);
+        juce::Component::SafePointer<SeqStrip> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, st] (int res)
+        {
+            if (safe != nullptr && res == 1) { safe->setStep (st, 0); safe->repaint(); }
+        });
+        return;
+    }
     if (lane < 0 && juce::Rectangle<float> (238.f, 0.f, 54.f, getHeight() * 0.5f).contains (e.position)) { autoBrush = ! autoBrush; repaint(); return; }
     if (barsArea().contains (e.position))
     {
@@ -6802,7 +6980,7 @@ void SeqStrip::mouseDown (const juce::MouseEvent& e)
     manualUntil = juce::Time::getMillisecondCounter() + 4000;
     dragStep = st;
     const int v = getStep (st);
-    if (e.mods.isPopupMenu() || e.mods.isAltDown()) { setStep (st, 0); dragMode = 2; }
+    if (e.mods.isAltDown()) { setStep (st, 0); dragMode = 2; }
     else if (v == 0) { setStep (st, lane < 0 ? brush (st) : 1); dragMode = 1; }
     else if (lane < 0) { dragMode = 3; dragStartVal = v; dragY0 = e.position.y; }   // drag up/down: change slice; click: clear
     else { setStep (st, 0); dragMode = 2; }
@@ -7592,7 +7770,15 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     for (auto* b : std::initializer_list<juce::Component*> { &learnBtn, &setupBtn, &folderBtn, &saveBtn, &tremorBtn, &magnetBtn, &masterBpm, &inMeter })
         topPlate.addAndMakeVisible (b);
     // CLEAR MAP and VIRTUAL OUT live in MENU now (CLEAR MAP also: right-click MIDI LEARN); the bar keeps what you use while playing
-    learnBtn.addMouseListener (this, false);
+    ui::rclick::setMenu (learnBtn, [this]
+    {
+        juce::PopupMenu m;
+        m.addItem (1, "Clear the MIDI map");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&learnBtn), [this] (int res)
+        {
+            if (res == 1) { clearMapBtn.onClick(); status.setText ("MIDI map cleared", juce::dontSendNotification); }
+        });
+    });
 
     status.setFont (bold (11.f));
     status.setColour (juce::Label::textColourId, dim);
@@ -7615,6 +7801,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
         collect (board, nullptr);
     }
     applySkin();
+    addAndMakeVisible (rcGuard);
     addMouseListener (this, true); // MIDI learn catches clicks on any control; mouse position tilts the hologram
 
     // Fit the screen (the old fixed 1480x920 window was taller than a 1280x800 display and broke the layout)
@@ -7641,7 +7828,7 @@ MeltdeckEditor::~MeltdeckEditor()
 
 void MeltdeckEditor::paint (juce::Graphics& g) { g.fillAll (ink); }
 
-void MeltdeckEditor::resized() { updateTextBoost(); applyBoardTransform(); }
+void MeltdeckEditor::resized() { updateTextBoost(); applyBoardTransform(); rcGuard.setBounds (getLocalBounds()); }
 
 void MeltdeckEditor::updateTextBoost()
 {
@@ -8212,7 +8399,6 @@ void MeltdeckEditor::mouseMove (const juce::MouseEvent& e)
 
 void MeltdeckEditor::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.eventComponent == &learnBtn && e.mods.isPopupMenu()) { clearMapBtn.onClick(); status.setText ("MIDI map cleared", juce::dontSendNotification); return; }
     if (! proc.learnMode.load()) return;
     for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
     {
@@ -9000,6 +9186,7 @@ void MeltdeckEditor::timerCallback()
             board.repaint();
         };
         board.addAndMakeVisible (cableHit);
+        ui::rclick::flag (cableHit);
     }
     if (cableHit.getBounds() != board.getLocalBounds()) cableHit.setBounds (board.getLocalBounds());
     {

@@ -34,6 +34,32 @@ inline int valueTipMode = 0;
 inline juce::String knobReadout;          // the last knob value shown in the status bar
 inline juce::uint32 knobReadoutUntil = 0; // shown until then (ms counter)
 
+// RIGHT-CLICK = MENUS ONLY. A right-click (or Ctrl-click) never presses, turns or toggles a control: it opens that
+// control's menu (more features and settings). The guard sits over the whole window and takes every right-click,
+// except on parts flagged as "rclick" (their own right-click is a menu). Elsewhere it opens: a menu set with
+// rclick::setMenu, the knob / switch menu (type a value, back to default), or the menu of the nearest flagged part.
+namespace rclick
+{
+inline void flag (juce::Component& c) { c.getProperties().set ("rclick", true); }
+void setMenu (juce::Component& c, std::function<void()> fn);
+bool callMenu (juce::Component& c);
+}
+class RightClickGuard : public juce::Component
+{
+public:
+    explicit RightClickGuard (juce::Component& root);
+    bool hitTest (int x, int y) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    // a part's own right-click had nothing at that place: the menu of the nearest flagged part above it
+    static void toParent (juce::Component& from, const juce::MouseEvent& e);
+    juce::Component* targetAt (juce::Point<int> p);   // the part under p (without the guard)
+    bool takes (juce::Point<int> p);                  // (tests) a right-click at p is taken by the guard
+    std::function<void (juce::Component&)> onParamMenu;
+private:
+    juce::Component& root;
+    bool probing = false;
+};
+
 class Knob : public juce::Slider
 {
 public:
@@ -164,7 +190,7 @@ private:
 class Waveform : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    Waveform (MeltdeckProcessor& p, int deck, const SkinState& s) : proc (p), deck (deck), skin (s) {}
+    Waveform (MeltdeckProcessor& p, int deck, const SkinState& s) : proc (p), deck (deck), skin (s) { rclick::flag (*this); }
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -895,6 +921,7 @@ private:
 // A sequence tab (A - D) on a deck card: click plays it; right-click picks the CUE timing
 struct SeqTab : public juce::TextButton
 {
+    SeqTab() { rclick::flag (*this); }
     std::function<void()> onRight;
     void mouseDown (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) { if (onRight) onRight(); return; } juce::TextButton::mouseDown (e); }
     void mouseUp (const juce::MouseEvent& e) override { if (e.mods.isPopupMenu()) return; juce::TextButton::mouseUp (e); }
@@ -1294,7 +1321,7 @@ private:
         int deck = 0;
         float startV = 0.f;
         bool dragging = false;
-        DuckTag() { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setRepaintsOnMouseActivity (false); }
+        DuckTag() { setMouseCursor (juce::MouseCursor::UpDownResizeCursor); setRepaintsOnMouseActivity (false); ui::rclick::flag (*this); }
         std::function<void (int)> onMenu;   // right-click: what it ducks under (whole track or kit rows)
         void mouseDown (const juce::MouseEvent& e) override
         {
@@ -1332,6 +1359,7 @@ private:
         void mouseDown (const juce::MouseEvent& e) override { if (const int i = at (e.position); i >= 0 && cut != nullptr) cut (i); }
     };
     CableHit cableHit;
+    ui::RightClickGuard rcGuard { *this };   // right-click = menus only (over the whole window)
     juce::Path cablePath[Params::numDecks];
     // cables bend away from the mouse (a ring of repelR px) so you can see and use what is under them. Hold SHIFT to
     // let them come back (to right-click one off). The DUCK tag does the opposite: it leans toward a nearby mouse

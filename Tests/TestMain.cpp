@@ -2316,6 +2316,43 @@ int main (int argc, char** argv)
         juce::FileOutputStream os (out);
         juce::PNGImageFormat().writeImageToStream (img, os);
         check (out.existsAsFile(), juce::String ("UI snapshot (") + skinNames[sk] + ") " + out.getFileName());
+        if (sk == 0)
+        {
+            // RIGHT-CLICK = MENUS ONLY: the guard takes a right-click on a switch or a knob (it opens their menu, the
+            // value stays); parts with their own menu (a hot cue) get it themselves
+            ed->setVisible (true);   // (as in the app: parts are found under the mouse only in a visible window)
+            ui::RightClickGuard* guard = nullptr;
+            for (auto* c : ed->getChildren()) if (auto* g = dynamic_cast<ui::RightClickGuard*> (c)) guard = g;
+            std::function<juce::Component* (juce::Component*, std::function<bool (juce::Component*)>)> find;
+            find = [&] (juce::Component* c, std::function<bool (juce::Component*)> f) -> juce::Component*
+            {
+                if ((c != ed.get() && ! c->isVisible()) || c->getWidth() <= 0) return nullptr;
+                if (f (c)) return c;
+                for (auto* ch : c->getChildren()) if (auto* r = find (ch, f)) return r;
+                return nullptr;
+            };
+            auto* pcQ = dynamic_cast<ui::ParamControl*> (find (ed.get(), [] (juce::Component* c) { auto* p = dynamic_cast<ui::ParamControl*> (c); return p != nullptr && p->isToggle() && p->pid == Params::d (0, "quant"); }));
+            auto* knob = find (ed.get(), [] (juce::Component* c) { return dynamic_cast<ui::Knob*> (c) != nullptr; });
+            auto* cue = find (ed.get(), [] (juce::Component* c) { return dynamic_cast<ui::CuePad*> (c) != nullptr; });
+            bool ok = guard != nullptr && pcQ != nullptr && knob != nullptr && cue != nullptr;
+            if (ok)
+            {
+                auto at = [&] (juce::Component* c) { return ed->getLocalPoint (c, c->getLocalBounds().getCentre()); };
+                const float q0 = proc.apvts.getRawParameterValue (Params::d (0, "quant"))->load();
+                const auto pq = at (pcQ->getButton());
+                juce::MouseEvent me (juce::Desktop::getInstance().getMainMouseSource(), pq.toFloat(), juce::ModifierKeys (juce::ModifierKeys::rightButtonModifier),
+                                     1.f, 0.f, 0.f, 0.f, 0.f, guard, guard, juce::Time::getCurrentTime(), pq.toFloat(), juce::Time::getCurrentTime(), 1, false);
+                guard->mouseDown (me);
+                pump (20);
+                const float q1 = proc.apvts.getRawParameterValue (Params::d (0, "quant"))->load();
+                ok = guard->takes (pq) && guard->takes (at (knob)) && ! guard->takes (at (cue)) && q0 == q1;
+                if (! ok) std::cout << "  rc: " << guard->takes (pq) << guard->takes (at (knob)) << guard->takes (at (cue)) << " q " << q0 << " " << q1
+                                    << " target " << (guard->targetAt (pq) ? typeid (*guard->targetAt (pq)).name() : "none") << "\n";
+                juce::PopupMenu::dismissAllActiveMenus();
+            }
+            if (! ok) std::cout << "  rc: guard " << (guard != nullptr) << " q " << (pcQ != nullptr) << " k " << (knob != nullptr) << " c " << (cue != nullptr) << "\n";
+            check (ok, "RIGHT-CLICK: a switch and a knob only get a menu (QUANT stays); a hot cue opens its own menu");
+        }
         {
             // Skinny Cream (daylight) snapshot from a second editor
             proc.apvts.state.setProperty ("daylight", true, nullptr);
@@ -2705,7 +2742,7 @@ int main (int argc, char** argv)
                             {
                                 // planned layers: the cable hit layer, the window corner, the scope over the cover art, the EQ / VIS screens in one slot
                                 const juce::String ta = typeid (*a).name(), tb = typeid (*b).name(), both = ta + "|" + tb;
-                                if (both.contains ("CableHit") || both.contains ("ResizableCorner") || both.contains ("DuckTag")
+                                if (both.contains ("CableHit") || both.contains ("RightClickGuard") || both.contains ("ResizableCorner") || both.contains ("DuckTag")
                                     || (both.contains ("ArtView") && both.contains ("Scope")) || (both.contains ("VisScreen") && both.contains ("EqScreen")))
                                     continue;
                             }
