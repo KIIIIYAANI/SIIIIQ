@@ -1107,6 +1107,8 @@ KitPlayer::KitPlayer()
     defaultPads();
     for (auto& s : skipAbs) s = LLONG_MIN;
     for (auto& sp : swPend) sp = -1;
+    for (auto& r : hitBus) for (auto& h : r) h.store (-1);
+    for (auto& h : hitNow) h = -1;
     padEvts.reserve (64);
 }
 
@@ -1143,7 +1145,9 @@ void KitPlayer::resetAll()
         q.rev = 0.f; q.revSize = 0.5f; q.dly = 0.f; q.dlyTime = 1.f; q.drive = 0.f; q.crush = 0.f; q.filt = 0.f; q.chop = 0.f; q.glitch = 0.f;
         q.mute = false; q.solo = false; q.backward = false; q.bandRange = 0; q.swing = false; q.sel = 0;
         q.duckSrc = -1; q.duckAmt = 0.7f; q.duckRel = 0.35f; q.duckAtk = 0.16f; q.duckHold = 0.f; q.duckKnee = 0.f;
+        q.bus = 0;
     }
+    for (auto& r : hitBus) for (auto& h : r) h.store (-1);
     bands.store (true);
     swing.store (0.62f); swingGrid.store (0);
 }
@@ -1154,6 +1158,7 @@ void KitPlayer::prepare (double sampleRate, int maxBlock)
     scratchL.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     scratchR.assign ((size_t) juce::jmax (1, maxBlock), 0.f);
     for (auto* v : { &duckL, &duckR, &duckG, &keyL, &keyR }) v->assign ((size_t) juce::jmax (1, maxBlock), 0.f);
+    for (int b = 0; b < numKitBuses; ++b) { busL[b].assign ((size_t) juce::jmax (1, maxBlock), 0.f); busR[b].assign ((size_t) juce::jmax (1, maxBlock), 0.f); }
     for (int r = 0; r < numRows; ++r) { trigAt[r].reserve (64); trigHit[r].reserve (64); rows[r].prepareFx (sampleRate, maxBlock); }
 }
 
@@ -1178,6 +1183,8 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
         a.mute.store (b.mute.load()); a.solo.store (b.solo.load()); a.backward.store (b.backward.load()); a.bandRange.store (b.bandRange.load()); a.swing.store (b.swing.load()); a.sel.store (b.sel.load());
         a.duckSrc.store (b.duckSrc.load()); a.duckAmt.store (b.duckAmt.load()); a.duckRel.store (b.duckRel.load());
         a.duckAtk.store (b.duckAtk.load()); a.duckHold.store (b.duckHold.load()); a.duckKnee.store (b.duckKnee.load());
+        a.bus.store (b.bus.load());
+        for (int h = 0; h < maxHits; ++h) hitBus[r][h].store (o.hitBus[r][h].load());
     }
     for (int pd = 0; pd < numPadSlots; ++pd) { padRow[pd].store (o.padRow[pd].load()); padHit[pd].store (o.padHit[pd].load()); }
     padBank.store (o.padBank.load()); padLen.store (o.padLen.load()); sliceSrc.store (o.sliceSrc.load());
@@ -1195,7 +1202,7 @@ void KitPlayer::setKit (std::shared_ptr<KitData> k, bool keepPattern)
     if (k->src != nullptr && k->src->detectedBpm > 20.0 && (! keepPattern || trackBpm.load() <= 20.f)) trackBpm.store ((float) k->src->detectedBpm);
     for (int r = 0; r < numRows; ++r) rs[r].sel.store (juce::jlimit (0, juce::jmax (0, (int) k->rows[r].size() - 1), rs[r].sel.load()));
     for (auto& pn : padNext) pn.store (0);
-    if (! keepPattern) { clearPattern (-2); loadGroove (0); }
+    if (! keepPattern) { clearPattern (-2); loadGroove (0); for (auto& r : hitBus) for (auto& h : r) h.store (-1); }
 }
 
 // p: -1 = the edited pattern, -2 = all patterns
@@ -1379,6 +1386,8 @@ void KitPlayer::nextPattern (int g, long long a)
 
 void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan)
 {
+    busN = juce::jmin (n, (int) busL[0].size());
+    for (int b = 0; b < numKitBuses; ++b) { std::fill (busL[b].begin(), busL[b].begin() + busN, 0.f); std::fill (busR[b].begin(), busR[b].begin() + busN, 0.f); }
     const juce::SpinLock::ScopedTryLockType tl (lock);
     if (! tl.isLocked() || kit == nullptr) { uiStep.store (-1); padEvts.clear(); return; }
     if (n > (int) scratchL.size()) n = (int) scratchL.size();
@@ -1562,8 +1571,8 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
     bool anySolo = false;
     for (auto& s : rs) anySolo |= s.solo.load();
     const float gl = gain * std::sqrt (0.5f * (1.f - pan)) * 1.41421356f, gr = gain * std::sqrt (0.5f * (1.f + pan)) * 1.41421356f;
-    float* L = out.getWritePointer (0);
-    float* R = out.getWritePointer (1);
+    float* outL = out.getWritePointer (0);
+    float* outR = out.getWritePointer (1);
     const uint32_t km = keyMask.load();
     keyN = juce::jmin (n, (int) keyL.size());
     std::fill (keyL.begin(), keyL.begin() + keyN, 0.f);
@@ -1572,6 +1581,11 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
     {
         const float rg = rowGain (r, anySolo);
         const bool keyRow = ((km >> r) & 1u) != 0 && n <= (int) duckL.size();
+        // FX BUS: the bus of the slice triggered last in this block (else the one it was playing to), else the rank's
+        if (! trigHit[r].empty()) hitNow[r] = trigHit[r].back() & 0xff;
+        const int bn = juce::jlimit (0, numKitBuses, busOfHit (r, hitNow[r]));   // (a change of bus is heard at once)
+        float* L = bn > 0 && n <= busN ? busL[bn - 1].data() : outL;
+        float* R = bn > 0 && n <= busN ? busR[bn - 1].data() : outR;
         rows[r].bandOn = bands.load();
         rows[r].beat0 = ctx.beatPos; rows[r].bps = ctx.beatsPerSample;
         const int ds = rs[r].duckSrc.load();

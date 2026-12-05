@@ -858,4 +858,133 @@ public:
     }
     juce::Font getPopupMenuFont() override { return boldRaw (13.f); }
 };
+
+// CRT LOOK: the FX RACK (and the deck MACROS, its portal) look "digital", as if seen on an old TV screen: soft glowing
+// knobs (a phosphor ring, no metal cap), soft sliders and pill toggles, green-white phosphor text. The scanlines and the
+// glass are painted by the screen itself (crtGlass)
+namespace crt
+{
+inline const juce::Colour glass { 0xff050d0b }, phos { 0xff9dffcf }, phosDim { 0xff2f6b55 };
+// the glass over a screen: scanlines, a soft vignette and a slow bright band rolling down (t = seconds)
+inline void glassOver (juce::Graphics& g, juce::Rectangle<float> r, float t, float corner = 10.f)
+{
+    juce::Graphics::ScopedSaveState ss (g);
+    juce::Path clip; clip.addRoundedRectangle (r, corner);
+    g.reduceClipRegion (clip);
+    g.setColour (juce::Colours::black.withAlpha (0.22f));
+    for (float y = r.getY(); y < r.getBottom(); y += 3.f) g.fillRect (r.getX(), y, r.getWidth(), 1.f);
+    const float band = r.getY() + std::fmod (t * 60.f, r.getHeight() + 120.f) - 60.f;
+    {
+        juce::ColourGradient cg (phos.withAlpha (0.f), 0.f, band - 60.f, phos.withAlpha (0.f), 0.f, band + 60.f, false);
+        cg.addColour (0.5, phos.withAlpha (0.035f));
+        g.setGradientFill (cg);
+        g.fillRect (r.getX(), band - 60.f, r.getWidth(), 120.f);
+    }
+    juce::ColourGradient v (juce::Colours::transparentBlack, r.getCentreX(), r.getCentreY(), juce::Colours::black.withAlpha (0.3f), r.getX(), r.getY(), true);
+    v.addColour (0.8, juce::Colours::transparentBlack);   // (light: the keys in the corners stay easy to read)
+    g.setGradientFill (v);
+    g.fillRect (r);
+}
+// a soft glow line (several wide, faint strokes, then a thin bright one)
+inline void glowPath (juce::Graphics& g, const juce::Path& p, juce::Colour c, float w, float amt = 1.f)
+{
+    for (int k = 3; k >= 1; --k)
+    {
+        g.setColour (c.withAlpha (0.10f * amt));
+        g.strokePath (p, juce::PathStrokeType (w + k * 3.f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    g.setColour (c.withAlpha (0.9f * amt));
+    g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+}
+
+class CrtLook : public LookAndFeel
+{
+public:
+    CrtLook()
+    {
+        setColour (juce::Label::textColourId, crt::phos.withAlpha (0.8f));
+        setColour (juce::TextButton::buttonColourId, crt::glass);
+        setColour (juce::TextButton::textColourOffId, crt::phos.withAlpha (0.7f));
+        setColour (juce::TextButton::textColourOnId, crt::glass);
+        setColour (juce::ComboBox::backgroundColourId, crt::glass);
+        setColour (juce::ComboBox::textColourId, crt::phos);
+        setColour (juce::ComboBox::outlineColourId, crt::phosDim);
+    }
+    static juce::Colour accentOf (juce::Component& c, int id)
+    {
+        auto a = c.findColour (id);
+        return a.isTransparent() ? crt::phos : a.interpolatedWith (crt::phos, 0.35f);
+    }
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float a0, float a1, juce::Slider& s) override
+    {
+        auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (4.f);
+        const float rad = juce::jmin (r.getWidth(), r.getHeight()) * 0.5f;
+        const auto c = r.getCentre();
+        const auto acc = accentOf (s, juce::Slider::rotarySliderFillColourId);
+        const float ang = a0 + pos * (a1 - a0);
+        // a soft disc: a faint glow in the glass, no edge
+        {
+            juce::ColourGradient cg (acc.withAlpha (0.16f + 0.10f * pos), c.x, c.y, acc.withAlpha (0.f), c.x + rad, c.y, true);
+            g.setGradientFill (cg);
+            g.fillEllipse (juce::Rectangle<float> (rad * 2.f, rad * 2.f).withCentre (c));
+        }
+        const float ar = rad * 0.82f;
+        juce::Path track; track.addCentredArc (c.x, c.y, ar, ar, 0.f, a0, a1, true);
+        g.setColour (acc.withAlpha (0.16f));
+        g.strokePath (track, juce::PathStrokeType (rad * 0.16f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        if (pos > 0.002f)
+        {
+            juce::Path val; val.addCentredArc (c.x, c.y, ar, ar, 0.f, a0, ang, true);
+            crt::glowPath (g, val, acc, juce::jmax (2.f, rad * 0.12f), s.isEnabled() ? 1.f : 0.4f);
+        }
+        // the dot: where the knob points
+        const juce::Point<float> d (c.x + std::sin (ang) * ar * 0.55f, c.y - std::cos (ang) * ar * 0.55f);
+        g.setColour (acc.withAlpha (0.25f)); g.fillEllipse (juce::Rectangle<float> (rad * 0.42f, rad * 0.42f).withCentre (d));
+        g.setColour (acc); g.fillEllipse (juce::Rectangle<float> (rad * 0.18f, rad * 0.18f).withCentre (d));
+    }
+    void drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float, juce::Slider::SliderStyle st, juce::Slider& s) override
+    {
+        if (st != juce::Slider::LinearVertical && st != juce::Slider::LinearHorizontal) { LookAndFeel::drawLinearSlider (g, x, y, w, h, pos, 0, 0, st, s); return; }
+        const auto acc = accentOf (s, juce::Slider::rotarySliderFillColourId);
+        const bool vert = st == juce::Slider::LinearVertical;
+        auto r = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+        auto groove = vert ? r.withSizeKeepingCentre (juce::jmin (12.f, r.getWidth() * 0.4f), r.getHeight()) : r.withSizeKeepingCentre (r.getWidth(), juce::jmin (12.f, r.getHeight() * 0.4f));
+        g.setColour (acc.withAlpha (0.10f)); g.fillRoundedRectangle (groove, 6.f);
+        g.setColour (acc.withAlpha (0.25f)); g.drawRoundedRectangle (groove, 6.f, 1.f);
+        auto fill = vert ? groove.withTop (pos) : groove.withRight (pos);
+        g.setColour (acc.withAlpha (0.30f)); g.fillRoundedRectangle (fill.expanded (2.f), 7.f);
+        g.setColour (acc.withAlpha (0.75f)); g.fillRoundedRectangle (fill, 6.f);
+        auto th = vert ? juce::Rectangle<float> (groove.getWidth() + 10.f, 8.f).withCentre ({ groove.getCentreX(), pos })
+                       : juce::Rectangle<float> (8.f, groove.getHeight() + 10.f).withCentre ({ pos, groove.getCentreY() });
+        g.setColour (acc.withAlpha (0.25f)); g.fillRoundedRectangle (th.expanded (3.f), 6.f);
+        g.setColour (crt::phos); g.fillRoundedRectangle (th, 4.f);
+    }
+    void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
+    {
+        auto r = b.getLocalBounds().toFloat().reduced (1.5f);
+        const float rr = juce::jmin (r.getHeight() * 0.5f, 9.f);
+        const auto acc = accentOf (b, juce::TextButton::buttonOnColourId);
+        const bool on = b.getToggleState();
+        if (on)
+        {
+            g.setColour (acc.withAlpha (0.25f)); g.fillRoundedRectangle (r.expanded (2.f), rr + 2.f);
+            g.setColour (acc.withAlpha (down ? 0.7f : 0.88f)); g.fillRoundedRectangle (r, rr);
+        }
+        else
+        {
+            g.setColour (acc.withAlpha (over ? 0.14f : 0.06f)); g.fillRoundedRectangle (r, rr);
+            g.setColour (acc.withAlpha (over ? 0.7f : 0.4f)); g.drawRoundedRectangle (r, rr, 1.f);
+        }
+    }
+    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool down) override
+    {
+        g.setFont (ck::mono (juce::jmin (11.f, b.getHeight() * 0.5f)));
+        const auto acc = accentOf (b, juce::TextButton::buttonOnColourId);
+        g.setColour ((b.getToggleState() ? crt::glass : acc).withMultipliedAlpha (b.isEnabled() ? 1.f : 0.45f));
+        auto r = b.getLocalBounds().reduced (3, 0);
+        if (down) r.translate (0, 1);
+        g.drawFittedText (b.getButtonText(), r, juce::Justification::centred, 1, 0.6f);
+    }
+};
 } // namespace ui

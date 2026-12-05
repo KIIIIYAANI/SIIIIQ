@@ -7,6 +7,8 @@ constexpr int numDecks = 4;
 constexpr int numCues  = 8;
 
 inline juce::String d (int deck, const char* name) { return "d" + juce::String (deck + 1) + "_" + name; }
+constexpr int numMacros = 16;
+inline juce::String macroID (int deck, int m) { return "d" + juce::String (deck + 1) + "_mc" + juce::String (m + 1); }
 
 // Musical lengths in beats (quarter notes) used as magnetic detents: 1/64 note ... 8 bars
 inline const double beatDetents[] { 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0 };
@@ -305,15 +307,23 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     ch ("keysRight", "Keyboard Right Pads", keyDecks, 1);
     // FX RACK chains (see Rack.h): 5 buses (MAIN, Deck 1-4) x 8 slots; each slot: on, mix and 4 knobs (0..1, the device
     // maps them). The device in each slot is session state, not a parameter.
-    for (int b = 0; b < 5; ++b)
+    // buses 5..20: KIT A-D of each deck (rk::kitBus)
+    for (int b = 0; b < 5 + 4 * numDecks; ++b)
         for (int q = 0; q < 8; ++q)
         {
             const String pre = "rk" + String (b) + "_" + String (q) + "_";
-            const String nm = (b == 0 ? String ("Rack Main") : "Rack Deck " + String (b)) + " Slot " + String (q + 1);
+            const String bn = b == 0 ? String ("Rack Main") : b < 5 ? "Rack Deck " + String (b)
+                                     : "Rack D" + String ((b - 5) / 4 + 1) + " Kit " + String::charToString ((juce_wchar) ('A' + (b - 5) % 4));
+            const String nm = bn + " Slot " + String (q + 1);
             bl (pre + "on", nm + " On", true);
             fl (pre + "mix", nm + " Mix", 0.f, 1.f, 1.f);
             for (int k = 1; k <= 4; ++k) fl (pre + "k" + String (k), nm + " Knob " + String (k), 0.f, 1.f, 0.5f);
         }
+
+    // MACROS: 16 per deck. Each one moves the parameters linked to it (the links are session state, see Macros)
+    for (int dk = 0; dk < numDecks; ++dk)
+        for (int m = 0; m < numMacros; ++m)
+            fl (macroID (dk, m), "Deck " + String (dk + 1) + " Macro " + String (m + 1), 0.f, 1.f, 0.f);
 
     return l;
 }

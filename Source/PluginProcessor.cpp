@@ -244,6 +244,9 @@ MeltdeckProcessor::MeltdeckProcessor()
     takeWriter = std::make_unique<TakeWriterThread> (*this);
     takeWriter->startThread();
     startTimerHz (20);
+    if (! apvts.state.getChildWithName ("MACROS").isValid()) for (int d = 0; d < Params::numDecks; ++d) macroDefaults (d);
+    macroTimer = std::make_unique<MacroTimer> (*this);
+    macroTimer->startTimerHz (60);
     restoreLastRecordings();
     if (wrapperType == wrapperType_Standalone)
     {
@@ -756,6 +759,15 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         if (dk.kitTrackBpm > 20.0) kit.trackBpm.store ((float) dk.kitTrackBpm);
         kit.fitOn.store (pSyncD[i]->load() > 0.5f);
         kit.render (kt.tmp, n, kctx, kitOn, dk.uiPlaying.load(), pGainD[i]->load() * juce::Decibels::decibelsToGain (pTrimD[i]->load()) * pKitVol[i]->load(), pPanD[i]->load());
+        // KIT A-D: the ranks / slices sent to a kit bus run through that bus's FX RACK chain, then join the kit
+        for (int kb = 0; kb < bd::KitPlayer::numKitBuses; ++kb)
+        {
+            if (kit.busN < n) break;
+            float* bl = kit.busL[kb].data(); float* br = kit.busR[kb].data();
+            rack.process (rk::kitBus (i, kb), bl, br, n, kctx);
+            kt.tmp.addFrom (0, 0, bl, n);
+            kt.tmp.addFrom (1, 0, br, n);
+        }
         kitOnly[(size_t) i].clear (0, n);
         {
             // two histories: what the kit played (dry) and what you heard (heard). A first pass reads the dry
@@ -898,7 +910,6 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
                     bl[k] = dM + dS; br[k] = dM - dS;
                 }
             }
-            runFx (db, i + 1);
             rack.process (i + 1, db.getWritePointer (0), db.getWritePointer (1), n, ctx);   // the deck's own FX RACK chain
             db.addFrom (0, 0, fxByp, 0, 0, n);
             db.addFrom (1, 0, fxByp, 1, 0, n);
@@ -977,10 +988,26 @@ void MeltdeckProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     }
 
     // ---- Master FX chain ----
-    runFx (fxBus, 0);
+    juce::ignoreUnused (runFx);   // (the old FX row is gone: its units moved into the FX RACK)
     rack.process (0, fxBus.getWritePointer (0), fxBus.getWritePointer (1), n, ctx);   // the MAIN FX RACK chain
-    squash.process (fxBus.getWritePointer (0), fxBus.getWritePointer (1), n, mbOn->load() > 0.5f, mbAmt->load(), mbLow->load(), mbMid->load(),
-                    mbHigh->load(), mbClip->load(), mbX1->load(), mbX2->load());
+    {
+        // the visuals follow the FX RACK: how hard each kind of device is working, on MAIN and on each deck (its own + KIT A-D)
+        float dk[Params::numDecks][Params::numFx] {};
+        for (int b = 0; b < rk::numBuses; ++b)
+        {
+            if (rack.used[b].load() == 0) continue;
+            for (int q = 0; q < rk::numSlots; ++q)
+            {
+                const int f = rk::visOf (rack.typeAt (b, q));
+                if (f < 0) continue;
+                const float lv = rack.uiLevel[b][q].load();
+                if (b == 0) fxImpactBlock[f] = juce::jmax (fxImpactBlock[f], lv);
+                else if (const int d = rk::deckOfBus (b); d >= 0) dk[d][f] = juce::jmax (dk[d][f], lv);
+            }
+        }
+        for (int d = 0; d < Params::numDecks; ++d)
+            for (int f = 0; f < Params::numFx; ++f) deckFxImpact[d][f].store (dk[d][f]);
+    }
     for (int f = 0; f < Params::numFx; ++f)
     {
         const float x = fxImpactBlock[f];
@@ -1507,7 +1534,7 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
                              q.rev.load(), q.revSize.load(), q.dly.load(), q.dlyTime.load(), q.drive.load(), q.crush.load(), q.filt.load(),
                              q.chop.load(), q.glitch.load(), q.mute.load() ? 1.f : 0.f, q.solo.load() ? 1.f : 0.f, q.backward.load() ? 1.f : 0.f,
                              (float) q.sel.load(), q.swing.load() ? 1.f : 0.f, (float) q.duckSrc.load(), q.duckAmt.load(), q.duckRel.load(),
-                             q.duckAtk.load(), q.duckHold.load(), q.duckKnee.load(), (float) q.bandRange.load() })
+                             q.duckAtk.load(), q.duckHold.load(), q.duckKnee.load(), (float) q.bandRange.load(), (float) q.bus.load() })
                 u.kitVals.push_back (v);
     }
     return u;
@@ -1582,7 +1609,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
             for (int r = 0; r < bd::numRows; ++r)
                 for (int st = 0; st < bd::maxSteps; ++st, ++i)
                     if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); if (i < u.sub.size()) k.split[p][r][st].store (u.sub[i]); }
-        if (kv + 2 * bd::numPats + 2 + bd::numRows * 27 > u.kitVals.size()) break;
+        if (kv + 2 * bd::numPats + 2 + bd::numRows * 29 > u.kitVals.size()) break;
         for (int p = 0; p < bd::numPats; ++p) { k.lenIdx[p].store ((int) u.kitVals[kv++]); k.reps[p].store ((int) u.kitVals[kv++]); }
         k.chain.store (u.kitVals[kv++] > 0.5f);
         k.swing.store (u.kitVals[kv++]);
@@ -1597,6 +1624,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
             q.duckSrc.store ((int) u.kitVals[kv++]); q.duckAmt.store (u.kitVals[kv++]); q.duckRel.store (u.kitVals[kv++]);
             q.duckAtk.store (u.kitVals[kv++]); q.duckHold.store (u.kitVals[kv++]); q.duckKnee.store (u.kitVals[kv++]);
             q.bandRange.store ((int) u.kitVals[kv++]);
+            q.bus.store ((int) u.kitVals[kv++]);
         }
     }
 }
@@ -1753,7 +1781,16 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                                             juce::String (q.crush.load()), juce::String (q.filt.load()), juce::String ((int) q.backward.load()),
                                             juce::String (q.chop.load()), juce::String (q.glitch.load()), juce::String ((int) q.swing.load()), juce::String (q.duckSrc.load()),
                                             juce::String (q.duckAmt.load()), juce::String (q.duckRel.load()),
-                                            juce::String (q.duckAtk.load()), juce::String (q.duckHold.load()), juce::String (q.duckKnee.load()), juce::String (q.bandRange.load()) }.joinIntoString (","));
+                                            juce::String (q.duckAtk.load()), juce::String (q.duckHold.load()), juce::String (q.duckKnee.load()), juce::String (q.bandRange.load()),
+                                            juce::String (q.bus.load()) }.joinIntoString (","));
+            }
+            {
+                // single slices sent to their own KIT bus: rank:slice:bus
+                juce::StringArray hb;
+                for (int r = 0; r < bd::numRows; ++r)
+                    for (int h = 0; h < bd::maxHits; ++h)
+                        if (const int b = kit.hitBus[r][h].load(); b >= 0) hb.add (juce::String (r) + ":" + juce::String (h) + ":" + juce::String (b));
+                dx->setAttribute ("kitHitBus", hb.joinIntoString (","));
             }
             dx->setAttribute ("kitLens", lens.joinIntoString (","));
             dx->setAttribute ("kitReps", reps.joinIntoString (","));
@@ -1819,6 +1856,9 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
 
     if (xml->hasTagName (apvts.state.getType())) apvts.replaceState (juce::ValueTree::fromXml (*xml));
     rackSyncFromState();
+    migrateOldFx();
+    if (! apvts.state.getChildWithName ("MACROS").isValid()) for (int d = 0; d < Params::numDecks; ++d) macroDefaults (d);   // (an older session)
+    macroResync();
     for (int i = 0; i < Params::numDecks; ++i)
         duckRowMask[i].store ((uint32_t) (int) apvts.state.getProperty ("duckRows" + juce::String (i), 0));
 
@@ -1981,6 +2021,15 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                     q.duckHold = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[25].getFloatValue()) : 0.f;
                     q.duckKnee = v.size() >= 27 ? juce::jlimit (0.f, 1.f, v[26].getFloatValue()) : 0.f;
                     q.bandRange = v.size() >= 28 ? juce::jlimit (bd::bandRangeMin, bd::bandRangeMax, v[27].getIntValue()) : 0;
+                    q.bus = v.size() >= 29 ? juce::jlimit (0, bd::KitPlayer::numKitBuses, v[28].getIntValue()) : 0;
+                }
+                for (auto& rr : kit.hitBus) for (auto& h : rr) h.store (-1);
+                juce::StringArray hb; hb.addTokens (dx->getStringAttribute ("kitHitBus"), ",", {});
+                for (auto& t : hb)
+                {
+                    juce::StringArray f; f.addTokens (t, ":", {});
+                    if (f.size() == 3 && f[0].getIntValue() >= 0 && f[0].getIntValue() < bd::numRows && f[1].getIntValue() >= 0 && f[1].getIntValue() < bd::maxHits)
+                        kit.hitBus[f[0].getIntValue()][f[1].getIntValue()].store ((int8_t) juce::jlimit (0, bd::KitPlayer::numKitBuses, f[2].getIntValue()));
                 }
             }
             juce::File f (dx->getStringAttribute ("file"));
@@ -2555,6 +2604,228 @@ void MeltdeckProcessor::rackSyncFromState()
         }
 }
 
+//==============================================================================
+// MACROS
+juce::ValueTree MeltdeckProcessor::macroNode (int deck, int m, bool create)
+{
+    auto root = apvts.state.getChildWithName ("MACROS");
+    if (! root.isValid())
+    {
+        if (! create) return {};
+        root = juce::ValueTree ("MACROS");
+        apvts.state.appendChild (root, nullptr);
+    }
+    for (auto c : root)
+        if ((int) c.getProperty ("deck") == deck && (int) c.getProperty ("m") == m) return c;
+    if (! create) return {};
+    juce::ValueTree c ("MACRO");
+    c.setProperty ("deck", deck, nullptr); c.setProperty ("m", m, nullptr);
+    root.appendChild (c, nullptr);
+    return c;
+}
+
+MeltdeckProcessor::MacroDef MeltdeckProcessor::macroDef (int deck, int m)
+{
+    MacroDef d;
+    d.name = "MACRO " + juce::String (m + 1);
+    auto n = macroNode (deck, m, false);
+    if (! n.isValid()) return d;
+    if (n.getProperty ("name").toString().isNotEmpty()) d.name = n.getProperty ("name").toString();
+    d.toggle = (bool) n.getProperty ("toggle", false);
+    for (auto l : n)
+        if (l.hasType ("LINK")) d.links.push_back ({ l.getProperty ("pid").toString(), (float) l.getProperty ("lo", 0.f), (float) l.getProperty ("hi", 1.f) });
+    return d;
+}
+
+void MeltdeckProcessor::macroAddLink (int deck, int m, const juce::String& pid, float lo, float hi)
+{
+    if (apvts.getParameter (pid) == nullptr || pid == Params::macroID (deck, m)) return;
+    auto n = macroNode (deck, m, true);
+    for (auto l : n) if (l.hasType ("LINK") && l.getProperty ("pid").toString() == pid) return;   // already linked
+    const bool first = n.getNumChildren() == 0;
+    juce::ValueTree l ("LINK");
+    l.setProperty ("pid", pid, nullptr); l.setProperty ("lo", lo, nullptr); l.setProperty ("hi", hi, nullptr);
+    n.appendChild (l, nullptr);
+    if (first)
+    {
+        // the macro takes its place from its first target, so linking never makes a jump
+        if (auto* tp = apvts.getParameter (pid); tp != nullptr && std::abs (hi - lo) > 1.0e-4f)
+            if (auto* mp = apvts.getParameter (Params::macroID (deck, m)))
+            {
+                const float v = juce::jlimit (0.f, 1.f, (tp->getValue() - lo) / (hi - lo));
+                mp->setValueNotifyingHost (v);
+                macroLast[deck][m] = v;
+            }
+    }
+}
+
+void MeltdeckProcessor::macroRemoveLink (int deck, int m, int index)
+{
+    auto n = macroNode (deck, m, false);
+    int k = 0;
+    if (n.isValid())
+        for (int i = 0; i < n.getNumChildren(); ++i)
+            if (n.getChild (i).hasType ("LINK") && k++ == index) { n.removeChild (i, nullptr); return; }
+}
+
+void MeltdeckProcessor::macroSetRange (int deck, int m, int index, float lo, float hi)
+{
+    auto n = macroNode (deck, m, false);
+    int k = 0;
+    if (n.isValid())
+        for (auto l : n)
+            if (l.hasType ("LINK") && k++ == index)
+            { l.setProperty ("lo", juce::jlimit (0.f, 1.f, lo), nullptr); l.setProperty ("hi", juce::jlimit (0.f, 1.f, hi), nullptr); return; }
+}
+
+void MeltdeckProcessor::macroSetName (int deck, int m, const juce::String& name) { macroNode (deck, m, true).setProperty ("name", name.trim().substring (0, 16), nullptr); }
+void MeltdeckProcessor::macroSetToggle (int deck, int m, bool t) { macroNode (deck, m, true).setProperty ("toggle", t, nullptr); }
+
+void MeltdeckProcessor::macroClear (int deck, int m)
+{
+    auto n = macroNode (deck, m, false);
+    if (n.isValid()) n.getParent().removeChild (n, nullptr);
+}
+
+void MeltdeckProcessor::macroDefaults (int deck)
+{
+    for (int m = 0; m < Params::numMacros; ++m) macroClear (deck, m);
+    // 1-12: the deck effects that had their own panel under the screen (REPEAT, STUTTER, CHOP, GLITCH, TIME), 13-16 free
+    struct Def { const char* name; bool toggle; const char* id; };
+    const Def defs[] { { "REPEAT", true, "repeat" }, { "REPEAT LEN", false, "repLen" }, { "STUTTER", true, "stutter" }, { "STUT RATE", false, "stutRate" },
+                       { "CHOP", true, "chop" }, { "CHOP STEP", false, "chopRate" }, { "GLITCH", true, "glitch" }, { "CHANCE", false, "glitchAmt" },
+                       { "TIME", true, "tdist" }, { "TIME DEPTH", false, "tdDepth" }, { "TIME MODE", false, "tdMode" }, { "MASH", false, "mash" } };
+    int m = 0;
+    for (auto& d : defs)
+    {
+        macroSetName (deck, m, d.name);
+        macroSetToggle (deck, m, d.toggle);
+        macroAddLink (deck, m, Params::d (deck, d.id));
+        ++m;
+    }
+}
+
+juce::String MeltdeckProcessor::linkLabel (const juce::String& pid) const
+{
+    if (pid.startsWith ("rk"))
+    {
+        const int b = pid.substring (2).getIntValue();
+        const int q = pid.fromFirstOccurrenceOf ("_", false, false).getIntValue();
+        const auto what = pid.fromLastOccurrenceOf ("_", false, false);
+        const int t = b >= 0 && b < rk::numBuses && q >= 0 && q < rk::numSlots ? rack.typeAt (b, q) : -1;
+        const juce::String dev = t >= 0 ? juce::String (rk::types[t].name) : "SLOT " + juce::String (q + 1);
+        const juce::String knob = what == "on" ? juce::String ("ON") : what == "mix" ? juce::String ("MIX")
+                                : (t >= 0 && what.startsWith ("k") ? juce::String (rk::types[t].knob[juce::jlimit (0, 3, what.substring (1).getIntValue() - 1)]) : what.toUpperCase());
+        return rk::busName (b) + " " + dev + " " + knob;
+    }
+    if (auto* p = apvts.getParameter (pid))
+    {
+        auto nm = p->getName (60);
+        if (nm.startsWith ("Deck ")) nm = nm.fromFirstOccurrenceOf (" ", false, false).fromFirstOccurrenceOf (" ", false, false);   // (the deck is known)
+        return nm.toUpperCase();
+    }
+    return pid;
+}
+
+void MeltdeckProcessor::macroTick()
+{
+    auto root = apvts.state.getChildWithName ("MACROS");
+    const bool first = ! macroInit;
+    macroInit = true;
+    if (! root.isValid()) return;
+    for (auto n : root)
+    {
+        const int d = juce::jlimit (0, Params::numDecks - 1, (int) n.getProperty ("deck")), m = juce::jlimit (0, Params::numMacros - 1, (int) n.getProperty ("m"));
+        auto* mp = apvts.getParameter (Params::macroID (d, m));
+        if (mp == nullptr) continue;
+        const float v = mp->getValue();
+        const bool tog = (bool) n.getProperty ("toggle", false);
+        float& last = macroLast[d][m];
+        juce::ValueTree l0;
+        for (auto l : n) if (l.hasType ("LINK")) { l0 = l; break; }
+        if (! l0.isValid()) { last = v; continue; }
+        auto mapTo = [tog] (float x, float lo, float hi) { return tog ? (x > 0.5f ? hi : lo) : lo + (hi - lo) * x; };
+        if (! first && std::abs (v - last) > 1.0e-4f)
+        {
+            // the macro moved: move every target
+            last = v;
+            for (auto l : n)
+                if (l.hasType ("LINK"))
+                    if (auto* tp = apvts.getParameter (l.getProperty ("pid").toString()))
+                    {
+                        const float t = juce::jlimit (0.f, 1.f, mapTo (v, (float) l.getProperty ("lo", 0.f), (float) l.getProperty ("hi", 1.f)));
+                        if (std::abs (tp->getValue() - t) > 1.0e-4f) tp->setValueNotifyingHost (t);
+                    }
+            continue;
+        }
+        // the macro did not move: follow its first target (moved by hand, MIDI, a session) without touching the others
+        auto* tp = apvts.getParameter (l0.getProperty ("pid").toString());
+        if (tp == nullptr) { last = v; continue; }
+        const float lo = (float) l0.getProperty ("lo", 0.f), hi = (float) l0.getProperty ("hi", 1.f), tv = tp->getValue();
+        const int steps = tp->getNumSteps();
+        const float tol = steps > 1 && steps < 1000 ? 0.5f / (float) (steps - 1) + 1.0e-4f : 0.002f;
+        if (std::abs (mapTo (v, lo, hi) - tv) > tol)
+        {
+            float nv = v;
+            if (tog) nv = std::abs (tv - hi) < std::abs (tv - lo) ? 1.f : 0.f;
+            else if (std::abs (hi - lo) > 1.0e-4f) nv = juce::jlimit (0.f, 1.f, (tv - lo) / (hi - lo));
+            if (std::abs (nv - v) > 1.0e-4f) mp->setValueNotifyingHost (nv);
+            last = nv;
+        }
+        else last = v;
+    }
+}
+
+// The FX row under the decks is gone. A session that had one of its units (or SQUASH) on gets the same effect as an
+// FX RACK device, on the same bus (MAIN or the deck it was cabled to), with the same settings; the old unit goes off
+void MeltdeckProcessor::migrateOldFx()
+{
+    auto P = [this] (const juce::String& id) { auto* v = apvts.getRawParameterValue (id); return v != nullptr ? v->load() : 0.f; };
+    auto off = [this] (const juce::String& id) { if (auto* prm = apvts.getParameter (id)) prm->setValueNotifyingHost (0.f); };
+    auto nearest = [] (const float* a, int n, float v) { int best = 0; for (int i = 1; i < n; ++i) if (std::abs (a[i] - v) < std::abs (a[best] - v)) best = i; return (best + 0.5f) / (float) n; };
+    auto addTo = [this] (int b, int type, std::array<float, 4> k, float mix) -> bool
+    {
+        for (int q = 0; q < rk::numSlots; ++q)
+            if (rack.typeAt (b, q) < 0)
+            {
+                rackSet (b, q, type);
+                for (int i = 0; i < 4; ++i) setRackParam (b, q, ("k" + juce::String (i + 1)).toRawUTF8(), k[(size_t) i]);
+                setRackParam (b, q, "mix", mix);
+                return true;
+            }
+        return false;
+    };
+    const char* onIds[] { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on" };
+    bool moved = false;
+    for (int f = 0; f < Params::numFx; ++f)
+    {
+        if (P (onIds[f]) < 0.5f) continue;
+        for (int t = 0; t < Params::numFxTargets; ++t)
+        {
+            if (P (Params::targetID (f, t)) < 0.5f || (t > 0 && P (Params::targetID (f, 0)) > 0.5f)) continue;
+            switch (f)
+            {
+                case 0: addTo (t, rk::pitch, { (P ("pd_semi") + 24.f) / 48.f, P ("pd_jit"), 0.f, 0.f }, P ("pd_mix")); break;
+                case 1: addTo (t, rk::distort, { P ("ds_drive"), P ("ds_crush"), 0.f, 0.f }, P ("ds_mix")); break;
+                case 2: addTo (t, rk::gate, { nearest (rk::gateRates, 7, P ("gt_rate")), (P ("gt_pat") + 0.5f) / 5.f, P ("gt_depth"), 0.f }, 1.f); break;
+                case 3: addTo (t, rk::melt, { P ("ml_amt"), P ("ml_wob"), 0.f, 0.f }, P ("ml_mix")); break;
+                case 4: addTo (t, rk::freeze, { P ("fz_size"), P ("fz_jit"), 0.f, 0.f }, P ("fz_mix")); break;
+                case 5: addTo (t, rk::delay, { nearest (rk::delayTimes, 12, P ("pp_time")), P ("pp_fb") / 0.95f, 0.f, 0.f }, P ("pp_mix")); break;
+                default: addTo (t, rk::reverb, { P ("rv_size"), P ("rv_damp"), 0.f, 0.f }, P ("rv_mix")); break;
+            }
+        }
+        off (onIds[f]);
+        moved = true;
+    }
+    if (P ("mb_on") > 0.5f)
+    {
+        addTo (0, rk::ott, { P ("mb_amt"), 0.4f, 0.5f, 0.6f }, 1.f);
+        off ("mb_on");
+        moved = true;
+    }
+    if (moved) DBG ("old FX row units moved into the FX RACK");
+}
+
 void MeltdeckProcessor::newSession()
 {
     autosave (true);
@@ -2565,6 +2836,8 @@ void MeltdeckProcessor::newSession()
             rp->setValueNotifyingHost (rp->getDefaultValue());
     for (auto& m : fxSeqMask) m.store (0);
     for (int b = 0; b < rk::numBuses; ++b) rackClear (b);
+    for (int d = 0; d < Params::numDecks; ++d) macroDefaults (d);
+    macroResync();
     autosaveFile = juce::File();   // the next autosave starts a new session file
     lastSavedHash.clear();
 }

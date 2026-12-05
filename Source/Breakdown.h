@@ -142,6 +142,8 @@ struct RowSettings
     std::atomic<float> duckAmt { 0.7f }, duckRel { 0.35f };
     // duckAtk 0..1 = 1 .. 80 ms down; duckHold 0..1 = 0 .. 250 ms held low before the release; duckKnee 0..1 = hard .. soft
     std::atomic<float> duckAtk { 0.16f }, duckHold { 0.f }, duckKnee { 0.f };
+    // FX BUS: 0 = the kit's main output, 1..4 = KIT A-D (the deck's kit buses in the FX RACK)
+    std::atomic<int> bus { 0 };
 };
 inline double duckAtkMs (float v)  { return 1.0 + 79.0 * (double) v * v; }
 inline double duckHoldMs (float v) { return 250.0 * (double) v; }
@@ -352,7 +354,16 @@ private:
     DuckEnv duckSt[numRows];
 public:
     std::atomic<float> uiDuck[numRows] {};   // how far each rank is ducked now (0..1, for the GUI)
+    // FX BUSES: KIT A-D. A rank goes to its bus (RowSettings::bus); one slice can go to another one (hitBus: -1 = as its rank,
+    // 0 = main, 1..4 = KIT A-D). Each block the rows on a bus are added into busL / busR [bus - 1] instead of the kit output;
+    // the processor runs that bus's FX RACK chain on them and adds them back (audio thread)
+    static constexpr int numKitBuses = 4;
+    std::atomic<int8_t> hitBus[numRows][maxHits];
+    std::vector<float> busL[numKitBuses], busR[numKitBuses];
+    int busN = 0;
+    int busOfHit (int r, int h) const { const int hb = h >= 0 && h < maxHits ? hitBus[r][h].load() : -1; return hb >= 0 ? hb : rs[r].bus.load(); }
 private:
+    int hitNow[numRows] {};   // the slice each row played last (its bus is the row's bus now; -1 = none yet)
     std::atomic<int> pendingAudition { -1 };
 };
 } // namespace bd

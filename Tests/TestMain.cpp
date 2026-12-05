@@ -631,19 +631,62 @@ int main (int argc, char** argv)
         setParam (proc, Params::d (0, "chop"), 0.f);
     }
 
-    // FX smoke test: every master effect on at once must stay finite and bounded
-    for (auto id : { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on" }) setParam (proc, id, 1.f);
+    // FX smoke test: every FX RACK device type on MAIN at once (two chains of 8) must stay finite and bounded
     for (auto id : { "repeat", "glitch", "tdist", "keylock" }) setParam (proc, Params::d (0, id), 1.f);
-    const double fxr = rms (proc, 300);
-    check (fxr > 0.0005 && fxr < 1.0, "all FX on: output sane (rms " + juce::String (fxr, 4) + ")");
-    for (auto id : { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on" }) setParam (proc, id, 0.f);
-    for (auto id : { "repeat", "glitch", "tdist", "keylock" }) setParam (proc, Params::d (0, id), 0.f);
-
-    // FX targets: the gate on the master bus, as an insert on deck 1, on deck 2 only, and on several at once
     {
-        auto tgt = [&] (int t, bool on) { setParam (proc, Params::targetID (2, t), on ? 1.f : 0.f); };
-        setParam (proc, "gt_pat", 0.f); setParam (proc, "gt_depth", 1.f); setParam (proc, "gt_rate", 0.5f);
-        setParam (proc, "gt_on", 1.f);
+        double worst = 0.0; bool sane = true;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            for (int q = 0; q < rk::numSlots; ++q) { const int t = pass * rk::numSlots + q; proc.rackSet (0, q, t < rk::numTypes ? t : -1); }
+            const double fxr = rms (proc, 150);
+            sane = sane && fxr > 0.0005 && fxr < 1.0 && std::isfinite (fxr);
+            worst = juce::jmax (worst, fxr);
+        }
+        check (sane, "all " + juce::String (rk::numTypes) + " FX RACK device types on: output sane (rms up to " + juce::String (worst, 4) + ")");
+        proc.rackClear (0);
+    }
+    for (auto id : { "repeat", "glitch", "tdist", "keylock" }) setParam (proc, Params::d (0, id), 0.f);
+    {
+        // DISTORT types: each one (TUBE ... CRUSH) changes the sound in its own way; SATURATE and OTT do something and stay sane
+        rms (proc, 300);
+        const double dry = rms (proc, 60);
+        proc.rackSet (0, 0, rk::distort);
+        proc.setRackParam (0, 0, "k1", 0.8f);
+        juce::StringArray bad;
+        double prev = -1.0;
+        int distinct = 0;
+        for (int t = 0; t < rk::numDistTypes; ++t)
+        {
+            proc.setRackParam (0, 0, "k3", (t + 0.5f) / rk::numDistTypes);
+            rms (proc, 10);
+            const double v = rms (proc, 40);
+            if (! (std::isfinite (v) && v > 1.0e-4 && v < 1.0)) bad.add (rk::distTypes[t]);
+            if (prev < 0.0 || std::abs (v - prev) > prev * 0.02) ++distinct;
+            prev = v;
+        }
+        proc.rackSet (0, 0, rk::saturate); proc.setRackParam (0, 0, "k1", 0.9f);
+        rms (proc, 20);
+        const double sat = rms (proc, 60);
+        proc.rackSet (0, 0, rk::ott); proc.setRackParam (0, 0, "k1", 1.f); proc.setRackParam (0, 0, "k3", 1.f); proc.setRackParam (0, 0, "k4", 1.f);
+        rms (proc, 20);
+        const double ott = rms (proc, 60);
+        proc.rackClear (0);
+        check (bad.isEmpty() && distinct >= 5, "DISTORT: " + juce::String (rk::numDistTypes) + " types, all sane" + (bad.isEmpty() ? juce::String() : " (not: " + bad.joinIntoString (" ") + ")")
+               + ", " + juce::String (distinct) + " sound different");
+        check (std::isfinite (sat) && sat > dry * 0.4 && sat < dry * 2.2, "SATURATE keeps about the same level (auto gain): " + juce::String (sat / dry, 2) + "x");
+        check (std::isfinite (ott) && ott > dry * 0.3 && ott < 1.0, "OTT: up and down squashing stays sane (" + juce::String (ott / dry, 2) + "x)");
+    }
+
+    // FX RACK buses: the gate on MAIN, on deck 1's chain, on deck 2's only, and on several at once
+    {
+        // a GATE device (1/2 beat, pattern 1, full depth) on bus t, switched on / off by its ON key
+        for (int t = 0; t < 3; ++t)
+        {
+            proc.rackSet (t, 7, rk::gate);
+            proc.setRackParam (t, 7, "k1", 3.5f / 7.f); proc.setRackParam (t, 7, "k2", 0.f); proc.setRackParam (t, 7, "k3", 1.f);
+            proc.setRackParam (t, 7, "on", 0.f);
+        }
+        auto tgt = [&] (int t, bool on) { proc.setRackParam (t, 7, "on", on ? 1.f : 0.f); };
         tgt (0, true); rms (proc, 700);   // let the previous test's reverb / delay tails die away first
         const double master = silentFraction (proc, 200);
         tgt (0, false); tgt (1, true); rms (proc, 20);
@@ -685,16 +728,7 @@ int main (int argc, char** argv)
                    "FX M / S are on by default");
             tgt (2, true);
         }
-        // FX lane: sequenced with no steps lit = never on; all lit = gating again
-        tgt (2, false);
-        setParam (proc, Params::fxSeqID (2), 1.f);
-        proc.fxSeqMask[2].store (0); rms (proc, 20);
-        const double none = silentFraction (proc, 200);
-        proc.fxSeqMask[2].store (0xffff); rms (proc, 20);
-        const double all = silentFraction (proc, 200);
-        check (none < 0.1 && all > 0.15, "FX step lane gates the unit (" + juce::String (none, 2) + " / " + juce::String (all, 2) + ")");
-        setParam (proc, Params::fxSeqID (2), 0.f);
-        setParam (proc, "gt_on", 0.f); tgt (1, false); tgt (0, true);
+        for (int t = 0; t < 3; ++t) proc.rackSet (t, 7, -1);
         rms (proc, 10);
         check (proc.getDeck (0).uiPeak.load() > 0.001f, "deck level meter reads the playing deck");
     }
@@ -765,12 +799,18 @@ int main (int argc, char** argv)
         setParam (proc, Params::d (0, "mash"), 0.f);
         setParam (proc, Params::d (0, "glitch"), 0.f); setParam (proc, Params::d (0, "glitchMode"), 0.f);
         setParam (proc, Params::d (0, "glitchGrid"), 0.25f); setParam (proc, Params::d (0, "glitchAmt"), 0.6f);
-        setParam (proc, "ds_on", 1.f); setParam (proc, "ds_drive", 1.f);
+        // the visuals follow the FX RACK: a DISTORT on MAIN, then one on deck 1's chain
+        proc.rackSet (0, 0, rk::distort); proc.setRackParam (0, 0, "k1", 1.f);
         rms (proc, 40);
-        check (proc.fxImpact[1].load() > 0.2f, "distort impact measured (" + juce::String (proc.fxImpact[1].load(), 2) + ")");
-        setParam (proc, "ds_on", 0.f); setParam (proc, "ds_drive", 0.5f);
+        check (proc.fxImpact[1].load() > 0.2f, "distort impact measured from the FX RACK (" + juce::String (proc.fxImpact[1].load(), 2) + ")");
+        proc.rackSet (0, 0, -1);
+        proc.rackSet (1, 0, rk::distort); proc.setRackParam (1, 0, "k1", 1.f);
+        rms (proc, 40);
+        const float deckImp = proc.deckFxImpact[0][1].load();
+        proc.rackSet (1, 0, -1);
         rms (proc, 200);
-        check (proc.fxImpact[1].load() < 0.05f, "impact falls back when the effect is off");
+        check (deckImp > 0.2f, "a DISTORT on deck 1's chain drives deck 1's plate visuals (" + juce::String (deckImp, 2) + ")");
+        check (proc.fxImpact[1].load() < 0.05f, "impact falls back when the effect is out");
     }
 
     // Stutter: holds a grid slice, rolls faster, reports to the UI
@@ -1504,6 +1544,28 @@ int main (int argc, char** argv)
             rms (proc, 20);
         }
         {
+            // KIT A - D: ranks sent to KIT A play through its chain (UTILITY -24 dB there = the kit drops); one slice can go to KIT B
+            const double before = rms (proc, 60);
+            const int ka = rk::kitBus (0, 0), kb = rk::kitBus (0, 1);
+            for (auto& r : kit.rs) r.bus.store (1);
+            proc.rackSet (ka, 0, rk::utility); proc.setRackParam (ka, 0, "k1", 0.f);
+            rms (proc, 30);
+            const double viaA = rms (proc, 60);
+            for (auto& r : kit.rs) r.bus.store (0);
+            proc.rackClear (ka);
+            for (auto& rr : kit.hitBus) for (auto& h : rr) h.store (2);
+            proc.rackSet (kb, 0, rk::utility); proc.setRackParam (kb, 0, "k1", 0.f);
+            rms (proc, 30);
+            const double viaB = rms (proc, 60);
+            for (auto& rr : kit.hitBus) for (auto& h : rr) h.store (-1);
+            proc.rackClear (kb);
+            rms (proc, 30);
+            const double back = rms (proc, 60);
+            check (viaA < before * 0.2 && viaB < before * 0.2 && back > before * 0.5,
+                   "KIT A - D: ranks on KIT A (" + juce::String (viaA / before, 3) + "x) and slices on KIT B (" + juce::String (viaB / before, 3)
+                   + "x) play through their bus chains; back on the kit out " + juce::String (back / before, 2) + "x");
+        }
+        {
             // the next slice on a row cuts the one before it, also one already in its release
             auto k = kit.getKitForGui();
             int kr = -1;
@@ -1587,7 +1649,7 @@ int main (int argc, char** argv)
         {
             // Repeat with Kit Too: the kit loops with the deck's repeat (its output repeats every loop length)
             auto& dk = proc.getDeck (0);
-            setParam (proc, Params::d (0, "repLen"), 0.5f);
+            setParam (proc, Params::d (0, "repLen"), 1.f);   // a whole beat (a half beat can fall between the kit's hits)
             setParam (proc, Params::d (0, "repeat"), 1.f);
             juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer mm;
             std::vector<float> cap;
@@ -1601,7 +1663,7 @@ int main (int argc, char** argv)
             if (L > 0 && L < (int) cap.size() / 2)
                 for (size_t t = 0; t + (size_t) L < cap.size(); ++t) { xy += cap[t] * cap[t + (size_t) L]; xx += cap[t] * cap[t]; yy += cap[t + (size_t) L] * cap[t + (size_t) L]; }
             const double corr = xy / std::sqrt (juce::jmax (1e-12, xx * yy));
-            check (dk.kitTapUsed && L > 0 && corr > 0.9 && xx > 1e-6, "Repeat (Kit Too) loops the kit too (loop " + juce::String (L) + " samples, match " + juce::String (corr, 3) + ")");
+            check (dk.kitTapUsed && L > 0 && corr > 0.9 && xx > 1e-6, "Repeat (Kit Too) loops the kit too (loop " + juce::String (L) + " samples, match " + juce::String (corr, 3) + ", energy " + juce::String (xx, 6) + ")");
             setParam (proc, Params::d (0, "repKit"), 0.f);
             rms (proc, 2);
             check (! dk.kitTapUsed, "Repeat with Kit Too off leaves the kit live");
@@ -2252,18 +2314,6 @@ int main (int argc, char** argv)
         rms (proc, 4);
         check (rms (proc, 30) > 1.0e-3, "back to master: heard again");
 
-        // Squash: heavy settings pull the level in and report gain reduction
-        const double dry = rms (proc, 40);
-        setParam (proc, "mb_on", 1.f); setParam (proc, "mb_amt", 1.f);
-        rms (proc, 20);
-        const double sq = rms (proc, 40);
-        const float gr = juce::jmax (proc.squash.uiGr[0].load(), proc.squash.uiGr[1].load(), proc.squash.uiGr[2].load());
-        check (gr > 0.5f, "Squash reports gain reduction (" + juce::String (gr, 1) + " dB)");
-        check (proc.squash.uiLvl[0].load() > -100.f || proc.squash.uiLvl[1].load() > -100.f, "Squash reports band levels for its screen");
-        check (sq > 1.0e-3 && std::isfinite (sq), "Squash output is sane (rms " + juce::String (sq, 4) + " vs " + juce::String (dry, 4) + ")");
-        setParam (proc, "mb_clip", 1.f); setParam (proc, "mb_high", 12.f);
-        check (std::isfinite (rms (proc, 20)), "Squash clip + band gain stay finite");
-        setParam (proc, "mb_on", 0.f); setParam (proc, "mb_clip", 0.f); setParam (proc, "mb_high", 0.f); setParam (proc, "mb_amt", 0.4f);
         for (int d = 1; d < Params::numDecks; ++d) setParam (proc, Params::d (d, "mute"), 0.f);
         // for the snapshot: deck 1's kit on, deck 3 routed into deck 2 (a cable)
         setParam (proc, Params::d (0, "kit"), 1.f);
@@ -2442,6 +2492,7 @@ int main (int argc, char** argv)
                 const bool copied = proc.rack.typeAt (3, 0) == rk::reverb && proc.rack.typeAt (3, 2) == rk::eq && std::abs (proc.rackParam (3, 0, "k1") - 0.9f) < 0.01f;
                 proc.setRackParam (3, 0, "k1", 0.3f);
                 const bool own = std::abs (proc.rackParam (2, 0, "k1") - 0.9f) < 0.01f;
+                for (auto id : { "pd_on", "ds_on", "gt_on", "ml_on", "fz_on", "pp_on", "rv_on", "mb_on" }) setParam (proc, id, 0.f);   // (an old unit left on would move into the rack)
                 juce::MemoryBlock mb; proc.getStateInformation (mb);
                 proc.rackClear (2); proc.rackClear (3);
                 proc.setStateInformation (mb.getData(), (int) mb.getSize());
@@ -2479,9 +2530,87 @@ int main (int argc, char** argv)
                 for (int i = 0; i < 12; ++i) pump (40);
                 int stripsBack = 0;
                 for (auto* c : rd->getParentComponent()->getChildren()) if (dynamic_cast<ui::DeckStrip*> (c) != nullptr && c->isVisible()) ++stripsBack;
+                juce::String types2;
+                for (int q = 0; q < rk::numSlots; ++q) types2 << proc.rack.typeAt (2, q) << " ";
                 check (minisShown == 4 && stripsShown == 0 && rows == 4 && inPlace && ! rd->isVisible() && stripsBack == 4,
-                       "FX RACK drawer: " + juce::String (minisShown) + " MiniDecks, " + juce::String (rows) + " device rows on DECK 2 after + FX, closes back to " + juce::String (stripsBack) + " decks");
+                       "FX RACK drawer: " + juce::String (minisShown) + " MiniDecks, " + juce::String (rows) + " device rows on DECK 2 after + FX, closes back to " + juce::String (stripsBack) + " decks (" + types2 + ")");
                 for (int b = 0; b < rk::numBuses; ++b) proc.rackClear (b);
+                // the drawer's KIT sub-tabs: a kit bus shows its deck tab lit and its KIT letter lit
+                rd->setBus (rk::kitBus (1, 2));
+                check (rd->subTab (3).isVisible() && rd->subTab (3).getToggleState() && ! rd->subTab (0).getToggleState() && rd->getBus() == rk::kitBus (1, 2),
+                       "FX RACK: DECK 2 > KIT C opens deck 2's third kit bus (" + rk::busName (rd->getBus()) + ")");
+                rd->setBus (0);
+                check (! rd->subTab (0).isVisible(), "FX RACK: MAIN has no KIT tabs");
+            }
+            // MACROS: the processor side (links, ranges, toggles, follow) and the panel (8 on screen, one-way scroll)
+            {
+                proc.macroTick();
+                const auto d0 = proc.macroDef (0, 0);
+                check (d0.name == "REPEAT" && d0.toggle && d0.links.size() == 1 && proc.macroDef (0, 11).name == "MASH" && proc.macroDef (0, 12).links.empty(),
+                       "MACROS: the old effects panel is on macros 1-12 (" + d0.name + ", " + proc.macroDef (0, 11).name + "), 13-16 are free");
+                auto* mp = proc.apvts.getParameter (Params::macroID (0, 12));
+                auto* fp = proc.apvts.getParameter (Params::d (0, "filter"));
+                auto* pp = proc.apvts.getParameter (Params::d (0, "pan"));
+                const float f0 = fp->getValue(), p0 = pp->getValue();
+                proc.macroAddLink (0, 12, Params::d (0, "filter"), 0.5f, 1.f);
+                proc.macroAddLink (0, 12, Params::d (0, "pan"), 1.f, 0.f);   // inverted
+                mp->setValueNotifyingHost (1.f); proc.macroTick();
+                const bool full = std::abs (fp->getValue() - 1.f) < 0.01f && pp->getValue() < 0.01f;
+                mp->setValueNotifyingHost (0.5f); proc.macroTick();
+                const bool half = std::abs (fp->getValue() - 0.75f) < 0.01f && std::abs (pp->getValue() - 0.5f) < 0.01f;
+                fp->setValueNotifyingHost (0.6f); proc.macroTick();   // the first target moved by hand: the macro follows, the pan stays
+                const bool follow = std::abs (mp->getValue() - 0.2f) < 0.01f && std::abs (pp->getValue() - 0.5f) < 0.01f;
+                auto* rp = proc.apvts.getParameter (Params::d (0, "repeat"));
+                auto* m1 = proc.apvts.getParameter (Params::macroID (0, 0));
+                m1->setValueNotifyingHost (1.f); proc.macroTick();
+                const bool togOn = rp->getValue() > 0.5f;
+                m1->setValueNotifyingHost (0.f); proc.macroTick();
+                const bool togOff = rp->getValue() < 0.5f;
+                check (full && half && follow && togOn && togOff, juce::String ("MACROS: a knob sweeps each link's range (inverted too) ") + (full && half ? "ok" : "NO")
+                       + ", follows its first target " + (follow ? "ok" : "NO") + ", a toggle macro switches REPEAT " + (togOn && togOff ? "ok" : "NO"));
+                juce::MemoryBlock mb; proc.getStateInformation (mb);
+                proc.macroClear (0, 12);
+                proc.setStateInformation (mb.getData(), (int) mb.getSize());
+                check (proc.macroDef (0, 12).links.size() == 2 && std::abs (proc.macroDef (0, 12).links[1].lo - 1.f) < 0.01f, "MACROS: a session keeps the links and their ranges");
+                proc.macroDefaults (0);
+                fp->setValueNotifyingHost (f0); pp->setValueNotifyingHost (p0);
+                proc.macroResync(); proc.macroTick();
+                // the panel: on the open deck under the VIS screen, 8 of 16 on screen, scrolls one way
+                std::function<ui::MacroPanel* (juce::Component*)> findMp = [&] (juce::Component* c) -> ui::MacroPanel*
+                {
+                    if (auto* m = dynamic_cast<ui::MacroPanel*> (c); m != nullptr && m->isVisible() && m->getWidth() > 0) return m;
+                    for (auto* ch : c->getChildren()) if (ch->isVisible()) if (auto* r = findMp (ch)) return r;
+                    return nullptr;
+                };
+                std::function<void (juce::Component*)> showAll = [&] (juce::Component* c)
+                { if (auto* st = dynamic_cast<ui::DeckStrip*> (c)) st->showMacros(); for (auto* ch : c->getChildren()) showAll (ch); };
+                showAll (ed.get());
+                pump (60);
+                auto* panel = findMp (ed.get());
+                bool okSide = false, okUp = false;
+                int shown = 0;
+                if (panel != nullptr)
+                {
+                    panel->setAxis (0); panel->scrollTo (0, false);
+                    for (int m = 0; m < Params::numMacros; ++m) shown += panel->isMacroShown (m) ? 1 : 0;
+                    const bool first8 = panel->isMacroShown (0) && panel->isMacroShown (7) && ! panel->isMacroShown (8);
+                    panel->scrollTo (panel->maxStep(), false);
+                    okSide = first8 && panel->isMacroShown (15) && panel->isMacroShown (8) && ! panel->isMacroShown (0);
+                    // the wheel: SIDE takes an up / down wheel as sideways
+                    panel->scrollTo (0, false);
+                    panel->wheel (0.f, -0.5f);
+                    const bool wheel = panel->scrollStep() == 1;
+                    panel->setAxis (1); panel->scrollTo (panel->maxStep(), false);
+                    okUp = wheel && panel->maxStep() == 2 && panel->isMacroShown (12) && ! panel->isMacroShown (3);
+                    panel->setAxis (0); panel->scrollTo (0, false);
+                    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+                    juce::File out (png.getSiblingFile (png.getFileNameWithoutExtension() + "_macros.png"));
+                    out.deleteFile();
+                    juce::FileOutputStream os (out);
+                    juce::PNGImageFormat().writeImageToStream (img, os);
+                }
+                check (panel != nullptr && shown == 8 && okSide && okUp,
+                       "MACROS panel " + (panel != nullptr ? panel->getBounds().toString() : juce::String ("missing")) + ": on the open deck, " + juce::String (shown) + " of 16 on screen, SIDE scroll shows 9-16 " + (okSide ? "ok" : "NO") + ", UP / DOWN " + (okUp ? "ok" : "NO"));
             }
             // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
             std::function<ui::KitPage* (juce::Component*)> findKp = [&] (juce::Component* c) -> ui::KitPage*
@@ -3133,6 +3262,23 @@ int main (int argc, char** argv)
         setParam (proc, "bpm", 120.f);
         proc.unloadDeck (1);
         tone.deleteFile();
+    }
+    // (last: it reloads the session, so the decks start over)
+    {
+        // SQUASH moved into the FX RACK as OTT: an old session with SQUASH (or a FX row unit) on gets the same as rack devices
+        {
+            setParam (proc, "mb_on", 1.f); setParam (proc, "mb_amt", 0.8f);
+            setParam (proc, "rv_on", 1.f); setParam (proc, Params::targetID (6, 0), 0.f); setParam (proc, Params::targetID (6, 2), 1.f);   // REVERB cabled to deck 2
+            juce::MemoryBlock mb; proc.getStateInformation (mb);
+            proc.setStateInformation (mb.getData(), (int) mb.getSize());
+            int ottAt = -1, revAt = -1;
+            for (int q = 0; q < rk::numSlots; ++q) { if (proc.rack.typeAt (0, q) == rk::ott) ottAt = q; if (proc.rack.typeAt (2, q) == rk::reverb) revAt = q; }
+            check (ottAt >= 0 && revAt >= 0 && std::abs (proc.rackParam (0, ottAt, "k1") - 0.8f) < 0.01f
+                   && proc.apvts.getRawParameterValue ("mb_on")->load() < 0.5f && proc.apvts.getRawParameterValue ("rv_on")->load() < 0.5f,
+                   "an old session: SQUASH becomes an OTT on MAIN (depth = its amount), a REVERB unit cabled to deck 2 joins DECK 2's chain");
+            setParam (proc, Params::targetID (6, 0), 1.f); setParam (proc, Params::targetID (6, 2), 0.f);
+            for (int b = 0; b < rk::numBuses; ++b) proc.rackClear (b);
+        }
     }
     std::cout << (failures == 0 ? "ALL PASSED\n" : "FAILURES: " + juce::String (failures).toStdString() + "\n");
     return failures;

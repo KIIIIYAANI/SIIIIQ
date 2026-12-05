@@ -221,6 +221,25 @@ public:
     void rackCopyBus (int from, int to);                                  // the whole chain, with its settings
     void rackClear (int bus);
     void rackSyncFromState();                                             // build the devices the state lists
+    void migrateOldFx();                                                  // old FX row units / SQUASH that are on -> FX RACK devices
+
+    // ---- MACROS: 16 per deck (params d<n>_mc<m>). Each one links to one or more parameters, each over its own range
+    // (lo..hi, in the target's 0..1; hi < lo = inverted). A knob macro sweeps the range; a toggle macro jumps lo / hi.
+    // The links are session state (the "MACROS" child of the state). A timer (60 Hz, message thread) moves the targets
+    // when a macro moves, and moves a macro to follow its first target when that is changed some other way.
+    struct MacroLink { juce::String pid; float lo = 0.f, hi = 1.f; };
+    struct MacroDef { juce::String name; bool toggle = false; std::vector<MacroLink> links; };
+    MacroDef macroDef (int deck, int m);
+    void macroAddLink (int deck, int m, const juce::String& pid, float lo = 0.f, float hi = 1.f);
+    void macroRemoveLink (int deck, int m, int index);
+    void macroSetRange (int deck, int m, int index, float lo, float hi);
+    void macroSetName (int deck, int m, const juce::String& name);
+    void macroSetToggle (int deck, int m, bool toggle);
+    void macroClear (int deck, int m);
+    void macroDefaults (int deck);                     // the deck's macros as new: the old effects panel (REPEAT ... TIME) on 1-12
+    juce::String linkLabel (const juce::String& pid) const;   // "DECK 1 DISTORT DRIVE", "REPEAT LEN" ...
+    void macroTick();
+    void macroResync() { macroInit = false; }          // (a session loaded: take the macros' places from their targets)
     float rackParam (int bus, int slot, const char* what) const { return apvts.getRawParameterValue (rk::id (bus, slot, what))->load(); }
     void setRackParam (int bus, int slot, const char* what, float v)
     { if (auto* prm = apvts.getParameter (rk::id (bus, slot, what))) prm->setValueNotifyingHost (prm->convertTo0to1 (v)); }
@@ -349,6 +368,12 @@ public:
     // How much each FX unit is changing the sound right now: |wet - dry| relative to the input (0..1).
     // Reverb / delay tails keep it up after the input stops. Drives the Meltdown skin.
     std::atomic<float> fxImpact[Params::numFx] {};
+    float macroLast[Params::numDecks][Params::numMacros] {};
+    bool macroInit = false;
+    juce::ValueTree macroNode (int deck, int m, bool create);
+    struct MacroTimer : juce::Timer { MeltdeckProcessor& p; explicit MacroTimer (MeltdeckProcessor& pp) : p (pp) {} void timerCallback() override { p.macroTick(); } };
+    std::unique_ptr<MacroTimer> macroTimer;
+        std::atomic<float> deckFxImpact[Params::numDecks][Params::numFx] {};   // the same, for each deck's own FX RACK chains (deck + KIT A-D)
     // FX step lanes (bit n = step n), saved with the session; uiFxStep = step playing now
     std::atomic<uint32_t> fxSeqMask[Params::numFx] {};
     std::atomic<float>* pMute[Params::numDecks] {};

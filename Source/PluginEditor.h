@@ -939,6 +939,64 @@ void playSequence (MeltdeckProcessor&, int deck, int q);
 // the CUE timing menu (END, 1 BAR .. 1/16, NOW) for a deck's kit
 void showCueMenu (MeltdeckProcessor&, int deck, juce::Component* target);
 
+// MACROS on the open deck (under the VIS screen): 16 macros, 8 on screen (4 x 2). They scroll one way only: SIDE
+// (columns, 1-8 then 9-16 to the right) or UP / DOWN (rows, 9-16 under 1-8); the key at the top switches. Each macro is a
+// soft knob or a toggle that moves the parameters linked to it (+ = link; right-click = rename, knob / toggle, ranges).
+// It is a portal to the FX RACK: it has the rack's CRT look, and RACK opens this deck's chains.
+class MacroPanel : public juce::Component
+{
+public:
+    MacroPanel (MeltdeckProcessor&, int deck, juce::Colour);
+    ~MacroPanel() override;
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void wheel (float dx, float dy);                // one axis only (see the class note)
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void tick();
+    void scrollTo (int step, bool animate = true);
+    int scrollStep() const { return target; }
+    int maxStep() const { return axis == 0 ? 4 : 2; }
+    void setAxis (int a);
+    int getAxis() const { return axis; }
+    bool isMacroShown (int m) const;              // fully on screen now (tests)
+    void showLinkMenu (int m, juce::Component* at);
+    void showMacroMenu (int m, juce::Component* at);
+    std::function<void()> onOpenRack;
+    struct Cell : public juce::Component
+    {
+        Cell (MacroPanel&, int m);
+        void paint (juce::Graphics&) override;
+        void resized() override;
+        void sync();
+        MacroPanel& owner;
+        int m;
+        Knob knob;
+        juce::TextButton toggle, linkBtn { "+" };
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sa;
+        juce::String name;
+        bool isToggle = false;
+        int numLinks = 0;
+        float act = 0.f;
+    };
+    Cell* cell (int m) { return cells[m]; }
+    juce::TextButton axisBtn, rackBtn { "RACK" };
+private:
+    juce::Rectangle<int> cellRect (int m) const;   // in the grid, at the current scroll
+    juce::Rectangle<float> barRect() const;
+    MeltdeckProcessor& proc;
+    int deck;
+    juce::Colour col;
+    CrtLook crtLook;
+    juce::Component grid;
+    juce::OwnedArray<Cell> cells;
+    int axis = 0, target = 0;
+    float pos = 0.f, wheelAcc = 0.f;
+    juce::Rectangle<int> head;
+};
+
 class DeckStrip : public Plate, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget
 {
 public:
@@ -1031,7 +1089,11 @@ private:
     EqScreen eq;
     // the screen section: EQ / SMP / VIS tabs above the screen; each tab's controls under it
     juce::TextButton scrTabs[3];
-    juce::TextButton fxGroupTabs[2];               // VIS: CHOP · STUTTER · REPEAT  |  GLITCH · TIME
+    juce::TextButton fxGroupTabs[2];               // (old: CHOP · STUTTER · REPEAT  |  GLITCH · TIME; hidden: MACROS took their place)
+public:
+    std::unique_ptr<MacroPanel> macros;            // VIS + MACROS: under the screen
+    void showMacros() { setScreenMode (2); }
+private:
     int fxGroup = 0;
     juce::OwnedArray<ParamControl> eqCtrls, eqBandBtns, smpCtrls, msCtrls;
     juce::Rectangle<int> scrCtrlArea;
@@ -1184,7 +1246,9 @@ class RackDrawer : public juce::Component
 {
 public:
     RackDrawer (MeltdeckProcessor&, const SkinState&);
+    ~RackDrawer() override;
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -1215,7 +1279,12 @@ private:
     MeltdeckProcessor& proc;
     const SkinState& skin;
     int bus = 0;
-    juce::TextButton busTabs[rk::numBuses], addBtn { "+ FX" }, copyBtn { "COPY TO" }, clearBtn { "CLEAR" }, closeBtn { "CLOSE" };
+    // MAIN, DECK 1-4; for a deck, its own chain (TRACK) or KIT A-D under it
+public:
+    juce::TextButton& subTab (int k) { return subTabs[k]; }   // (tests)
+private:
+    juce::TextButton busTabs[rk::numDeckBuses], subTabs[1 + rk::kitBusesPerDeck], addBtn { "+ FX" }, copyBtn { "COPY TO" }, clearBtn { "CLEAR" }, closeBtn { "CLOSE" };
+    CrtLook crtLook;
     juce::Viewport view;
     juce::Component holder;
     juce::OwnedArray<Row> rows;
@@ -1225,6 +1294,22 @@ private:
     float dragY = 0.f;
 public:
     static constexpr int rowH = 92, listW = 210;
+};
+
+// The slim strip where the FX row was: one chip per bus (MAIN, DECK 1-4) with its chain and how hard it works.
+// Click a chip: the FX RACK opens on that bus. FX RACK (right) opens / closes it.
+class RackStrip : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit RackStrip (MeltdeckProcessor& p) : proc (p) { setTooltip ("FX RACK chains. Click a bus to open its chain in the FX RACK"); }
+    void paint (juce::Graphics&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void tick();
+    std::function<void (int)> onOpenBus;
+    juce::Rectangle<float> chip (int b) const;
+private:
+    MeltdeckProcessor& proc;
+    juce::String sig;
 };
 
 class TopPlate : public Plate, public juce::SettableTooltipClient
@@ -1295,6 +1380,7 @@ private:
     std::unique_ptr<ui::RackDrawer> rackDrawer;
     juce::OwnedArray<ui::MiniDeck> minis;
     juce::TextButton rackBtn { "FX RACK" };
+    std::unique_ptr<ui::RackStrip> rackStrip;   // (made in the constructor: proc is declared later)
     bool rackOpen = false;
     float rackT = 0.f;                     // 0 = closed .. 1 = open (eased in the timer)
     juce::Rectangle<int> rackFull, miniRow;

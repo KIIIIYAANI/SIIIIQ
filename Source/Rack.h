@@ -9,15 +9,24 @@
 // (when it is busy for that block, the bus plays through dry for one block, no waiting).
 namespace rk
 {
-constexpr int numBuses = 5, numSlots = 8, numKnobs = 4;
-enum Type { filter = 0, eq, comp, distort, pitch, gate, melt, freeze, delay, reverb, chorus, phaser, utility, numTypes };
+// buses: 0 = MAIN, 1..4 = DECK 1-4, then 4 KIT buses per deck (KIT A-D: kit ranks and slices are sent to them)
+constexpr int numDeckBuses = 5, kitBusesPerDeck = 4, numBuses = numDeckBuses + 4 * kitBusesPerDeck, numSlots = 8, numKnobs = 4;
+inline int kitBus (int deck, int k) { return numDeckBuses + deck * kitBusesPerDeck + k; }
+inline int deckOfBus (int b) { return b <= 0 ? -1 : b < numDeckBuses ? b - 1 : (b - numDeckBuses) / kitBusesPerDeck; }
+inline int kitOfBus (int b) { return b < numDeckBuses ? -1 : (b - numDeckBuses) % kitBusesPerDeck; }
+enum Type { filter = 0, eq, comp, distort, pitch, gate, melt, freeze, delay, reverb, chorus, phaser, utility, ott, saturate, numTypes };
+// DISTORT types (knob 3). TUBE is the old DISTORT
+inline const char* distTypes[] { "TUBE", "TAPE", "FOLD", "CLIP", "FUZZ", "RECTIFY", "CRUSH" };
+constexpr int numDistTypes = 7;
+inline const char* satTypes[] { "TAPE", "TUBE", "TRANSISTOR" };
+constexpr int numSatTypes = 3;
 
 struct TypeInfo { const char* name; const char* knob[numKnobs]; float def[numKnobs]; float mix; unsigned colour; };
 inline const TypeInfo types[numTypes] {
     { "FILTER",     { "CUTOFF", "RESO", "MODE", "DRIVE" },   { 0.75f, 0.2f, 0.f, 0.f },    1.f,   0xff4fc3f7 },
     { "EQ",         { "LOW", "MID", "FREQ", "HIGH" },        { 0.5f, 0.5f, 0.5f, 0.5f },   1.f,   0xff81c784 },
     { "COMPRESSOR", { "THRESH", "RATIO", "ATTACK", "RELEASE" }, { 0.6f, 0.3f, 0.3f, 0.4f }, 1.f,  0xffffd54f },
-    { "DISTORT",    { "DRIVE", "CRUSH", "", "" },            { 0.5f, 0.f, 0.f, 0.f },      1.f,   0xffff7043 },
+    { "DISTORT",    { "DRIVE", "CRUSH", "TYPE", "TONE" },    { 0.5f, 0.f, 0.f, 0.f },      1.f,   0xffff7043 },
     { "PITCH",      { "SEMIS", "JITTER", "", "" },           { 0.396f, 0.3f, 0.f, 0.f },   1.f,   0xffba68c8 },
     { "GATE",       { "RATE", "PATTERN", "DEPTH", "" },      { 0.5f, 0.25f, 1.f, 0.f },    1.f,   0xff4db6ac },
     { "MELT",       { "AMOUNT", "WOBBLE", "", "" },          { 0.5f, 0.4f, 0.f, 0.f },     1.f,   0xfff06292 },
@@ -27,10 +36,34 @@ inline const TypeInfo types[numTypes] {
     { "CHORUS",     { "RATE", "DEPTH", "DELAY", "FEEDBACK" }, { 0.3f, 0.4f, 0.3f, 0.5f },  0.5f,  0xffaed581 },
     { "PHASER",     { "RATE", "DEPTH", "CENTRE", "FEEDBACK" }, { 0.3f, 0.6f, 0.4f, 0.6f }, 0.6f,  0xffffb74d },
     { "UTILITY",    { "GAIN", "WIDTH", "PAN", "BASS MONO" }, { 0.5f, 0.5f, 0.5f, 0.f },    1.f,   0xffb0bec5 },
+    { "OTT",        { "DEPTH", "TIME", "UPWARD", "DOWNWARD" }, { 0.6f, 0.4f, 0.6f, 0.6f }, 1.f,   0xffc6ff00 },
+    { "SATURATE",   { "DRIVE", "TYPE", "TONE", "FILTER" },   { 0.4f, 0.f, 0.5f, 0.5f },    1.f,   0xffffab40 },
 };
 
+// which of the plate visuals a device drives (the old FX row's order: 0 pitch, 1 distort, 2 gate, 3 melt, 4 freeze, 5 delay, 6 reverb)
+inline int visOf (int type)
+{
+    switch (type)
+    {
+        case pitch: return 0;
+        case distort: case saturate: case ott: return 1;
+        case gate: return 2;
+        case melt: case chorus: case phaser: return 3;
+        case freeze: return 4;
+        case delay: return 5;
+        case reverb: return 6;
+        default: return -1;
+    }
+}
+
 inline juce::String id (int bus, int slot, const char* what) { return "rk" + juce::String (bus) + "_" + juce::String (slot) + "_" + what; }
-inline juce::String busName (int b) { return b == 0 ? juce::String ("MAIN") : "DECK " + juce::String (b); }
+inline juce::String kitLetter (int k) { return juce::String::charToString ((juce::juce_wchar) ('A' + k)); }
+inline juce::String busName (int b)
+{
+    if (b == 0) return "MAIN";
+    if (b < numDeckBuses) return "DECK " + juce::String (b);
+    return "D" + juce::String (deckOfBus (b) + 1) + " KIT " + kitLetter (kitOfBus (b));
+}
 
 // --- knob value -> real value (shared by the DSP and the text on screen) ---
 inline float expMap (float k, float lo, float hi) { return lo * std::pow (hi / lo, juce::jlimit (0.f, 1.f, k)); }
@@ -60,6 +93,13 @@ inline juce::String knobText (int type, int k, float v)
         case delay: return k == 0 ? beatsText (pick (delayTimes, v)) : pc (v * 0.95f);
         case chorus: return k == 0 ? juce::String (expMap (v, 0.05f, 5.f), 2) + " Hz" : k == 2 ? juce::String (5.f + v * 25.f, 1) + " ms" : k == 3 ? pc (v * 1.9f - 0.95f) : pc (v);
         case phaser: return k == 0 ? juce::String (expMap (v, 0.05f, 5.f), 2) + " Hz" : k == 2 ? hz (expMap (v, 200.f, 4000.f)) : k == 3 ? pc (v * 1.8f - 0.9f) : pc (v);
+        case distort: return k == 0 ? pc (v) : k == 1 ? (v < 0.001f ? juce::String ("OFF") : pc (v)) : k == 2 ? juce::String (distTypes[juce::jlimit (0, numDistTypes - 1, (int) (v * (numDistTypes - 0.001f)))])
+                                                       : (v < 0.01f ? juce::String ("OPEN") : hz (expMap (1.f - v, 600.f, 18000.f)));
+        case ott: return k == 1 ? juce::String (expMap (v, 0.5f, 30.f), 1) + " ms" : pc (v);
+        case saturate: return k == 1 ? juce::String (satTypes[juce::jlimit (0, numSatTypes - 1, (int) (v * (numSatTypes - 0.001f)))])
+                            : k == 2 ? (std::abs (v - 0.5f) < 0.01f ? juce::String ("FLAT") : (v < 0.5f ? "DARK " : "BRIGHT ") + juce::String (juce::roundToInt (std::abs (v - 0.5f) * 200.f)))
+                            : k == 3 ? (std::abs (v - 0.5f) < 0.02f ? juce::String ("OFF") : v < 0.5f ? "LP " + hz (expMap (v / 0.48f, 150.f, 20000.f)) : "HP " + hz (expMap ((v - 0.52f) / 0.48f, 20.f, 8000.f)))
+                            : pc (v);
         case utility: return k == 0 ? db ((v - 0.5f) * 48.f) : k == 1 ? pc (v * 2.f) : k == 2 ? (std::abs (v - 0.5f) < 0.01f ? juce::String ("C") : (v < 0.5f ? "L " : "R ") + juce::String (juce::roundToInt (std::abs (v - 0.5f) * 200.f))) : (v < 0.01f ? juce::String ("OFF") : hz (expMap (v, 40.f, 400.f)));
         default: return pc (v);
     }
@@ -107,8 +147,6 @@ struct Device
 };
 
 // The effects the old rack has, as chain devices (their mix / send is the slot's MIX)
-struct FxDistort : Device { fx::Distort d; void prepare (double sr, int) override { d.prepare (sr); }
-    void process (float* L, float* R, int n, bool on, const float* k, float mix, const BeatContext&) override { d.process (L, R, n, on, k[0], k[1], mix); } };
 struct FxPitch : Device { fx::PitchDistort d; void prepare (double sr, int) override { d.prepare (sr); }
     void process (float* L, float* R, int n, bool on, const float* k, float mix, const BeatContext&) override { d.process (L, R, n, on, (float) juce::roundToInt (-24.f + k[0] * 48.f), k[1], mix); } };
 struct FxGate : Device { fx::Gate d; void prepare (double sr, int) override { d.prepare (sr); }
@@ -263,6 +301,163 @@ struct Utility : Blended
     }
 };
 
+
+// DISTORT: 7 kinds of distortion (TYPE), then CRUSH (bit and rate reduction, on any type) and TONE (a low-pass after it).
+// TUBE is the old DISTORT (warm, a little uneven = even harmonics)
+struct Distort : Blended
+{
+    Bq tone[2]; float toneKey = -1.f; float holdL = 0, holdR = 0; double holdCount = 0;
+    void reset() override { tone[0] = tone[1] = {}; toneKey = -1.f; holdL = holdR = 0.f; holdCount = 0; }
+    static float shape (int type, float x, float drive)
+    {
+        switch (type)
+        {
+            case 0: { const float g = 1.f + drive * drive * 40.f; return (std::tanh (x * g + 0.1f * drive) - std::tanh (0.1f * drive)) / std::tanh (juce::jmin (g, 3.f)); }   // TUBE
+            case 1: { const float g = 1.f + drive * 12.f, y = x * g; return y / (1.f + std::abs (y)) * (1.f + 0.6f * drive); }                                 // TAPE: soft, round
+            case 2: { const float g = 1.f + drive * 9.f; return std::sin (x * g * 1.5707963f) * 0.9f; }                                                         // FOLD: the wave folds back
+            case 3: { const float g = 1.f + drive * drive * 60.f; return juce::jlimit (-0.8f, 0.8f, x * g); }                                                 // CLIP: hard edge
+            case 4: { const float g = 1.f + drive * 80.f; const float y = std::tanh (x * g); return (y > 0.f ? y : y * 0.35f) * 0.9f; }                       // FUZZ: square-ish, one side
+            case 5: { const float g = 1.f + drive * 6.f; const float y = std::tanh (x * g); return (std::abs (y) * 2.f - 0.6f) * (0.4f + 0.6f * drive) + y * (1.f - drive) * 0.6f; }   // RECTIFY: octave up
+            default: return x * (1.f + drive);                                                                                                               // CRUSH: only the bits
+        }
+    }
+    void wet (float* l, float* r, int n, const float* k) override
+    {
+        const int type = juce::jlimit (0, numDistTypes - 1, (int) (k[2] * (numDistTypes - 0.001f)));
+        const float drive = k[0], crush = type == numDistTypes - 1 ? juce::jmax (k[1], 0.25f + 0.75f * drive) : k[1];
+        const float bits = 16.f - crush * 13.f, q = std::pow (2.f, bits - 1.f);
+        const double holdLen = 1.0 + crush * crush * 30.0;
+        const bool toneOn = k[3] > 0.01f;
+        if (toneOn && k[3] != toneKey) { toneKey = k[3]; const double f = expMap (1.f - k[3], 600.f, 18000.f); tone[0].set (3, sr, f, 0.707, 0); tone[1].set (3, sr, f, 0.707, 0); }
+        for (int i = 0; i < n; ++i)
+        {
+            if (crush > 0.001f && ++holdCount >= holdLen) { holdCount -= holdLen; holdL = l[i]; holdR = r[i]; }
+            float a = crush > 0.001f ? holdL : l[i], b = crush > 0.001f ? holdR : r[i];
+            a = shape (type, a, drive); b = shape (type, b, drive);
+            if (crush > 0.001f) { a = std::round (a * q) / q; b = std::round (b * q) / q; }
+            if (toneOn) { a = tone[0].run (a, 0); b = tone[0].run (b, 1); a = tone[1].run (a, 0); b = tone[1].run (b, 1); }
+            l[i] = a; r[i] = b;
+        }
+    }
+};
+
+// OTT: 3 bands (under 120 Hz, 120 Hz - 2.5 kHz, over 2.5 kHz), each squashed down when loud (DOWNWARD) and lifted
+// when quiet (UPWARD), so quiet detail comes up and peaks go down. DEPTH = how much of both; TIME = attack (release x 12)
+struct Ott : Blended
+{
+    struct LR { juce::dsp::LinkwitzRileyFilter<float> lp, hp; };
+    LR x1, x2, apLow;
+    float env[3] {};
+    std::atomic<float> uiGr[3] {};   // dB now per band (+ = lifted, - = squashed)
+    void prepare (double s, int mb) override
+    {
+        Blended::prepare (s, mb);
+        juce::dsp::ProcessSpec spec { s, (juce::uint32) juce::jmax (1, mb), 2 };
+        for (auto* f : { &x1, &x2, &apLow })
+        {
+            f->lp.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);  f->lp.prepare (spec);
+            f->hp.setType (juce::dsp::LinkwitzRileyFilterType::highpass); f->hp.prepare (spec);
+        }
+        x1.lp.setCutoffFrequency (120.f); x1.hp.setCutoffFrequency (120.f);
+        for (auto* f : { &x2, &apLow }) { f->lp.setCutoffFrequency (2500.f); f->hp.setCutoffFrequency (2500.f); }
+    }
+    void reset() override { for (auto* f : { &x1, &x2, &apLow }) { f->lp.reset(); f->hp.reset(); } for (auto& e : env) e = 0.f; }
+    void wet (float* l, float* r, int n, const float* k) override
+    {
+        const float depth = k[0], up = k[2], down = k[3];
+        const float atkMs = expMap (k[1], 0.5f, 30.f);
+        const float atk = (float) std::exp (-1.0 / (atkMs * 0.001 * sr)), rel = (float) std::exp (-1.0 / (atkMs * 12.f * 0.001 * sr));
+        const float thr[3] { -22.f, -20.f, -26.f };
+        const float ratioD = 1.f + 30.f * down, ratioU = 1.f + 3.f * up, maxUp = 24.f * up;
+        float grNow[3] {};
+        for (int i = 0; i < n; ++i)
+        {
+            float x[2] { l[i], r[i] }, b[3][2];
+            for (int c = 0; c < 2; ++c)
+            {
+                float lo = x1.lp.processSample (c, x[c]), rest = x1.hp.processSample (c, x[c]);
+                lo = apLow.lp.processSample (c, lo) + apLow.hp.processSample (c, lo);
+                b[0][c] = lo; b[1][c] = x2.lp.processSample (c, rest); b[2][c] = x2.hp.processSample (c, rest);
+            }
+            float yl = 0.f, yr = 0.f;
+            for (int q = 0; q < 3; ++q)
+            {
+                const float pk = juce::jmax (std::abs (b[q][0]), std::abs (b[q][1]));
+                env[q] = pk > env[q] ? pk + (env[q] - pk) * atk : pk + (env[q] - pk) * rel;
+                const float db = juce::Decibels::gainToDecibels (env[q] + 1.0e-9f);
+                float g = 0.f;
+                if (db > thr[q]) g = -(db - thr[q]) * (1.f - 1.f / ratioD);
+                else if (db > -70.f)
+                {
+                    const float floorK = juce::jlimit (0.f, 1.f, (db + 70.f) / 20.f);   // no lift for near-silence (no hiss pumping up)
+                    g = juce::jmin (maxUp, (thr[q] - db) * (1.f - 1.f / ratioU)) * floorK;
+                }
+                g = g * depth + depth * (3.f * up + 7.f * down);   // make-up: the squashed level comes back up
+                grNow[q] = g;
+                const float gl = juce::Decibels::decibelsToGain (g);
+                yl += b[q][0] * gl; yr += b[q][1] * gl;
+            }
+            l[i] = yl; r[i] = yr;
+        }
+        for (int q = 0; q < 3; ++q) uiGr[q].store (grNow[q]);
+    }
+};
+
+// SATURATE: warm drive with three characters (TAPE / TUBE / TRANSISTOR), the level kept about the same (auto gain),
+// then TONE (a tilt: darker or brighter) and FILTER (a DJ filter: left = low-pass, right = high-pass, centre = off)
+struct Saturate : Blended
+{
+    Bq tilt[2], flt[2]; float tiltKey = -1.f, fltKey = -1.f, autoG = 1.f;
+    void reset() override { tilt[0] = tilt[1] = flt[0] = flt[1] = {}; tiltKey = fltKey = -1.f; autoG = 1.f; }
+    void wet (float* l, float* r, int n, const float* k) override
+    {
+        const int type = juce::jlimit (0, numSatTypes - 1, (int) (k[1] * (numSatTypes - 0.001f)));
+        const float g = 1.f + k[0] * k[0] * 24.f;
+        if (k[2] != tiltKey)
+        {
+            tiltKey = k[2];
+            const double t = (k[2] - 0.5f) * 14.0;
+            tilt[0].set (0, sr, 400.0, 0.707, -t);   // low shelf down when brighter
+            tilt[1].set (2, sr, 2500.0, 0.707, t);   // high shelf up
+        }
+        const bool fOn = std::abs (k[3] - 0.5f) >= 0.02f;
+        if (fOn && k[3] != fltKey)
+        {
+            fltKey = k[3];
+            const bool lp = k[3] < 0.5f;
+            const double f = lp ? expMap (k[3] / 0.48f, 150.f, 20000.f) : expMap ((k[3] - 0.52f) / 0.48f, 20.f, 8000.f);
+            for (auto& b : flt) b.set (lp ? 3 : 5, sr, f, 0.9, 0.0);
+        }
+        double pin = 0.0, pout = 0.0;
+        for (int i = 0; i < n; ++i)
+        {
+            float a = l[i], b = r[i];
+            pin += a * a + b * b;
+            auto sat = [type, g] (float x)
+            {
+                const float y = x * g;
+                switch (type)
+                {
+                    case 0: return std::tanh (y) * 0.9f + 0.1f * y / (1.f + y * y);                                  // TAPE: soft, gentle top
+                    case 1: return std::tanh (y + 0.25f) - std::tanh (0.25f);                                        // TUBE: even harmonics
+                    default: return y / std::sqrt (1.f + y * y);                                                     // TRANSISTOR: firmer edge
+                }
+            };
+            a = sat (a); b = sat (b);
+            if (std::abs (k[2] - 0.5f) > 0.005f) { a = tilt[1].run (tilt[0].run (a, 0), 0); b = tilt[1].run (tilt[0].run (b, 1), 1); }
+            a *= autoG; b *= autoG;
+            pout += a * a + b * b;
+            if (fOn) { a = flt[0].run (a, 0); b = flt[0].run (b, 1); a = flt[1].run (a, 0); b = flt[1].run (b, 1); }
+            l[i] = a; r[i] = b;
+        }
+        if (pin > 1.0e-7 && pout > 1.0e-9)
+        {
+            const float want = juce::jlimit (0.1f, 2.f, (float) std::sqrt (pin / (pout / (autoG * autoG))));
+            autoG += (want - autoG) * 0.15f;
+        }
+    }
+};
+
 inline std::unique_ptr<Device> make (int type)
 {
     switch (type)
@@ -270,7 +465,7 @@ inline std::unique_ptr<Device> make (int type)
         case filter: return std::make_unique<Filter>();
         case eq: return std::make_unique<Eq>();
         case comp: return std::make_unique<Comp>();
-        case distort: return std::make_unique<FxDistort>();
+        case distort: return std::make_unique<Distort>();
         case pitch: return std::make_unique<FxPitch>();
         case gate: return std::make_unique<FxGate>();
         case melt: return std::make_unique<FxMelt>();
@@ -280,6 +475,8 @@ inline std::unique_ptr<Device> make (int type)
         case chorus: return std::make_unique<Chorus>();
         case phaser: return std::make_unique<Phaser>();
         case utility: return std::make_unique<Utility>();
+        case ott: return std::make_unique<Ott>();
+        case saturate: return std::make_unique<Saturate>();
         default: return nullptr;
     }
 }

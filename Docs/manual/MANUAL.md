@@ -17,10 +17,10 @@ The pictures in this manual come from the app's own test snapshots.
 7. [KIT tab: pad view](#7-kit-tab-pad-view)
 8. [LOOP tab](#8-loop-tab)
 9. [MORE tab](#9-more-tab)
-10. [The screen section: EQ, SAMPLER, VIS + EFFECTS](#10-the-screen-section)
+10. [The screen section: EQ, SAMPLER, VIS + MACROS](#10-the-screen-section)
 11. [Loop and kit together: clock, duck, split scope](#11-loop-and-kit-together)
 12. [Compact decks and routing](#12-compact-decks-and-routing)
-13. [Master effects rack and SQUASH](#13-master-effects-rack-and-squash)
+13. [FX RACK: chains, KIT buses and the devices](#13-fx-rack)
 14. [Drag out and export](#14-drag-out-and-export)
 15. [Skins](#15-skins)
 16. [Keys and MIDI](#16-keys-and-midi)
@@ -37,7 +37,7 @@ From top to bottom:
 - **Top bar**: master tempo, global switches, recording, MIDI and the launch grid.
 - **Open deck**: one deck at full size. This is where you do most of the work.
 - **Compact decks**: the other three decks as slim cards. Click a card to open that deck.
-- **Effects rack**: seven master / insert effects and the SQUASH compressor.
+- **RACK strip**: one slim line at the bottom. It shows the FX RACK chain of MAIN and of each deck. Click a bus to open it in the FX RACK. The **FX RACK** key at the right opens and closes the rack.
 - **Status line**: tips and the MIDI map in short form.
 
 **Right-click = menus only.** A right-click (or Ctrl-click) never presses a button, turns a knob, plays a pad or changes a step. It opens a menu with more features and settings for that part:
@@ -67,7 +67,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 | | **VOLUME** | Master volume. |
 | **RECORD / TAKE** | Row 1: **REC, Rec Source, Rec To, In Monitor, Rec Gain**, input meter | Record audio into a deck from an input or the master (resample). **REC GAIN** (-24 to +24 dB) sets the level that goes into the recording, the monitor and the meter. Double-click it for 0 dB. |
 | | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Format and Bar Sync apply to REC too. **MASTER** drag-out gives the last 8 bars of the master as you hear it now (whole bars, to the last downbeat; made fresh each drag). The **▾** menu: 4 / 8 / 16 bars, the last TAKE (with each armed deck as its own file), **each deck: the whole track + its kit looped over it** (one file per loaded deck, not looped), **all decks in turn** (one file: deck 1's kit patterns A→D, then deck 2's A→D, and on; only patterns with notes; at the master tempo, each deck's FX tail rings into the next; a cue marker at each deck and pattern), and the file type. A silent master gives no file. A REC recording does not come out of MASTER: drag it from the deck it went to. |
-| **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the SEQ lanes in the effects rack. |
+| **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the old effect-row SEQ lanes (not used now: the effects are in the FX RACK). |
 | **SETUP** | **MENU, SAVE, UNDO, REDO** | Sessions, skins, stems, the manual; save (Cmd+S); undo and redo. |
 | | **MIDI LEARN, AUDIO I/O, MAGNET** | Map a controller (right-click MIDI LEARN for its menu: clear the map); audio and MIDI devices; knobs snap to musical values. |
 
@@ -136,7 +136,7 @@ The tall tabs on the left of the deck pick what the lower half of the deck shows
 | **LOOP** | The track itself: the 8 cue pads, the step sequencer, the stem knobs, the loop controls, the mixer knobs and **DRAG LOOP**. |
 | **MORE** | Settings for the cue pads and for slice finger-drumming (how the track is cut into slices, how a hit plays). |
 
-The effects (Repeat, Stutter, Chop, Glitch, Time) are not under these tabs. They are on the screen section on the right, under **VIS + EFFECTS**. See [section 10](#10-the-screen-section).
+The effects (Repeat, Stutter, Chop, Glitch, Time) are not under these tabs. They are on the **MACROS** in the screen section on the right, under **VIS + MACROS**. See [section 10](#10-the-screen-section).
 
 ---
 
@@ -332,15 +332,58 @@ The panel on the right of the open deck has three tabs over its screen.
 
 Record audio into a deck: **SOURCE** (the app input, or computer audio), **TO DECK**, **REC**, **BAR SYNC** (start and stop on a bar), **MONITOR** (hear the input), **TAKE WAV** (drag the recording out).
 
-### VIS + EFFECTS
+### VIS + MACROS
 
-![VIS + EFFECTS screen](img/12-screen-effects.png)
+The signal monitor, with the deck's **MACROS** under it. A new deck opens on this screen.
 
-The signal monitor, with the deck's playhead effects under it in two groups:
+**What a macro is.** One knob (or one toggle) that moves one or more parameters together. Each deck has **16 macros**. **8** are on the screen at a time (4 across, 2 down).
 
-- **CHOP STUTTER REPEAT**: **CHOP** (random tempo-synced jumps: STEP, LEN, POS), **STUTTER** (repeats one slice: RATE, ROLL, DECAY), **REPEAT** (beat repeat, the track runs on under it: REPEAT LEN).
-- **GLITCH TIME**: **GLITCH** (stutter, reverse, octave, dropout, jump, mash) and **TIME** (tape stop, wobble, half time, warp, rewind).
-- **KIT TOO**: the effect also cuts the kit. Off: the kit keeps playing straight.
+**Scroll.** The macros scroll one way only. The **SCROLL** key at the top switches the way:
+
+- **SCROLL ⇆ (side)**: macros 9-16 sit to the right of 1-8. The mouse wheel (up / down or left / right) and the bar under the macros move them sideways, one column at a time.
+- **SCROLL ⇅ (up / down)**: macros 9-16 sit under 1-8. Only the up / down wheel and the bar at the right move them.
+
+The header shows which macros are on screen (for example **MACROS 1-8**).
+
+**The default macros** hold the deck effects that had their own panel here before:
+
+| Macro | Name | Moves |
+|---|---|---|
+| 1 | REPEAT (toggle) | Repeat on / off |
+| 2 | REPEAT LEN | Repeat length |
+| 3 | STUTTER (toggle) | Stutter on / off |
+| 4 | STUT RATE | Stutter rate |
+| 5 | CHOP (toggle) | Chop on / off |
+| 6 | CHOP STEP | Chop step |
+| 7 | GLITCH (toggle) | Glitch on / off |
+| 8 | CHANCE | Glitch chance |
+| 9 | TIME (toggle) | Time on / off |
+| 10 | TIME DEPTH | Time depth |
+| 11 | TIME MODE | Tape stop, wobble, half time, warp, rewind |
+| 12 | MASH | Glitch mash |
+| 13-16 | (free) | Link what you like |
+
+**Link a parameter.** Click **+** on a macro. Pick from:
+
+- **DECK EFFECTS**: every setting of LOOP, REPEAT, STUTTER, CHOP, GLITCH and TIME (also each **KIT TOO**).
+- **DECK MIXER**: volume, pan, pitch, filter, rate, gain, loop / kit volume, EQ out, kit on, duck amount.
+- **TRACK RACK**, **KIT A-D RACK**, **MAIN RACK**: every knob, MIX and ON of each device in those FX RACK chains.
+
+Pick a linked item again to unlink it. A new macro takes the name of the first thing you link. Link as many parameters as you want to one macro.
+
+**Right-click a macro** for its menu:
+
+- **Rename...**
+- **Knob** (sweeps each link from its MIN to its MAX) or **Toggle** (jumps between MIN and MAX).
+- **Link / unlink a parameter**.
+- Each link: **MIN = where it is now**, **MAX = where it is now**, **Invert**, **Full range**, **Unlink**. To set a range: move the target to the low place, pick MIN; move it to the high place, pick MAX.
+- **Unlink all**, **Back to the default macros**.
+
+**The macro follows its first link.** If you move that parameter some other way (its own knob, MIDI, a session), the macro moves with it. The other links stay where they are.
+
+**RACK** (top right) opens this deck's chains in the FX RACK.
+
+Each macro glows while what it moves is working (for example a DISTORT in the rack that changes the sound). Macros can be MIDI-learned and automated ("Deck 1 Macro 1" and so on). The links are saved with the session.
 
 ---
 
@@ -385,11 +428,14 @@ The signal monitor, with the deck's playhead effects under it in two groups:
 
 **Knobs**: hold the mouse over a knob for what it does (the help goes away after 7 s). While you turn a knob, a tag over it shows its name and value.
 
-## 13. Master effects rack and SQUASH
+## 13. FX RACK
 
-### FX RACK (your own chains)
+The effect row under the decks is gone. All the effects are in the **FX RACK**: your own chains, on the master, on each deck, and on 4 **KIT buses** per deck. Each deck's **MACROS** are its portal to the rack.
 
-Click **FX RACK** at the right end of the effects row. A drawer slides up over the decks.
+### Open the rack
+
+- Click **FX RACK** at the bottom right, or a bus in the **RACK strip** at the bottom (it opens on that bus), or **RACK** on a deck's macros.
+- A drawer slides up over the decks. It looks like an old TV screen: soft glowing knobs, soft MIX sliders, pill toggles.
 
 **While the drawer is open,** each deck becomes a small card across the top:
 
@@ -397,48 +443,68 @@ Click **FX RACK** at the right end of the effects row. A drawer slides up over t
 - The scope (the deck's sound).
 - Under the scope: the kit's sequences **A B C D**, or the 8 hot cues. The **SEQ / CUES** key at the right switches. This is the same setting as on the compact deck card.
 
-**Make a chain:**
+### Buses
 
-1. Pick a bus at the top: **MAIN** (the master), or **DECK 1** to **DECK 4**.
+- **MAIN**: the master, after all decks are mixed, before the limiter.
+- **DECK 1** to **DECK 4**. A deck tab shows a second row of tabs:
+  - **TRACK**: the deck's own chain. All of the deck (track + kit), before its TRACK EQ. The deck's LOOP / KIT and M / S switches apply to it.
+  - **KIT A**, **KIT B**, **KIT C**, **KIT D**: chains for kit ranks and single slices that you send there. A KIT bus joins the kit after its chain, so the TRACK chain and the deck's switches still apply after it.
+
+That is 21 buses: MAIN, 4 TRACK and 16 KIT. The deck tab remembers the part you looked at last.
+
+### Send a rank or a slice to a KIT bus
+
+In the KIT, right-click a rank name (or its slice name). The menu has **SEND TO FX BUS**:
+
+- **Rank > KIT OUT (no bus)**, **Rank > KIT A** ... **KIT D**: the whole rank plays through that bus.
+- **Only slice ...**: only the slice shown in the rank goes to its own bus (**As its rank** = back). Example: the snare rank on KIT A (a short room), but one snare slice on KIT B (a long delay).
+- **Open this rank's bus in the FX RACK**.
+
+A rank on a KIT bus shows the bus letter at the right of its name. The letter glows while that bus's chain works. A change is heard at once.
+
+### Make a chain
+
+1. Pick a bus.
 2. Click **+ FX** and pick a device. It goes to the end of the chain. A chain holds up to 8 devices.
 3. Set its knobs on the right. Each knob shows its value under it.
 
-**Devices:** FILTER, EQ, COMPRESSOR, DISTORT, PITCH, GATE, MELT, FREEZE, DELAY, REVERB, CHORUS, PHASER, UTILITY (gain, width, pan, bass mono).
-
 - You can use the same device many times, on one bus or on all of them. Each one has its own settings.
 - **Chain list (left):** drag a name up or down to change the order. Click the lamp to turn a device on or off. Click **×** to take it out.
-- **MIX** blends the device with the dry sound. On DELAY and REVERB it is **SEND** (how much goes into the echo or the room). Their tails ring out when you turn them off.
-- **COPY TO** copies the whole chain, with its settings, to another bus. The chain on that bus is replaced. After the copy, each chain has its own settings.
+- **MIX** (a slider at the right) blends the device with the dry sound. On DELAY and REVERB it is **SEND** (how much goes into the echo or the room). Their tails ring out when you turn them off.
+- **COPY TO** copies the whole chain, with its settings, to another bus (any of the 21). The chain on that bus is replaced.
 - **CLEAR** takes all the devices out of this bus.
 - **CLOSE** (or the FX RACK key) closes the drawer. The decks come back.
 
-**Where the chains are in the sound:**
+### Devices
 
-- A deck's chain comes after the deck's effect inserts (the units below) and before its TRACK EQ. The LOOP / KIT and M / S switches of the deck also apply to it.
-- The MAIN chain comes after the master effect units and before SQUASH.
+| Device | Knobs | What it does |
+|---|---|---|
+| FILTER | CUTOFF, RESO, MODE, DRIVE | Low / band / high pass, 24 dB per octave |
+| EQ | LOW, MID, FREQ, HIGH | 3 bands, ±15 dB |
+| COMPRESSOR | THRESH, RATIO, ATTACK, RELEASE | One band |
+| **OTT** | DEPTH, TIME, UPWARD, DOWNWARD | 3 bands (under 120 Hz, to 2.5 kHz, over 2.5 kHz). Loud parts go down (DOWNWARD), quiet parts come up (UPWARD). DEPTH = how much of both. TIME = attack (the release is 12 times longer). This is SQUASH, with your own settings |
+| **SATURATE** | DRIVE, TYPE, TONE, FILTER | Warm drive: TAPE, TUBE or TRANSISTOR. The level stays about the same (auto gain). TONE tilts darker / brighter. FILTER is a DJ filter after it: left = low pass, right = high pass, centre = off |
+| **DISTORT** | DRIVE, CRUSH, TYPE, TONE | 7 types: **TUBE** (warm, the old DISTORT), **TAPE** (soft, round), **FOLD** (the wave folds back: metallic), **CLIP** (hard edge), **FUZZ** (square, one-sided), **RECTIFY** (an octave up), **CRUSH** (bit and rate reduction only). CRUSH adds bit / rate reduction to any type. TONE is a low pass after it (OPEN = off) |
+| PITCH | SEMIS, JITTER | Pitch shift |
+| GATE | RATE, PATTERN, DEPTH | Tempo gate |
+| MELT | AMOUNT, WOBBLE | Tape warble |
+| FREEZE | SIZE, JITTER | Holds a grain |
+| DELAY | TIME, FEEDBACK | Tempo ping-pong |
+| REVERB | SIZE, DAMP | Room |
+| CHORUS, PHASER | RATE, DEPTH, ... | Modulation |
+| UTILITY | GAIN, WIDTH, PAN, BASS MONO | Level and stereo |
 
-Every knob can be MIDI-learned and automated (in a DAW they are named "Rack Deck 2 Slot 1 Knob 1" and so on). The chains are saved with the session.
+### The visuals follow the rack
 
-**Limits:** 5 buses × 8 devices. An empty slot uses no CPU. DELAY and FREEZE keep a long buffer (about 6 MB for each DELAY).
+The deck plates react to what the rack does to that deck (its TRACK chain and its KIT buses), and to MAIN while the deck plays: a DISTORT, SATURATE or OTT bends the plate, a DELAY echoes it, a REVERB blooms, a GATE chops it, a FREEZE slows its clock. The harder a device changes the sound, the more the plate moves.
 
-### Effect units
+### Old sessions
 
-![Effects rack](img/14-master-effects.png)
+A session saved with the old effect row opens with the same sound: each unit that was on moves into the FX RACK, on the same bus (MAIN, or the deck it was cabled to), with its settings. SQUASH becomes an **OTT** on MAIN (DEPTH = its old amount).
 
-Seven units: **PITCH DIST**, **DISTORT**, **GATE**, **MELT**, **FREEZE**, **PINGPONG**, **REVERB**.
+Every knob can be MIDI-learned and automated (in a DAW: "Rack Deck 2 Slot 1 Knob 1", "Rack D1 Kit A Slot 1 Knob 1" and so on). The chains are saved with the session.
 
-**Drawers.** Each unit (and SQUASH) is a drawer. Only one drawer is open at a time.
-
-- **Open a drawer:** click its front. The closed drawers stack at the left as narrow spines, and the open one slides out to the right of them.
-- **On a spine:** the pickwhip socket is at the top, the name runs up the spine, and the lamp at the bottom turns the effect on or off (click it). Click anywhere else on the spine to open that drawer.
-- **Close it:** click **▼** on the open drawer. When all drawers are closed, the row shrinks to a slim line of fronts and the decks get the space.
-- The app remembers which drawer was open.
-
-- The keys **M 1 2 3 4** on each unit: **M** = on the master; **1 to 4** = an insert on those decks.
-- **SEQ**: the unit is gated by a 16-step lane at the FX STEP rate (top bar).
-- **XY PAD** (the screen at the right of an open drawer): click and hold to play the effect. Left / right moves the 1st knob, down / up the 2nd knob (the names are on the pad). On a Force Touch trackpad, press harder to raise the 3rd knob (often MIX). While you hold, the effect is on. Let go and the knobs and the switch go back.
-  - Right-click the pad: **Latch** (keep the values when you let go), pressure on / off, and **MIDI: learn X then Y**. For MIDI, move your controller's X control, then its Y control. The dot follows the knobs, so it also moves with MIDI.
-- **SQUASH**: a 3-band compressor and clipper on the master. AMOUNT, LOW, MID, HIGH, CLIP. Drag the two lines on its screen to move the crossovers.
+**Limits:** 21 buses × 8 devices. An empty slot uses no CPU. DELAY and FREEZE keep a long buffer (about 6 MB for each DELAY). Kit exports (DRAG OUT) do not have the KIT bus chains on them.
 
 ---
 
@@ -479,7 +545,7 @@ With WHOLE TRACK, a rank handle or KIT ROWS gives that kit part over the whole l
 - Decks and kit slices are read with a 16-tap windowed-sinc reader. The highs stay clean when a slice or a synced deck plays between samples.
 - KEYLOCK (on by default) time-stretches a synced deck. Small tempo changes sound clean. Big ones (for example a 140 BPM track at 87 BPM) smear the hits. For those, turn KEYLOCK off on that deck (the pitch follows the tempo), or set the master tempo closer to the track.
 - The master limiter looks 1.5 ms ahead, so it turns peaks down smoothly instead of cutting into them. If several full decks play together, it still works hard. Lower the deck volumes a little to keep more punch.
-- The SQUASH (multiband) on the master makes the mix denser. Turn it off for the most open sound.
+- An OTT on MAIN makes the mix denser. Take it out (or lower DEPTH) for the most open sound.
 
 ### Sample rate
 
@@ -541,7 +607,7 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 - **FILTER** (left = low-pass, right = high-pass) is in the **EQ** screen section, first in the knob row.
 - **Pad hits play on top of the track.** The loop or track keeps sounding while kit and slice hits play, so the loop and the kit play independently.
 - **DUCK tags** rest on the gap between two racks, where the cable crosses it.
-- **Type a value on any knob**: click a knob without dragging. A box opens over it. Type the value, then press Return (Esc cancels; a click outside also sets it). This works on every knob: the deck and master knobs, the effect units, the FX RACK, ZOOM and each rank's TONE and FX knobs. Type a plain number, or the words the knob shows: for example **1/16**, **2 bars** or **as cut** (SUSTAIN), **3/8** (delay time), **HP 40** or **LP 25** (rank filter; a minus number is low-pass), **off**. On the rank knobs a double-click still resets: the box opens after the double-click time.
+- **Type a value on any knob**: click a knob without dragging. A box opens over it. Type the value, then press Return (Esc cancels; a click outside also sets it). This works on every knob: the deck and master knobs, the macros, the FX RACK, ZOOM and each rank's TONE and FX knobs. Type a plain number, or the words the knob shows: for example **1/16**, **2 bars** or **as cut** (SUSTAIN), **3/8** (delay time), **HP 40** or **LP 25** (rank filter; a minus number is low-pass), **off**. On the rank knobs a double-click still resets: the box opens after the double-click time.
 - **Knob values**: while you turn a knob, its name and value show in the **status bar** at the bottom of the window (for example ▶ KICK SUSTAIN 2.3/16), so nothing covers the controls. The hover help also goes away while you turn. To get a small pop-up over the knob again: MENU > **Knob values while turning** > Pop-up over the knob.
 - **MID BASS and BASSLINE** keep the attack of each note: the first ~30 ms skips the band's low-pass, so these rows stay punchy with BANDS on.
 - **BAND RANGE** (right-click a rank name): with BANDS on, each rank plays only its own band of the track (for example MID BASS 85 Hz – 1 kHz: its body at 90–200 Hz over the sub, and the harmonics above it that give it its bite). If a rank sounds muddy or thin, make its band wider: **Tight** (½ octave in), **Normal**, **Wide** (+½ octave each side), **Wider** (+1: MID BASS becomes 42 Hz – 2 kHz), **Very wide** (+2), **Huge** (+3), or **Open** (no band). The menu shows the Hz range of each choice. **Every rank of this deck** sets all ranks at once. It changes only the sound: the hits in the rank stay the same. It is saved with the session, and the slice bank and drag-out use it too.
