@@ -5732,9 +5732,7 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     row1.removeFromRight (2);
     takeDrag.setBounds (row1.removeFromRight (58).reduced (1));
     row1.removeFromRight (6);
-    armBtn->setBounds (row1.removeFromRight (46).reduced (1));
-    soloBtn->setBounds (row1.removeFromRight (30).reduced (1));
-    muteBtn->setBounds (row1.removeFromRight (30).reduced (1));
+    armBtn->setBounds (row1.removeFromRight (46).reduced (1));   // (M / S sit in the left column, beside PLAY / STOP, as on the cards)
     row1.removeFromRight (8);
     gridBtn.setBounds (row1.removeFromRight (54).reduced (1));
     // stems are on by default: the STEMS key shows only when a split needs you (start it by hand, or retry)
@@ -5754,7 +5752,7 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     left.removeFromTop (10);
     bpm.setBounds (left.removeFromTop (96));
     left.removeFromTop (8);
-    auto zoomCol = left.removeFromTop (76).withSizeKeepingCentre (64, 76);
+    auto zoomCol = left.removeFromTop (56).withSizeKeepingCentre (56, 56);
     zoomLabel.setBounds (zoomCol.removeFromBottom (12));
     zoomKnob.setBounds (zoomCol);
     // the transport, big and easy to find: PLAY / PAUSE under the zoom knob, STOP under it
@@ -5762,7 +5760,14 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
     playBtn.setBounds (left.removeFromTop (40).withSizeKeepingCentre (104, 40));
     left.removeFromTop (4);
     stopBtn.setBounds (left.removeFromTop (26).withSizeKeepingCentre (104, 26));
-    left.removeFromTop (10);
+    // M / S: always on the left beside the transport, open or closed (the cards have them right of PLAY / STOP)
+    left.removeFromTop (4);
+    {
+        auto ms = left.removeFromTop (24).withSizeKeepingCentre (104, 24);
+        muteBtn->setBounds (ms.removeFromLeft (52).reduced (1, 0));
+        soloBtn->setBounds (ms.reduced (1, 0));
+    }
+    left.removeFromTop (8);
     mixKnobs[0]->setBounds (left.removeFromTop (84).withSizeKeepingCentre (84, 84));   // deck VOLUME, on the left
     left.removeFromTop (2);
     trimKnob->setBounds (left.removeFromTop (juce::jlimit (0, 62, left.getHeight())).withSizeKeepingCentre (62, juce::jlimit (0, 62, left.getHeight())));   // TRACK GAIN

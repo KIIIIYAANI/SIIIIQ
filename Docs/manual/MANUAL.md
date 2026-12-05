@@ -85,7 +85,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 ![Deck header, waveform and live scope](img/03-deck-header-waveform.png)
 
-**Header** (left to right): a stripe in the deck colour (hover the title to see the deck number), track title, the deck menu (**▾**: load a track, fresh deck, export), **STEMS** (shows only when a split needs you: to start it by hand or to retry; stems split on their own when a track loads, and the stem controls stay grey with the reason until they are ready), **GRID** (set the downbeat at the playhead), **M** mute, **S** solo, **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock: tempo changes keep the pitch; off = tempo changes bend the pitch), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
+**Header** (left to right): a stripe in the deck colour (hover the title to see the deck number), track title, the deck menu (**▾**: load a track, fresh deck, export), **STEMS** (shows only when a split needs you: to start it by hand or to retry; stems split on their own when a track loads, and the stem controls stay grey with the reason until they are ready), **GRID** (set the downbeat at the playhead), **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock: tempo changes keep the pitch; off = tempo changes bend the pitch), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
 
 **Waveform**: the whole track, coloured by frequency (red = bass, green = mids, blue = highs).
 
@@ -120,6 +120,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 - **Tempo tile**: with SYNC on, it shows (and drags) the master tempo, with the track's own tempo under it. Click **SYNC** to lock the deck to the master. With SYNC off it shows the track's BPM.
 - **ZOOM**: the waveform zoom (ALL to 1 bar).
 - **PLAY / PAUSE** and **STOP**: STOP goes back to the START marker.
+- **M** (mute) and **S** (solo), under STOP. They are always on the left beside the transport: on the open deck here, and on each closed deck card right of PLAY / STOP.
 - **VOLUME**: the deck volume.
 - **GAIN dB** (under VOLUME): the track gain, -24 to +24 dB, before the volume. Use it to bring a quiet or loud file (and its kit) to the same level as the others. Double-click it for 0 dB.
 
