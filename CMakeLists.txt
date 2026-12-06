@@ -4,6 +4,19 @@ project(Meltdeck VERSION 0.1.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 
+# Local fixes to JUCE (a submodule): applied once, skipped when already in
+foreach(_patch IN ITEMS juce-coreaudio-buffersize.patch)
+    set(_p "${CMAKE_CURRENT_SOURCE_DIR}/patches/${_patch}")
+    execute_process(COMMAND git apply --reverse --check "${_p}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/JUCE"
+                    RESULT_VARIABLE _already OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _already EQUAL 0)
+        execute_process(COMMAND git apply "${_p}" WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/JUCE" RESULT_VARIABLE _res)
+        if(NOT _res EQUAL 0)
+            message(FATAL_ERROR "Could not apply patches/${_patch} to JUCE")
+        endif()
+    endif()
+endforeach()
+
 add_subdirectory(JUCE)
 
 juce_add_binary_data(MeltdeckDocs SOURCES Docs/Manual.html)
