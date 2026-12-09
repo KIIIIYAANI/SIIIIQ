@@ -51,7 +51,7 @@ public:
     bool redo();
     bool canUndo() const { return ! undoStack.empty() || undoPendingChange; }
     bool canRedo() const { return ! redoStack.empty(); }
-    struct UndoSnap { std::vector<float> params; std::vector<int8_t> pat; std::vector<uint8_t> vel, sub; std::vector<float> kitVals; };
+    struct UndoSnap { std::vector<float> params; std::vector<int8_t> pat, semis; std::vector<uint8_t> vel, sub; std::vector<float> kitVals; };
     UndoSnap captureUndo() const;
     void applyUndo (const UndoSnap&);
     std::vector<UndoSnap> undoStack, redoStack;
@@ -85,6 +85,7 @@ public:
     int targetForPlay (int deck) const { return (int) paramList.size() + Params::numDecks * Params::numCues + deck; }
     juce::String describeTarget (int target) const;
     juce::String describeMappingFor (int target) const;
+    juce::String paramForTarget (int target) const;   // the parameter's id (empty = a cue or play)
     void setLearnTarget (int t) { learnTarget.store (t); }
     int getLearnTarget() const { return learnTarget.load(); }
     void clearMappingsFor (int target);
@@ -92,6 +93,7 @@ public:
     std::atomic<bool> learnMode { false };
     std::atomic<bool> magnet { true };   // knob detent snapping (UI preference, saved with state)
     std::atomic<int> lastLearnedTarget { -1 };
+    std::atomic<int> uiCcTarget { -1 };   // the target a controller knob moved last (the editor shows its name and value, then sets -1)
 
     // Metering / status
     std::atomic<double> uiBpm { 120.0 }, uiBeat { 0.0 };

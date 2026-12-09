@@ -182,44 +182,69 @@ double Knob::snapValue (double v, DragMode)
 
 void Knob::ValueTip::paint (juce::Graphics& g)
 {
+    // the name on top, the value big under it
     auto r = getLocalBounds().toFloat().reduced (3.f);
     g.setColour (juce::Colours::black.withAlpha (0.3f)); g.fillRoundedRectangle (r.translated (2.f * ck::sx(), 2.f), 4.f);
     g.setColour (ck::daylight ? juce::Colour (0xfffbf5e8) : juce::Colour (0xf20a0d12)); g.fillRoundedRectangle (r, 4.f);
     g.setColour (ck::daylight ? ck::inkC : ck::lime.withAlpha (0.85f)); g.drawRoundedRectangle (r, 4.f, 1.2f);
-    g.setFont (ck::mono (11.5f));
+    auto in = r.reduced (6.f, 3.f);
+    if (name.isNotEmpty())
+    {
+        g.setFont (ck::mono (10.5f));
+        g.setColour (ck::daylight ? ck::inkC.withAlpha (0.8f) : ck::stencil);
+        fitText (g, name, in.removeFromTop (13.f), juce::Justification::centred);
+    }
+    g.setFont (ck::mono (15.f));
     g.setColour (ck::daylight ? ck::inkC : ck::phos);
-    fitText (g, text, r.reduced (6.f, 0.f), juce::Justification::centred);
+    fitText (g, text, in, juce::Justification::centred);
+}
+
+juce::String Knob::tipName() const
+{
+    if (popupName.isNotEmpty()) return popupName;
+    return const_cast<Knob*> (this)->getTooltip().upToFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (":", false, false).toUpperCase();
 }
 
 void Knob::showTip()
 {
+    const auto nm = tipName(), val = getTextFromValue (getValue());
+    // the status bar of the main window always has it
+    knobReadout = (nm.isNotEmpty() ? nm + "   " : juce::String()) + val;
+    knobReadoutUntil = juce::Time::getMillisecondCounter() + 2500;
     auto* top = getTopLevelComponent();
     if (top == nullptr || top == this) return;
-    if (valueTipMode == 0)
-    {
-        // the status bar shows it: nothing covers the controls
-        if (tip != nullptr) tip->setVisible (false);
-        juce::String nm = popupName;
-        if (nm.isEmpty()) nm = getTooltip().upToFirstOccurrenceOf (".", false, false).upToFirstOccurrenceOf (":", false, false).toUpperCase();
-        knobReadout = (nm.isNotEmpty() ? nm + "   " : juce::String()) + getTextFromValue (getValue());
-        knobReadoutUntil = juce::Time::getMillisecondCounter() + 2500;
-        return;
-    }
+    if (valueTipMode == 0) { if (tip != nullptr) tip->setVisible (false); return; }
     if (tip == nullptr) tip = std::make_unique<ValueTip>();
     if (tip->getParentComponent() != top) top->addChildComponent (*tip);
     // one value pop-up at a time: hide the one another knob left up (they stacked on top of each other)
     static juce::Component::SafePointer<juce::Component> shown;
     if (shown != nullptr && shown.getComponent() != tip.get()) shown->setVisible (false);
     shown = tip.get();
-    tip->text = (popupName.isNotEmpty() ? popupName + "  " : juce::String()) + getTextFromValue (getValue());
-    const int w = juce::jlimit (60, 320, (int) (tip->text.length() * 7.2f) + 22), h = 24;
-    auto kb = top->getLocalArea (this, getLocalBounds());
+    tip->name = nm; tip->text = val;
+    const int w = juce::jlimit (84, 340, 24 + (int) juce::jmax (ck::mono (10.5f).getStringWidthFloat (nm), ck::mono (15.f).getStringWidthFloat (val))),
+              h = nm.isNotEmpty() ? 44 : 30;
+    const auto kb = top->getLocalArea (this, getLocalBounds());
+    // over the knob; under it when there is no room over it: never on the knob itself
     auto b = juce::Rectangle<int> (w, h).withCentre ({ kb.getCentreX(), kb.getY() - h / 2 - 2 });
-    b = b.constrainedWithin (top->getLocalBounds());
-    tip->setBounds (b);
+    if (b.getY() < 0) b.setY (kb.getBottom() + 2);
+    tip->setBounds (b.constrainedWithin (top->getLocalBounds()));
     tip->setVisible (true);
     tip->toFront (false);
     tip->repaint();
+}
+
+void Knob::flashValue()
+{
+    showTip();
+    if (tip != nullptr && tip->isVisible() && ! turning) tip->hideSoon();
+}
+
+void Knob::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    const double was = getValue();
+    juce::Component::SafePointer<Knob> safe (this);
+    juce::Slider::mouseWheelMove (e, w);
+    if (safe != nullptr && getValue() != was) flashValue();
 }
 
 void Knob::valueChanged()
@@ -1764,8 +1789,25 @@ namespace
 {
 // the rank colours (the user's own, see UiProfile.h): kitRowCol[rank]
 struct RowColours { juce::Colour operator[] (int r) const { return ui::prefs().rowCol[juce::jlimit (0, bd::numRows - 1, r)]; } } kitRowCol;
-const char* kitKnobNames[] { "VOL", "PIT", "ATK", "SUS", "LO", "MID", "HI" };
-const char* kitFxNames[] { "REV", "SIZE", "DLY", "TIME", "DRV", "CRU", "FLT", "CHOP", "GLT" };
+const char* kitKnobNames[] { "VOLUME", "PITCH", "ATTACK", "SUSTAIN", "LOW", "MID", "HIGH" };
+const char* kitFxNames[] { "REVERB", "SIZE", "DELAY", "TIME", "DRIVE", "CRUSH", "FILTER", "CHOP", "GLITCH" };
+juce::String signedNum (int v) { return (v > 0 ? "+" : "") + juce::String (v); }
+// a rank knob that shows percent: "80", "80%" and "0.8" all mean 80%
+void percentKnob (Knob& k, bool plus)
+{
+    k.textFromValueFunction = [plus] (double v) { const int p = juce::roundToInt (v * 100.0); return (plus ? signedNum (p) : juce::String (p)) + "%"; };
+    const double top = k.getMaximum();
+    k.valueFromTextFunction = [top] (const juce::String& s)
+    {
+        const double v = s.retainCharacters ("0123456789.-").getDoubleValue();
+        return std::abs (v) > top || s.containsChar ('%') ? v / 100.0 : v;
+    };
+}
+void unitKnob (Knob& k, const juce::String& unit, int places)
+{
+    k.textFromValueFunction = [unit, places] (double v) { const auto t = places == 0 ? juce::String (juce::roundToInt (v)) : juce::String (std::abs (v) < 0.05 ? 0.0 : v, places); return (v >= 0.05 ? "+" : "") + t + " " + unit; };
+    k.valueFromTextFunction = [] (const juce::String& s) { return s.retainCharacters ("0123456789.-").getDoubleValue(); };
+}
 constexpr int numFxKnobs = 9;
 constexpr float knobBankW = 9 * 23.f;   // the row knob bank: 9 FX knobs, or 7 TONE knobs spread over the same width
 juce::String midiNoteText (int key)
@@ -1902,7 +1944,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     onBtn->getButton()->setTooltip ("Play the breakdown kit in place of the track (it follows this deck's play / pause)");
     trackBtn->getButton()->setTooltip ("LOOP: the track (loop) audio on / off, as KIT ON is for the kit. LOOP VOL stays where it is");
     for (auto* ctl : std::initializer_list<juce::Component*> { onBtn.get(), trackBtn.get(), &lenCombo, &cueCombo, &chainBtn, &stepsBtn, &padsBtn, &audBtn,
-                                                             &velBtn, &hitBtn, &selBtn, &grooveBtn, &diceAllBtn, &clearBtn, &scanBtn,
+                                                             &velBtn, &hitBtn, &pitchBtn, &selBtn, &grooveBtn, &diceAllBtn, &clearBtn, &scanBtn,
                                                              &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &status, &dragAll, &dragOpts })
         addAndMakeVisible (ctl);
     refreshDragOptsTip();
@@ -1954,7 +1996,9 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     toggle (audBtn, ck::phos);
     audBtn.setToggleState (true, juce::dontSendNotification);
     audBtn.setTooltip ("AUDITION: hear a hit when you place it or change it (while the kit is stopped)");
-    for (auto* b : { &velBtn, &hitBtn }) { toggle (*b, ck::sky); b->setRadioGroupId (200 + deck); }
+    for (auto* b : { &velBtn, &hitBtn, &pitchBtn }) { toggle (*b, ck::sky); b->setRadioGroupId (200 + deck); b->onClick = [this] { repaint(); }; }
+    pitchBtn.setTooltip ("PITCH: drag a lit step up / down (or scroll on it) to change its pitch in semitones; its length stays. The number on each step is its pitch. "
+                         "With a SELECT box, the whole box moves. In any mode: Alt-scroll or the up / down arrow keys (Shift = an octave). Cmd-drag: choose its hit.");
     hitBtn.setToggleState (true, juce::dontSendNotification);
     velBtn.setTooltip ("Drag a lit step up / down to set its velocity (Cmd-drag: choose its hit)");
     hitBtn.setTooltip ("Drag a lit step up / down (or scroll on it) to choose which hit of the row it plays (Cmd-drag: velocity). "
@@ -2124,6 +2168,8 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
                 kn->setMouseDragSensitivity (220);
                 kn->detents.push_back (bd::susNatural); kn->majorDetent.push_back (true);   // a soft stop at "as cut"
             }
+            if (k == 0 || k == 2) percentKnob (*kn, k == 2);
+            else if (k != 3) unitKnob (*kn, k == 1 ? "st" : "dB", k == 1 ? 0 : 1);
             kn->setValue (vals[k]->load(), juce::dontSendNotification);
             {
                 const char* sn[] { "VOL", "PITCH", "ATTACK", "SUSTAIN", "LOW", "MID", "HIGH" };
@@ -2157,6 +2203,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
                 kn->defaultValue = fdef[k];
                 kn->setDoubleClickReturnValue (true, fdef[k]);
                 kn->setColour (juce::Slider::rotarySliderFillColourId, rc);
+                if (k < 3 || k == 4 || k == 5) percentKnob (*kn, false);
                 if (k == 3) kn->textFromValueFunction = [] (double v) { return juce::String (bd::dlyNames[juce::jlimit (0, bd::numDlyTimes - 1, (int) std::round (v))]); };
                 if (k == 6) kn->textFromValueFunction = [] (double v) { return std::abs (v) < 0.02 ? juce::String ("OFF") : (v < 0 ? "LP " : "HP ") + juce::String ((int) std::round (std::abs (v) * 100)) + "%"; };
                 if (k == 6)
@@ -2343,6 +2390,7 @@ void KitPage::resized()
     h.removeFromLeft (8);
     velBtn.setBounds (h.removeFromLeft (40).reduced (1, 0));
     hitBtn.setBounds (h.removeFromLeft (40).reduced (1, 0));
+    pitchBtn.setBounds (h.removeFromLeft (54).reduced (1, 0));
     h.removeFromLeft (8);
     selBtn.setBounds (h.removeFromLeft (62).reduced (1, 0));
     h.removeFromLeft (10);
@@ -2400,10 +2448,11 @@ void KitPage::resized()
     for (int r = 0; r < bd::numRows; ++r)
     {
         const float tw = inspKnobs.getWidth() / 7.f, fw = inspKnobs.getWidth() / (float) numFxKnobs;
-        const int ky = inspKnobs.getY() + 10, kh = inspKnobs.getHeight() - 10;
+        const int ky = inspKnobs.getY() + 3, kh = inspKnobs.getHeight() - 6;   // the knob at the left of its place, its name and value beside it
+        const int tk = juce::jmin (kh, (int) (tw * 0.46f)), fk = juce::jmin (kh, (int) (fw * 0.46f));
         // (zero size folds a knob away and keeps the TONE / FX bank's visibility as it is)
-        for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setBounds (r == insp ? juce::Rectangle<int> (inspKnobs.getX() + (int) (k * tw), ky, (int) tw, kh) : juce::Rectangle<int>());
-        for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setBounds (r == insp ? juce::Rectangle<int> (inspKnobs.getX() + (int) (k * fw), ky, (int) fw, kh) : juce::Rectangle<int>());
+        for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setBounds (r == insp ? juce::Rectangle<int> (inspKnobs.getX() + (int) (k * tw), ky, tk, kh) : juce::Rectangle<int>());
+        for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setBounds (r == insp ? juce::Rectangle<int> (inspKnobs.getX() + (int) (k * fw), ky, fk, kh) : juce::Rectangle<int>());
         playB[r]->setVisible (false); drags[r]->setVisible (false);
         auto rr = rowRect (r);
         const bool onp = onPage (r);
@@ -2433,7 +2482,7 @@ void KitPage::setView (bool pads)
     proc.apvts.state.setProperty ("kitPads" + juce::String (deck), pads, nullptr);
     for (auto* ctl : std::initializer_list<juce::Component*> { &recBtn, &nrBtn, &nrCombo, &fullBtn, &eraseBtn, &learnBtn, &padKeysBtn, &metroBtn, &sigBox }) ctl->setVisible (pads);
     for (auto& bb : bankBtns) bb.setVisible (pads);
-    for (auto* ctl : std::initializer_list<juce::Component*> { &velBtn, &hitBtn, &selBtn, &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &followBtn, &zoomBtn })
+    for (auto* ctl : std::initializer_list<juce::Component*> { &velBtn, &hitBtn, &pitchBtn, &selBtn, &copyBtn, &pasteBtn, &dupBtn, &prevBtn, &nextBtn, &followBtn, &zoomBtn })
         ctl->setVisible (! pads);
     stepsBtn.setToggleState (! pads, juce::dontSendNotification);
     padsBtn.setToggleState (pads, juce::dontSendNotification);
@@ -2554,9 +2603,64 @@ void KitPage::playRow (int r)
     proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, r * 256 + juce::jlimit (0, (int) k->rows[r].size() - 1, kit.rs[r].sel.load()));
 }
 
-void KitPage::audition (int row, int hit)
+void KitPage::audition (int row, int hit, int semis)
 {
-    if (auditionOn() && proc.getKit (deck).uiStep.load() < 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit);
+    if (auditionOn() && proc.getKit (deck).uiStep.load() < 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit, (double) semis);
+}
+
+juce::String KitPage::semisInfo (int r, int st) const
+{
+    auto& kit = proc.getKit (deck);
+    const int p = kit.editPat.load(), v = kit.semisAt (p, r, st), h = kit.hitAt (p, r, st);
+    juce::String t = "PITCH " + signedNum (v);
+    if (auto k = kit.getKitForGui(); k != nullptr && h > 0 && bd::isTonalRow (r) && ! k->rows[r].empty())   // the note you hear
+        if (const float hz = k->rows[r][(size_t) (h - 1) % k->rows[r].size()].hz; hz > 0.f)
+            t << " = " << bd::noteName (hz * std::pow (2.f, (v + kit.rs[r].pitch.load()) / 12.f));
+    return t;
+}
+
+void KitPage::nudgeSemis (int r, int st, int delta)
+{
+    auto& kit = proc.getKit (deck);
+    const int p = kit.editPat.load();
+    if (inBox (r, st))
+    {
+        for (int q = selR0; q <= selR1; ++q)
+            for (int s2 = selS0; s2 <= selS1; ++s2)
+                if (kit.hitAt (p, rankAt (q), s2) > 0) kit.setSemis (p, rankAt (q), s2, kit.semisAt (p, rankAt (q), s2) + delta);
+    }
+    else if (kit.hitAt (p, r, st) > 0) kit.setSemis (p, r, st, kit.semisAt (p, r, st) + delta);
+    if (const int h = kit.hitAt (p, r, st); h > 0)
+    {
+        cellR = r; cellSt = st;
+        dragInfo = semisInfo (r, st);
+        audition (r, h - 1, kit.semisAt (p, r, st));
+    }
+    repaint();
+}
+
+void KitPage::setSemisFor (int r, int st, int semis)
+{
+    auto& kit = proc.getKit (deck);
+    const int p = kit.editPat.load();
+    if (inBox (r, st))
+    {
+        for (int q = selR0; q <= selR1; ++q)
+            for (int s2 = selS0; s2 <= selS1; ++s2) if (kit.hitAt (p, rankAt (q), s2) > 0) kit.setSemis (p, rankAt (q), s2, semis);
+    }
+    else if (kit.hitAt (p, r, st) > 0) kit.setSemis (p, r, st, semis);
+    if (const int h = kit.hitAt (p, r, st); h > 0) audition (r, h - 1, semis);
+    repaint();
+}
+
+bool KitPage::litUnderMouse (int& r, int& st) const
+{
+    const auto m = getMouseXYRelative().toFloat();
+    const auto c = cols();
+    r = hoverRow();
+    if (r < 0 || m.x < c.grid || m.x >= c.grid + c.gridW) return false;
+    st = stepAt (m.x);
+    return st >= 0 && st < totalSteps() && proc.getKit (deck).hitAt (proc.getKit (deck).editPat.load(), r, st) > 0;
 }
 
 void KitPage::setSel (int row, int sel, bool doAudition)
@@ -2579,15 +2683,15 @@ void KitPage::nudgeHits (int row, int delta)
     auto k = kit.getKitForGui();
     if (k == nullptr || k->rows[row].empty()) return;
     const int nh = (int) k->rows[row].size(), p = kit.editPat.load();
-    int first = -1;
+    int first = -1, firstSemis = 0;
     for (int st = selS0; st <= selS1; ++st)
         if (const int h = kit.hitAt (p, row, st); h > 0)
         {
             const int nhit = (((h - 1 + delta) % nh) + nh) % nh;
             kit.setStep (p, row, st, nhit + 1, kit.rawAt (p, row, st));
-            if (first < 0) first = nhit;
+            if (first < 0) { first = nhit; firstSemis = kit.semisAt (p, row, st); }
         }
-    if (first >= 0) audition (row, first);
+    if (first >= 0) audition (row, first, firstSemis);
     repaint();
 }
 
@@ -2662,6 +2766,21 @@ void KitPage::stepMenu (int r, int st)
     m.addItem (1, split ? "Join this step (one 1/16)" : (lit ? "Split this step into 2 x 1/32" : "Add a split step here (2 x 1/32)"), true);
     m.addItem (2, "Split the whole " + rn.toLowerCase() + " rank (every lit step: 2 x 1/32)", lits > splits);
     m.addItem (3, "Join the whole " + rn.toLowerCase() + " rank (back to 1/16)", splits > 0);
+    if (lit)
+    {
+        // pitch: this step, or the whole box when the step is in it
+        const int cur = kit.semisAt (ep, r, st);
+        juce::PopupMenu pm;
+        for (int v : { 24, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1, -2, -3, -4, -5, -6, -7, -8, -9, -10, -11, -12, -24 })
+            pm.addItem (200 + v, v == 0 ? juce::String ("0  (as cut)") : signedNum (v) + (std::abs (v) == 12 ? "  (octave)" : std::abs (v) == 7 ? "  (fifth)" : ""), true, v == cur);
+        m.addSeparator();
+        m.addSubMenu (juce::String (inBox (r, st) ? "Pitch of the steps in the box" : "Pitch of this step") + " (" + signedNum (cur) + ")", pm);
+        m.addItem (5, "Give every step that plays slice " + juce::String (kit.hitAt (ep, r, st)) + " this pitch (" + signedNum (cur) + ")");
+    }
+    int pitched = 0;
+    for (int s = 0; s < totalSteps(); ++s) pitched += kit.hitAt (ep, r, s) > 0 && kit.semisAt (ep, r, s) != 0 ? 1 : 0;
+    if (pitched > 0) m.addItem (6, "All " + rn.toLowerCase() + " steps back to pitch 0");
+    m.addSeparator();
     if (lit) m.addItem (4, "Clear this step");
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (cellRect (r, st - pageFirst()).toNearestInt())),
                      [safe = juce::Component::SafePointer<KitPage> (this), r, st] (int res)
@@ -2677,6 +2796,13 @@ void KitPage::stepMenu (int r, int st)
                          else if (res == 2 || res == 3)
                              for (int s2 = 0; s2 < safe->totalSteps(); ++s2) { if (k.hitAt (p, r, s2) > 0) k.setSplit (p, r, s2, res == 2); }
                          else if (res == 4) k.setStep (p, r, st, 0);
+                         else if (res == 5)
+                         {
+                             const int h = k.hitAt (p, r, st), v = k.semisAt (p, r, st);
+                             for (int s2 = 0; s2 < safe->totalSteps(); ++s2) if (h > 0 && k.hitAt (p, r, s2) == h) k.setSemis (p, r, s2, v);
+                         }
+                         else if (res == 6) for (int s2 = 0; s2 < safe->totalSteps(); ++s2) k.setSemis (p, r, s2, 0);
+                         else if (res >= 200 - 24 && res <= 200 + 24) safe->setSemisFor (r, st, res - 200);
                          safe->repaint();
                      });
 }
@@ -3774,12 +3900,14 @@ void KitPage::copySel()
     clip.hit.assign ((size_t) (clip.rows * clip.steps), 0);
     clip.vel.assign ((size_t) (clip.rows * clip.steps), bd::defVel);
     clip.split.assign ((size_t) (clip.rows * clip.steps), 0);
+    clip.semis.assign ((size_t) (clip.rows * clip.steps), 0);
     for (int r = 0; r < clip.rows; ++r)
         for (int s = 0; s < clip.steps; ++s)
         {
             clip.hit[(size_t) (r * clip.steps + s)] = kit.hitAt (p, rankAt (selR0 + r), selS0 + s);
             clip.vel[(size_t) (r * clip.steps + s)] = kit.rawAt (p, rankAt (selR0 + r), selS0 + s);
             clip.split[(size_t) (r * clip.steps + s)] = kit.splitAt (p, rankAt (selR0 + r), selS0 + s) ? 1 : 0;
+            clip.semis[(size_t) (r * clip.steps + s)] = kit.semisAt (p, rankAt (selR0 + r), selS0 + s);
         }
     cursorSt = (selS1 + 1) % juce::jmax (1, totalSteps());   // past the end: the paste point wraps to the start
     cursorR = rankAt (selR0);
@@ -3800,6 +3928,7 @@ void KitPage::pasteAt (int step, int row)
             if (rr < 0 || rr >= bd::numRows || ss < 0 || ss >= total) continue;
             kit.setStep (p, rr, ss, clip.hit[(size_t) (r * clip.steps + s)], clip.vel[(size_t) (r * clip.steps + s)]);
             if ((size_t) (r * clip.steps + s) < clip.split.size()) kit.setSplit (p, rr, ss, clip.split[(size_t) (r * clip.steps + s)] != 0 && clip.hit[(size_t) (r * clip.steps + s)] > 0);
+            if ((size_t) (r * clip.steps + s) < clip.semis.size()) kit.setSemis (p, rr, ss, clip.hit[(size_t) (r * clip.steps + s)] > 0 ? clip.semis[(size_t) (r * clip.steps + s)] : 0);
         }
     hasSel = true;
     selR0 = juce::jlimit (0, bd::numRows - 1, r0); selR1 = juce::jlimit (0, bd::numRows - 1, r0 + clip.rows - 1);
@@ -3861,6 +3990,21 @@ bool KitPage::keyPressed (const juce::KeyPress& key)
         if (hasSel && inSel (hr)) nudgeHits (hr, dlt);
         else setSel (hr, proc.getKit (deck).rs[hr].sel.load() + dlt, true);
         return true;
+    }
+    if (kc == juce::KeyPress::upKey || kc == juce::KeyPress::downKey)
+    {
+        // up / down: the pitch of the lit step under the mouse, or of the whole box (Shift = an octave)
+        const int dlt = (kc == juce::KeyPress::upKey ? 1 : -1) * (shift ? 12 : 1);
+        int r = -1, st = -1;
+        const bool lit = litUnderMouse (r, st);
+        if (hasSel && ! (lit && ! inBox (r, st)))
+        {
+            if (! lit) { r = rankAt (selR0); st = selS0; }
+            nudgeSemis (r, st, dlt);
+            return true;
+        }
+        if (lit) { nudgeSemis (r, st, dlt); return true; }
+        return false;
     }
     if (hr >= 0 && kc == juce::KeyPress::returnKey) { playRow (hr); return true; }
     // letter keys: plain when the laptop KEYS are off; with Shift while they play the decks
@@ -3972,6 +4116,18 @@ void KitPage::tick()
     repaint (0, headH, (int) std::ceil (c.grid) - 1, getHeight() - headH - inspH);
     juce::uint64 sig = 1469598103934665603ull;
     auto mix = [&sig] (juce::uint64 v) { sig = (sig ^ v) * 1099511628211ull; };
+    {
+        // the strip's words follow its knobs
+        const int nk = fxBank ? numFxKnobs : 7;
+        for (int kk = 0; kk < nk; ++kk)
+        {
+            auto* kn = fxBank ? fxKnobs[insp * numFxKnobs + kk] : knobs[insp * 7 + kk];
+            mix ((juce::uint64) (juce::int64) std::llround (kn->getValue() * 1000.0) * 2u + (kn->isMouseOverOrDragging() ? 1u : 0u));
+        }
+        mix ((juce::uint64) insp);
+        if (sig != stripSig) { stripSig = sig; repaint (getLocalBounds().removeFromBottom (inspH)); }
+        sig = 1469598103934665603ull;
+    }
     const int ep = kit.editPat.load();
     mix ((juce::uint64) first); mix ((juce::uint64) vis()); mix ((juce::uint64) ep); mix ((juce::uint64) totalSteps()); mix ((juce::uint64) (size_t) k.get());
     for (int q = 0; q < 2; ++q) mix ((juce::uint64) (kit.uiPatG[q].load() == ep ? kit.uiStepG[q].load() + 2 : 1));
@@ -3979,7 +4135,7 @@ void KitPage::tick()
     for (int r = 0; r < bd::numRows; ++r)
     {
         mix ((kit.rs[r].mute.load() ? 1u : 0u) | (kit.rs[r].solo.load() ? 2u : 0u) | (kit.rs[r].backward.load() ? 4u : 0u));
-        if (onPage (r)) for (int q = first; q < juce::jmin (totalSteps(), first + vis()); ++q) mix ((juce::uint64) kit.hitAt (ep, r, q) * 256u + (juce::uint64) kit.rawAt (ep, r, q) + (kit.splitAt (ep, r, q) ? 65536u : 0u));
+        if (onPage (r)) for (int q = first; q < juce::jmin (totalSteps(), first + vis()); ++q) mix ((juce::uint64) kit.hitAt (ep, r, q) * 256u + (juce::uint64) kit.rawAt (ep, r, q) + (kit.splitAt (ep, r, q) ? 65536u : 0u) + (juce::uint64) (kit.semisAt (ep, r, q) + 64) * 131072u);
     }
     if (sig != gridSig) { gridSig = sig; repaint ((int) c.grid - 1, headH, getWidth(), getHeight() - headH - inspH); }
 }
@@ -4172,7 +4328,30 @@ void KitPage::paint (juce::Graphics& g)
                     g.setColour (ck::inkC);
                     g.fillRect (cell.getCentreX() - (cw > 8.f ? 1.f : 0.5f), cell.getY(), cw > 8.f ? 2.f : 1.f, cell.getHeight() - 3.f);
                 }
-                if (has && k->rows[r].size() > 1 && cw >= 10.f)
+                const int sem = kit.semisAt (ep, r, st);
+                const bool pitchView = pitchBtn.getToggleState();
+                if (sem != 0)
+                {
+                    // the step's pitch: a line, higher = up, lower = down (the middle = 0)
+                    const float half = cell.getHeight() * 0.5f - 2.f, up = juce::jlimit (-1.f, 1.f, (float) sem / 12.f);   // an octave = the edge
+                    const float y = cell.getCentreY() - 1.f - (up > 0.f ? juce::jmax (2.f, up * half) : juce::jmin (-2.f, up * half));
+                    if (tiny) { g.setColour (ck::inkC); g.fillRect (cell.getX() - 0.5f, y - 1.f, cell.getWidth() + 1.f, 4.f); g.setColour (juce::Colours::white); g.fillRect (cell.getX() - 0.5f, y, cell.getWidth() + 1.f, 2.f); }
+                    else if (! pitchView)
+                    {
+                        juce::Path a;   // a small arrow in the top-right corner
+                        const float sz = juce::jmin (5.f, cell.getWidth() * 0.4f), x1 = cell.getRight() - 1.f, y0 = cell.getY() + 1.f;
+                        if (sem > 0) a.addTriangle (x1 - sz, y0 + sz, x1, y0 + sz, x1 - sz * 0.5f, y0);
+                        else a.addTriangle (x1 - sz, y0, x1, y0, x1 - sz * 0.5f, y0 + sz);
+                        g.setColour (juce::Colours::white); g.fillPath (a);
+                    }
+                }
+                if (pitchView && cw >= 10.f)
+                {
+                    g.setColour (ck::inkC.withAlpha (sem != 0 ? 1.f : 0.55f));
+                    g.setFont (ck::mono (juce::jlimit (7.f, 12.f, cw * (std::abs (sem) > 9 ? 0.42f : 0.5f))));
+                    g.drawFittedText (signedNum (sem), cell.withTrimmedBottom (2.f).toNearestInt(), juce::Justification::centred, 1, 0.6f);
+                }
+                else if (has && k->rows[r].size() > 1 && cw >= 10.f)
                 {
                     g.setColour (ck::inkC);
                     g.setFont (ck::mono (juce::jlimit (7.f, 13.f, cw * 0.5f)));
@@ -4237,8 +4416,18 @@ void KitPage::paint (juce::Graphics& g)
         else fitText (g, "no slices", lcd.reduced (5.f, 0.f), juce::Justification::centredLeft);
         const int nk = fxBank ? numFxKnobs : 7;
         const float kw = inspKnobs.getWidth() / (float) nk;
-        g.setColour (ck::stencil); g.setFont (ck::mono (9.5f));
-        for (int kk = 0; kk < nk; ++kk) fitText (g, (fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (inspKnobs.getX() + kk * kw, st.getY() + 1.f, kw, 11.f), juce::Justification::centred);
+        // each knob's name and value, in words you can read; the one under the mouse is lit
+        for (int kk = 0; kk < nk; ++kk)
+        {
+            const auto* kn = fxBank ? fxKnobs[insp * numFxKnobs + kk] : knobs[insp * 7 + kk];
+            const bool hot = kn->isMouseOverOrDragging();
+            auto tr = juce::Rectangle<float> (inspKnobs.getX() + kk * kw, st.getCentreY() - 15.f, kw, 30.f).withLeft ((float) kn->getRight() + 2.f).withTrimmedRight (2.f);
+            if (hot) { g.setColour (rc.withAlpha (0.2f)); g.fillRoundedRectangle (tr.expanded (2.f, 3.f), 3.f); }
+            g.setColour (ck::stencil); g.setFont (ck::mono (9.5f));
+            g.drawFittedText ((fxBank ? kitFxNames : kitKnobNames)[kk], tr.removeFromTop (13.f).toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
+            g.setColour (ck::daylight ? ck::inkC : ck::phos); g.setFont (ck::mono (12.f));
+            g.drawFittedText (const_cast<Knob*> (kn)->getTextFromValue (kn->getValue()), tr.toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
+        }
     }
 
     // DUCK whips: a cable from each ducked rank's handle to the rank it ducks under
@@ -4321,10 +4510,11 @@ void KitPage::paint (juce::Graphics& g)
         if (dragInfo.isNotEmpty() && cellR >= 0 && cellSt >= first && cellSt < first + vs)
         {
             auto cr = cellRect (cellR, cellSt - first);
-            auto tip = juce::Rectangle<float> (cr.getCentreX() - 40.f, cr.getY() - 18.f, 80.f, 15.f);
+            const float tw = juce::jmax (84.f, ck::mono (11.f).getStringWidthFloat (dragInfo) + 14.f);
+            auto tip = juce::Rectangle<float> (juce::jlimit (c.grid, juce::jmax (c.grid, c.grid + c.gridW - tw), cr.getCentreX() - tw * 0.5f), cr.getY() - 21.f, tw, 18.f);
             if (tip.getY() < headH) tip.setY (cr.getBottom() + 3.f);
             g.setColour (ck::inkC.withAlpha (0.92f)); g.fillRoundedRectangle (tip, 3.f);
-            g.setColour (ck::phos); g.setFont (ck::mono (9.5f));
+            g.setColour (ck::phos); g.setFont (ck::mono (11.f));
             fitText (g, dragInfo, tip, juce::Justification::centred);
         }
         return;
@@ -4564,9 +4754,15 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         repaint();
         return;
     }
-    hasSel = false;
-    if (! has) { repaint(); return; }
     const int cur = kit.hitAt (ep, r, st);
+    startSemis.clear();
+    if (has && cur != 0 && inBox (r, st) && ! e.mods.isAltDown() && dragKind (e.mods.isCommandDown()) == 2)
+    {
+        // PITCH on a step of the box: the whole box moves
+        for (int q = selR0; q <= selR1; ++q) for (int s2 = selS0; s2 <= selS1; ++s2) startSemis.push_back (kit.semisAt (ep, rankAt (q), s2));
+    }
+    else hasSel = false;
+    if (! has) { repaint(); return; }
     if (cur != 0 && e.mods.isAltDown())
     {
         // alt-click a lit step: it plays reversed (or forward again)
@@ -4579,6 +4775,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         // a lit step: drag up / down for velocity or hit, a click (no drag) clears it, a sideways drag clears along
         drag = Drag::cell;
         cellR = r; cellSt = st; startVel = kit.velAt (ep, r, st); startHit = cur; axis = 0;
+        if (startSemis.empty()) startSemis.push_back (kit.semisAt (ep, r, st));
         repaint();
         return;
     }
@@ -4587,6 +4784,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     drag = Drag::paint;
     dragRow = r;
     kit.setStep (ep, r, st, dragVal, bd::defVel);
+    kit.setSemis (ep, r, st, 0);
     lastStep = st;
     audition (r, dragVal - 1);
     repaint();
@@ -4681,7 +4879,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
         if (axis == 0)
         {
             if (std::abs (dy) > 4.f && std::abs (dy) >= std::abs (dx)) axis = 1;
-            else if (std::abs (dx) > 6.f)
+            else if (std::abs (dx) > 6.f && ! hasSel)
             {
                 // sideways: becomes a clearing drag
                 axis = 2;
@@ -4692,9 +4890,23 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
         }
         if (axis == 1)
         {
-            const bool hitMode = hitBtn.getToggleState() != e.mods.isCommandDown();
+            const int kind = hasSel ? 2 : dragKind (e.mods.isCommandDown());
             auto k = kit.getKitForGui();
-            if (hitMode && k != nullptr)
+            if (kind == 2)
+            {
+                const int d = juce::roundToInt (-dy / 7.f), was = kit.semisAt (ep, cellR, cellSt);   // 7 px a semitone
+                if (hasSel)
+                {
+                    size_t i = 0;
+                    for (int q = selR0; q <= selR1; ++q)
+                        for (int s2 = selS0; s2 <= selS1; ++s2, ++i)
+                            if (i < startSemis.size() && kit.hitAt (ep, rankAt (q), s2) > 0) kit.setSemis (ep, rankAt (q), s2, startSemis[i] + d);
+                }
+                else if (! startSemis.empty()) kit.setSemis (ep, cellR, cellSt, startSemis[0] + d);
+                if (const int nowS = kit.semisAt (ep, cellR, cellSt); nowS != was) audition (cellR, kit.hitAt (ep, cellR, cellSt) - 1, nowS);
+                dragInfo = semisInfo (cellR, cellSt);
+            }
+            else if (kind == 1 && k != nullptr)
             {
                 const int nh = (int) k->rows[cellR].size();
                 int h = startHit - 1 + (int) std::round (-dy / 10.f);
@@ -4702,7 +4914,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
                 if (h + 1 != kit.hitAt (ep, cellR, cellSt))
                 {
                     kit.setStep (ep, cellR, cellSt, h + 1, kit.rawAt (ep, cellR, cellSt));
-                    audition (cellR, h);
+                    audition (cellR, h, kit.semisAt (ep, cellR, cellSt));
                 }
                 dragInfo = "HIT " + juce::String (h + 1) + " " + k->rows[cellR][(size_t) h].name;
             }
@@ -4721,6 +4933,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     if (st == lastStep || st < 0 || st >= total || e.position.x < c.grid || e.position.x >= c.grid + c.gridW) return;
     lastStep = st;
     kit.setStep (ep, dragRow, st, dragVal, bd::defVel);
+    kit.setSemis (ep, dragRow, st, 0);
     manualUntil = juce::Time::getMillisecondCounter() + 2500;
     repaint();
 }
@@ -4754,7 +4967,11 @@ void KitPage::mouseUp (const juce::MouseEvent& e)
         else if (tr >= 0 && tr != dragRow) kit.rs[dragRow].duckSrc.store (tr);
         else if (tr != dragRow) kit.rs[dragRow].duckSrc.store (-1);   // dropped off the ranks: unhook
     }
-    if (drag == Drag::cell && axis == 0) kit.setStep (kit.editPat.load(), cellR, cellSt, 0);   // a click on a lit step clears it
+    if (drag == Drag::cell && axis == 0)
+    {
+        if (hasSel) hasSel = false;   // PITCH: a click in the box only lets the box go
+        else kit.setStep (kit.editPat.load(), cellR, cellSt, 0);   // a click on a lit step clears it
+    }
     if (drag == Drag::marquee && selR0 == selR1 && selS0 == selS1 && ! selBtn.getToggleState()) hasSel = false;
     padDownIdx = -1;
     drag = Drag::none;
@@ -4807,6 +5024,17 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
     if (! padView && e.position.x >= c.grid && e.position.x < c.grid + c.gridW)
     {
         const int st = stepAt (e.position.x);
+        if (pitchBtn.getToggleState() || e.mods.isAltDown())
+        {
+            // PITCH (or Alt-scroll in any mode): one semitone a notch
+            const auto now = juce::Time::getMillisecondCounter();
+            if (st < 0 || st >= totalSteps()) return;
+            if (now - semisAt > 300) semisAcc = 0.f;
+            semisAt = now;
+            semisAcc += w.deltaY;
+            if (std::abs (semisAcc) >= 0.06f) { nudgeSemis (r, st, semisAcc > 0 ? 1 : -1); semisAcc = 0.f; }
+            return;
+        }
         if (hasSel && inSel (r) && st >= selS0 && st <= selS1) { nudgeHits (r, delta); return; }
         auto k = kit.getKitForGui();
         const int p = kit.editPat.load();
@@ -4815,7 +5043,7 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
             {
                 const int nh = (int) k->rows[r].size(), nhit = (((h - 1 + delta) % nh) + nh) % nh;
                 kit.setStep (p, r, st, nhit + 1, kit.rawAt (p, r, st));
-                audition (r, nhit);
+                audition (r, nhit, kit.semisAt (p, r, st));
                 cellR = r; cellSt = st;
                 dragInfo = "HIT " + juce::String (nhit + 1) + " " + k->rows[r][(size_t) nhit].name;
                 repaint();
@@ -6392,6 +6620,7 @@ MacroPanel::Cell::Cell (MacroPanel& o, int mm) : owner (o), m (mm)
     knob.setScrollWheelEnabled (false);   // the wheel scrolls the macros
     knob.setColour (juce::Slider::rotarySliderFillColourId, owner.col);
     sa = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (owner.proc.apvts, Params::macroID (owner.deck, m), knob);
+    knob.getProperties().set ("pid", Params::macroID (owner.deck, m));
     knob.defaultValue = 0.0;
     knob.textFromValueFunction = [this] (double v)
     {
@@ -6432,7 +6661,12 @@ void MacroPanel::Cell::sync()
     }
     const bool changed = d.name != name || d.toggle != isToggle || (int) d.links.size() != numLinks || std::abs (a - act) > 0.03f;
     name = d.name; isToggle = d.toggle; numLinks = (int) d.links.size(); act = a;
-    knob.popupName = name;
+    {
+        // MACRO: the pop-up says what it moves
+        juce::StringArray to;
+        for (size_t i = 0; i < d.links.size() && i < 3; ++i) to.add (owner.proc.linkLabel (d.links[i].pid).toUpperCase());
+        knob.popupName = name + (to.isEmpty() ? juce::String (" (NO LINK)") : " > " + to.joinIntoString (", ") + (d.links.size() > 3 ? " +" + juce::String ((int) d.links.size() - 3) : juce::String()));
+    }
     knob.setVisible (! isToggle);
     toggle.setVisible (isToggle);
     toggle.setToggleState (v > 0.5f, juce::dontSendNotification);
@@ -8325,7 +8559,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
 {
     setLookAndFeel (&lnf);
     lnf.skinPtr = &skin;
-    valueTipMode = juce::jlimit (0, 1, (int) proc.apvts.state.getProperty ("valueTips", 0));
+    valueTipMode = juce::jlimit (0, 1, (int) proc.apvts.state.getProperty ("valueTips", 1));
    #if JucePlugin_Build_Standalone
     // the app on its own: a small audio buffer (128 samples, ~3 ms) once, so pads and keys answer fast.
     // The user can still pick another size in AUDIO settings; that choice is kept.
@@ -9971,8 +10205,8 @@ void MeltdeckEditor::showFilesMenu()
             ts.addItem (tn[i], true, cur == i, [this, i] { proc.apvts.state.setProperty ("textSize", i, nullptr); updateTextBoost(); });
         m.addSubMenu ("Text size", ts);
         juce::PopupMenu vt;
-        vt.addItem ("In the status bar (nothing covers the controls)", true, valueTipMode == 0, [this] { valueTipMode = 0; proc.apvts.state.setProperty ("valueTips", 0, nullptr); });
-        vt.addItem ("Pop-up over the knob", true, valueTipMode == 1, [this] { valueTipMode = 1; proc.apvts.state.setProperty ("valueTips", 1, nullptr); });
+        vt.addItem ("Only in the status bar (nothing covers the controls)", true, valueTipMode == 0, [this] { valueTipMode = 0; proc.apvts.state.setProperty ("valueTips", 0, nullptr); });
+        vt.addItem ("Pop-up over the knob, and in the status bar", true, valueTipMode == 1, [this] { valueTipMode = 1; proc.apvts.state.setProperty ("valueTips", 1, nullptr); });
         m.addSubMenu ("Knob values while turning", vt);
     }
     m.addItem ("Audio settings (speakers, input, recording, virtual out)...", [this] { openAudioSetup(); });
@@ -10555,6 +10789,27 @@ void MeltdeckEditor::timerCallback()
         takeStatus.setTooltip (proc.lastTakeFolder != juce::File() ? proc.lastTakeFolder.getFullPathName() + "\n" + proc.lastTakeFiles.joinIntoString (", ") : juce::String());
     }
 
+    if (const int ct = proc.uiCcTarget.exchange (-1); ct >= 0 && ! proc.learnMode.load())
+        if (const auto pid = proc.paramForTarget (ct); pid.isNotEmpty())
+        {
+            // a knob on your controller moved a parameter: show its name and value (over its knob when that is on screen)
+            Knob* on = nullptr;
+            std::function<void (juce::Component&)> find = [&] (juce::Component& c)
+            {
+                for (auto* ch : c.getChildren())
+                {
+                    if (on != nullptr || ! ch->isVisible()) continue;
+                    if (auto* kn = dynamic_cast<Knob*> (ch); kn != nullptr && kn->getWidth() > 0 && kn->getProperties()["pid"].toString() == pid) { on = kn; return; }
+                    find (*ch);
+                }
+            };
+            eachRoot (find);
+            if (on != nullptr) on->flashValue();
+            if (auto* prm = proc.apvts.getParameter (pid))
+                knobReadout = proc.describeTarget (ct).toUpperCase() + "   " + (on != nullptr ? on->getTextFromValue (on->getValue()) : prm->getCurrentValueAsText());
+            knobReadoutUntil = juce::Time::getMillisecondCounter() + 2500;
+        }
+
     juce::String st;
     if (proc.learnMode.load())
     {
@@ -10565,7 +10820,7 @@ void MeltdeckEditor::timerCallback()
         const int ll = proc.lastLearnedTarget.load();
         if (ll != lastLearned) { lastLearned = ll; repaintAll(); }
     }
-    else if (valueTipMode == 0 && knobReadout.isNotEmpty() && juce::Time::getMillisecondCounter() < knobReadoutUntil)
+    else if (knobReadout.isNotEmpty() && juce::Time::getMillisecondCounter() < knobReadoutUntil)
     {
         st = juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xb6  ")) + knobReadout;   // the knob being turned, and its value
     }

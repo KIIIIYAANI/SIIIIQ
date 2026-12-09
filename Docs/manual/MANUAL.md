@@ -190,15 +190,29 @@ The app remembers the scroll place for each deck. A DUCK link to a rank that is 
 | **4 Bars** | The pattern length (1 to 32 bars). |
 | **STEPS / PADS** | Step grid or MPC-style pads. |
 | **AUDITION** | Hear a hit when you place it. |
-| **VEL / HIT** | Drag on a step sets its velocity (VEL) or which slice it plays (HIT). |
+| **VEL / HIT / PITCH** | What a drag up / down on a lit step changes: its velocity (VEL), which slice it plays (HIT), or its pitch (PITCH). See **Step pitch** below. |
 | **SELECT** | Draw a box to copy, paste, duplicate or delete. |
 | **Kit loop · WAV** and **DRAG OUT** | Drag the kit (or rows, MIDI, track loop, stems) into your DAW. See [section 14](#14-drag-out-and-export). |
 
 **Second row**: `<` `>` (2 bars back / on), **FOLLOW** (the view follows the playhead), **zoom** (1, 2, 4, 8 or 16 bars on screen; keys `-` and `=`), **GROOVE**, **DICE ALL**, **CLEAR**, **RESCAN**, **COPY**, **PASTE**, **DUP**.
 
-**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank (TONE: VOL, PIT, ATK, SUS, LO, MID, HI, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
+**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank, with each knob's name and value beside it (TONE: VOLUME, PITCH, ATTACK, SUSTAIN, LOW, MID, HIGH, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 
-**PIT and TEMPO FIT**: a rank's **PIT** moves the pitch only. The slices stay as long as before (they are time-stretched). With the deck on **SYNC**, every slice also plays at the master tempo. For example, a track at 100 BPM with a master at 125 BPM: each slice is 1.25 times shorter, and its pitch stays the same. With SYNC off, the slices play as cut. The drag-outs do the same.
+**PITCH and TEMPO FIT**: a rank's **PITCH** knob moves the pitch only. The slices stay as long as before (they are time-stretched). With the deck on **SYNC**, every slice also plays at the master tempo. For example, a track at 100 BPM with a master at 125 BPM: each slice is 1.25 times shorter, and its pitch stays the same. With SYNC off, the slices play as cut. The drag-outs do the same.
+
+**Step pitch**
+
+Each step can have its own pitch, from -24 to +24 semitones. The length of the slice stays the same. The step's pitch adds to the rank's PITCH knob.
+
+![Step pitch and the knob pop-up](img/18-step-pitch.png)
+
+- Click **PITCH** in the header row. Then drag a lit step up or down (or scroll on it). You see the pitch while you drag, and the note on the bass and melody ranks. With AUDITION on and the kit stopped, you also hear it.
+- In PITCH mode, the number on each step is its pitch, not its slice.
+- **More than one step**: draw a box with SELECT (or Shift-drag). Then drag a step in the box: all its steps move together.
+- **In any mode**: Alt-scroll on a step, or put the mouse on it and press the up / down arrow keys. With Shift, the arrow keys move it an octave.
+- **Right-click a step**: pick a pitch from the list, give every step that plays this slice the same pitch, or set the whole rank back to 0.
+- In the other modes, a small arrow on a step shows that it is pitched up or down. With 8 or 16 bars on screen, it is a white line above or below the middle.
+- Copy, paste, undo, the session file and the drag-outs keep the pitch. In the kit MIDI file, the notes of the bass and melody ranks follow it.
 
 **Slice edit**
 
@@ -656,7 +670,7 @@ The app keeps your look when you close it. Profiles are small files in `~/Music/
 - **Pad hits play on top of the track.** The loop or track keeps sounding while kit and slice hits play, so the loop and the kit play independently.
 - **DUCK tags** rest on the gap between two racks, where the cable crosses it.
 - **Type a value on any knob**: click a knob without dragging. A box opens over it. Type the value, then press Return (Esc cancels; a click outside also sets it). This works on every knob: the deck and master knobs, the macros, the FX RACK, ZOOM and each rank's TONE and FX knobs. Type a plain number, or the words the knob shows: for example **1/16**, **2 bars** or **as cut** (SUSTAIN), **3/8** (delay time), **HP 40** or **LP 25** (rank filter; a minus number is low-pass), **off**. On the rank knobs a double-click still resets: the box opens after the double-click time.
-- **Knob values**: while you turn a knob, its name and value show in the **status bar** at the bottom of the window (for example ▶ KICK SUSTAIN 2.3/16), so nothing covers the controls. The hover help also goes away while you turn. To get a small pop-up over the knob again: MENU > **Knob values while turning** > Pop-up over the knob.
+- **Knob values**: while you turn a knob, its name and value show in a pop-up over it, in every window. They also show in the **status bar** at the bottom of the main window (for example ▶ KICK SUSTAIN 2.3/16). A macro's pop-up also names what the macro moves. A knob on your MIDI controller shows its name and value in the same way. To turn the pop-up off: MENU > **Knob values while turning** > Only in the status bar.
 - **MID BASS and BASSLINE** keep the attack of each note: the first ~30 ms skips the band's low-pass, so these rows stay punchy with BANDS on.
 - **MID BASS and BASSLINE** are cut from the full-range bass, not from the Bass stem (that one stops at 230 Hz). If the splitter puts a synth bass in "other", they use bass and other together.
 - **SNARE, CLAP, PERC**: hits that sound alike make one group, and a group goes in one rank only. A rank holds only sounds that differ, so it can have fewer than 16 slices. If a note in an older pattern asks for a slice that is no longer there, it plays one that is.

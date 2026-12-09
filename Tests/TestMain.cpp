@@ -1894,6 +1894,29 @@ int main (int argc, char** argv)
                 check (diff > 1.0 && eB > eF * 0.3 && eB < eF * 3.0, "row reverse plays the slice backwards (same energy, other shape)");
                 check (same < 1e-3 && diffBoth < 1e-3, "step reverse = row reverse; both = forward again");
             }
+            {
+                // STEP PITCH: a step at +5 sounds exactly as the rank's PIT at +5; the two add up; clearing the step resets it
+                juce::AudioBuffer<float> plain, step5, rank5, undone;
+                auto diffOf = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b)
+                { double d = 0; for (int i = 0; i < juce::jmin (a.getNumSamples(), b.getNumSamples()); ++i) d += std::abs (a.getSample (0, i) - b.getSample (0, i)); return d; };
+                kit.renderOffline (1 << kr, D, bpm, sr, plain);
+                kit.setSemis (D, kr, 0, 5);
+                kit.renderOffline (1 << kr, D, bpm, sr, step5);
+                const float pit = kit.rs[kr].pitch.load();
+                kit.rs[kr].pitch.store (pit - 5.f);
+                kit.renderOffline (1 << kr, D, bpm, sr, undone);
+                kit.setSemis (D, kr, 0, 0);
+                kit.rs[kr].pitch.store (pit + 5.f);
+                kit.renderOffline (1 << kr, D, bpm, sr, rank5);
+                kit.rs[kr].pitch.store (pit);
+                check (diffOf (plain, step5) > 1.0 && diffOf (step5, rank5) < 1e-2 && diffOf (plain, undone) < 1e-2,
+                       "step pitch: +5 on a step = +5 on its rank, and it adds to the rank's PIT");
+                bool codes = true;
+                for (int v = -24; v <= 24; ++v) codes &= bd::KitPlayer::semisOf (bd::KitPlayer::semisCode (v) | 0x7ffff) == v;
+                const int h0 = kit.hitAt (D, kr, 0), v0 = kit.rawAt (D, kr, 0);
+                kit.setSemis (D, kr, 0, -9); kit.setStep (D, kr, 0, 0); kit.setStep (D, kr, 0, h0, v0);
+                check (codes && kit.semisAt (D, kr, 0) == 0, "step pitch: -24 .. +24 reach the sound; a cleared step starts at 0 again");
+            }
             const int late = (int) (1.2 * sr);
             check (energy (held, late, held.getNumSamples()) > energy (soft, late, soft.getNumSamples()) * 2.0 + 1e-9,
                    "SUS 4 BARS holds the note past the slice (ONE SHOT stops)");
@@ -2866,7 +2889,7 @@ int main (int argc, char** argv)
                         int blocks = 0;
                         for (; blocks < 60 && kt.uiPatG[1].load() != target; ++blocks) rms (proc, 1);
                         const int stepAfter = kt.uiStepG[1].load();
-                        check (kt.uiPatG[1].load() == target && blocks <= 8 && stepAfter >= 3,
+                        check (kt.uiPatG[1].load() == target && blocks <= 13 && stepAfter >= 3,   // (a 1/16 at 120 BPM is up to 12 blocks)
                                "kit CUE NOW: the pattern takes over at once (" + juce::String (blocks) + " blocks) and keeps its place (step " + juce::String (stepAfter + 1) + ")");
                     }
                     kt.selectPattern (ep, false);
@@ -3099,6 +3122,88 @@ int main (int argc, char** argv)
             bool pasted = kt.hitAt (ep, bd::kick, 16) == kickWas;
             for (int q = 0; q < 16; ++q) pasted &= (kt.hitAt (ep, bd::hat, 16 + q) > 0) == (q % 3 == 0) && (kt.hitAt (ep, bd::sub, 16 + q) > 0) == (q % 5 == 0);
             check (moved && pasted, juce::String ("kit: a rank's grip moves it in the list ") + (moved ? "ok" : "NO") + ", copy / paste of a box follows your order " + (pasted ? "ok" : "NO"));
+
+            {
+                // STEP PITCH on the grid: PITCH + drag, the box, the wheel, copy / paste, undo, save / load
+                std::function<juce::TextButton* (juce::Component&, const juce::String&)> btn = [&] (juce::Component& c2, const juce::String& t) -> juce::TextButton*
+                { for (auto* ch : c2.getChildren()) if (auto* b2 = dynamic_cast<juce::TextButton*> (ch); b2 != nullptr && b2->getButtonText() == t) return b2; return nullptr; };
+                for (int q = 0; q < 64; ++q) { kt.setStep (ep, bd::bass, q, q % 4 == 0 ? 1 : 0); kt.setStep (ep, bd::kick, q, q % 8 == 0 ? 1 : 0); }
+                kp->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+                auto* pb = btn (*kp, "PITCH");
+                check (pb != nullptr && pb->isVisible() && pb->getWidth() > 30, "kit: the PITCH key is there");
+                pb->setToggleState (true, juce::sendNotificationSync);
+                auto dragStep = [&] (int r, int q, float dy) { const auto p0 = kp->cellRect (r, q).getCentre(), p1 = p0.translated (0.f, dy); kp->mouseDown (ev (p0, p0, lb, false)); kp->mouseDrag (ev (p1, p0, lb, true)); kp->mouseUp (ev (p1, p0, lb, true)); };
+                dragStep (bd::bass, 4, -21.f); dragStep (bd::bass, 8, 35.f);
+                const bool dr = kt.semisAt (ep, bd::bass, 4) == 3 && kt.semisAt (ep, bd::bass, 8) == -5 && kt.semisAt (ep, bd::bass, 0) == 0 && kt.hitAt (ep, bd::bass, 4) == 1;
+                // a box over steps 0-15 of BASSLINE: a drag on one step moves all of them; copy / paste keeps the pitches
+                const auto b0 = kp->cellRect (bd::bass, 0).getCentre(), b1 = kp->cellRect (bd::bass, 15).getCentre(), b2 = kp->cellRect (bd::bass, 16).getCentre();
+                kp->mouseDown (ev (b0, b0, sh, false)); kp->mouseDrag (ev (b1, b0, sh, true)); kp->mouseUp (ev (b1, b0, sh, true));
+                dragStep (bd::bass, 0, -14.f);
+                const bool bx = kt.semisAt (ep, bd::bass, 0) == 2 && kt.semisAt (ep, bd::bass, 4) == 5 && kt.semisAt (ep, bd::bass, 8) == -3 && kt.semisAt (ep, bd::bass, 16) == 0 && kt.semisAt (ep, bd::bass, 1) == 0;
+                kp->keyPressed (juce::KeyPress ('c', juce::ModifierKeys::commandModifier, 0));
+                kp->mouseDown (ev (b2, b2, sh, false)); kp->mouseUp (ev (b2, b2, sh, false));
+                kp->keyPressed (juce::KeyPress ('v', juce::ModifierKeys::commandModifier, 0));
+                const bool cpy = kt.semisAt (ep, bd::bass, 16) == 2 && kt.semisAt (ep, bd::bass, 20) == 5 && kt.semisAt (ep, bd::bass, 24) == -3;
+                kp->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+                juce::MouseWheelDetails wd; wd.deltaX = 0.f; wd.deltaY = 0.1f; wd.isReversed = wd.isSmooth = wd.isInertial = false;
+                const auto wp = kp->cellRect (bd::bass, 32).getCentre();
+                kp->mouseWheelMove (ev (wp, wp, 0, false), wd); kp->mouseWheelMove (ev (wp, wp, 0, false), wd);
+                const bool wh = kt.semisAt (ep, bd::bass, 32) == 2 && kt.hitAt (ep, bd::bass, 32) == 1;
+                check (dr && bx && cpy && wh, juce::String ("step pitch on the grid: drag ") + (dr ? "ok" : "NO") + ", box " + (bx ? "ok" : "NO") + ", copy / paste " + (cpy ? "ok" : "NO") + ", wheel " + (wh ? "ok" : "NO"));
+                save (*kp, "_pitch4.png");
+                kp->setZoomSteps (256); save (*kp, "_pitch16.png"); kp->setZoomSteps (64);
+                btn (*kp, "HIT")->setToggleState (true, juce::sendNotificationSync);
+                save (*kp, "_pitchhit.png");
+                {
+                    juce::MemoryBlock mb; proc.getStateInformation (mb);
+                    MeltdeckProcessor p2; p2.prepareToPlay (48000.0, 512);
+                    p2.setStateInformation (mb.getData(), (int) mb.getSize());
+                    auto& k2 = p2.getKit (0);
+                    const bool loaded = k2.hitAt (ep, bd::bass, 4) == 1;
+                    check (loaded && k2.semisAt (ep, bd::bass, 4) == 5 && k2.semisAt (ep, bd::bass, 8) == -3 && k2.semisAt (ep, bd::bass, 32) == 2 && k2.semisAt (ep, bd::bass, 12) == 2, "step pitch is saved with the session");
+                }
+                // a knob shows its name and value over it while it turns, also the rank knobs
+                ui::Knob* pk = nullptr;
+                std::function<void (juce::Component&)> fk = [&] (juce::Component& c2) { for (auto* ch : c2.getChildren()) if (auto* k2 = dynamic_cast<ui::Knob*> (ch); k2 != nullptr && k2->isVisible() && k2->getWidth() > 10 && k2->popupName.endsWith (" PITCH")) pk = k2; };
+                fk (*kp);
+                if (pk != nullptr)
+                {
+                    const double was = pk->getValue();
+                    pk->setValue (3.0, juce::sendNotificationSync); pk->flashValue();
+                    pb->setToggleState (true, juce::sendNotificationSync);
+                    save (*e4, "_knobtip.png");
+                    btn (*kp, "HIT")->setToggleState (true, juce::sendNotificationSync);
+                    const auto t = pk->shownTip();
+                    check (t.contains ("PITCH") && t.contains ("+3 st") && ui::knobReadout.contains ("+3 st"), "knob: name and value over the knob: " + t);
+                    pk->typeAndCommit ("-4"); const bool ty = pk->getValue() == -4.0;
+                    check (ty, "knob: a typed pitch");
+                    pk->setValue (was, juce::sendNotificationSync);
+                }
+                else check (false, "knob: the rank's PITCH knob is there");
+                {
+                    proc.undoTick(); pump (50); proc.undoTick(); pump (700); proc.undoTick();
+                    kt.setSemis (ep, bd::bass, 40, 7);
+                    proc.undoTick(); pump (700); proc.undoTick();
+                    proc.undo();
+                    const int back = kt.semisAt (ep, bd::bass, 40);
+                    proc.redo();
+                    check (back == 0 && kt.semisAt (ep, bd::bass, 40) == 7, "step pitch: undo and redo");
+                    kt.setSemis (ep, bd::bass, 40, 0);
+                }
+                {
+                    // a knob on a MIDI controller: the name and value show
+                    const auto pid = Params::d (0, "gain");
+                    const float was = proc.apvts.getParameter (pid)->getValue();
+                    juce::AudioBuffer<float> mb2 (2, 512); juce::MidiBuffer mm;
+                    auto cc = [&] (int v) { mm.clear(); mm.addEvent (juce::MidiMessage::controllerEvent (3, 99, v), 0); mb2.clear(); proc.processBlock (mb2, mm); };
+                    proc.setLearnTarget (proc.targetForParam (pid)); cc (64); ui::knobReadout.clear(); cc (30);
+                    for (int i = 0; i < 6; ++i) pump (40);
+                    check (ui::knobReadout.containsIgnoreCase (proc.describeTarget (proc.targetForParam (pid))), "a MIDI controller knob shows what it moves: " + ui::knobReadout);
+                    proc.clearMappingsFor (proc.targetForParam (pid));
+                    proc.apvts.getParameter (pid)->setValueNotifyingHost (was);
+                }
+                kp->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+            }
 
             // any layout: nothing covers anything, nothing leaves the board, every container shows its content
             auto sound = [&]

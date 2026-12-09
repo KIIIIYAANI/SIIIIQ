@@ -29,9 +29,9 @@ struct ClickAwayCloser : public juce::MouseListener
     std::function<void()> onAway;
 };
 
-// KNOB VALUES while a knob turns: 0 = in the status bar at the bottom (nothing pops up over the controls),
-// 1 = a small pop-up over the knob (MENU > Knob values)
-inline int valueTipMode = 0;
+// KNOB VALUES while a knob turns: the name and value always show in the status bar at the bottom of the main window.
+// 1 (default) = also in a pop-up right over the knob, 0 = only in the status bar (MENU > Knob values)
+inline int valueTipMode = 1;
 inline juce::String knobReadout;          // the last knob value shown in the status bar
 inline juce::uint32 knobReadoutUntil = 0; // shown until then (ms counter)
 
@@ -68,6 +68,10 @@ public:
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseDrag (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override;
+    juce::String tipName() const;     // popupName, or the start of the hover help
+    void flashValue();                // show the name and value for a moment (a controller knob or the wheel moved it)
+    juce::String shownTip() const { return tip != nullptr && tip->isVisible() ? tip->name + "  " + tip->text : juce::String(); }   // (tests)
     std::function<void()> onClickToType;
     std::function<bool()> learnActive;
     std::function<bool()> magnetOn;
@@ -93,7 +97,7 @@ private:
     // the pop-up over a knob while it turns: its name and value, in the skin's look
     struct ValueTip : public juce::Component, private juce::Timer
     {
-        juce::String text;
+        juce::String name, text;
         ValueTip() { setInterceptsMouseClicks (false, false); setAlwaysOnTop (true); }
         void paint (juce::Graphics&) override;
         void timerCallback() override { stopTimer(); setVisible (false); }
@@ -781,11 +785,18 @@ private:
     int totalSteps() const { return proc.kitSteps (deck); }
     int stepAt (float x) const;
     void setSel (int row, int sel, bool audition);
+    // STEP PITCH: a step (or, when it is in the box, every lit step of the box) up / down by semitones
+    bool inBox (int row, int st) const { return hasSel && inSel (row) && st >= selS0 && st <= selS1; }
+    void nudgeSemis (int row, int st, int delta);
+    void setSemisFor (int row, int st, int semis);
+    juce::String semisInfo (int row, int st) const;   // "PITCH +3 (D#2)"
+    bool litUnderMouse (int& row, int& st) const;
+    int dragKind (bool cmd) const { return pitchBtn.getToggleState() ? (cmd ? 1 : 2) : (hitBtn.getToggleState() != cmd ? 1 : 0); }   // 0 velocity, 1 slice, 2 pitch
     void nudgeHits (int row, int delta);   // the selected steps on this row play the next / previous hit
     void patternMenu (int p);
     void padMenu (int pad);
     void stepMenu (int row, int step);   // right-click a step: split it / the rank into 1/32s
-    void audition (int row, int hit);
+    void audition (int row, int hit, int semis = 0);
     bool auditionOn() const { return audBtn.getToggleState(); }
     void copySel();
     void pasteAt (int step, int row);
@@ -798,7 +809,7 @@ private:
     const SkinState& skin;
     std::unique_ptr<ParamControl> onBtn, trackBtn;
     juce::ComboBox lenCombo, nrCombo, exportBox, cueCombo;
-    juce::TextButton chainBtn { "CHAIN" }, stepsBtn { "STEPS" }, padsBtn { "PADS" }, audBtn { "AUDITION" }, velBtn { "VEL" }, hitBtn { "HIT" },
+    juce::TextButton chainBtn { "CHAIN" }, stepsBtn { "STEPS" }, padsBtn { "PADS" }, audBtn { "AUDITION" }, velBtn { "VEL" }, hitBtn { "HIT" }, pitchBtn { "PITCH" },
         selBtn { "SELECT" };
     juce::TextButton grooveBtn { "GROOVE" }, diceAllBtn { "DICE ALL" }, clearBtn { "CLEAR" }, scanBtn { "RESCAN" },
         copyBtn { "COPY" }, pasteBtn { "PASTE" }, dupBtn { "DUP" }, prevBtn { "<" }, nextBtn { ">" }, followBtn { "FOLLOW" }, zoomBtn { "2 BARS" };
@@ -835,13 +846,16 @@ private:
     void showDuckShape (int r);
     Drag drag = Drag::none;
     int dragRow = -1, dragVal = 0, lastStep = -1;
+    std::vector<int> startSemis;   // PITCH drag: what the box's steps had
+    float semisAcc = 0.f; juce::uint32 semisAt = 0;
+    juce::uint64 stripSig = 0;
     int cellR = -1, cellSt = -1, startVel = 0, startHit = 0, axis = 0;
     float downX = 0.f, downY = 0.f;
     juce::String dragInfo;
     // selection (rows / steps, inclusive) and the cursor (paste point)
     bool hasSel = false;
     int selR0 = 0, selR1 = 0, selS0 = 0, selS1 = 0, anchorR = 0, anchorS = 0, cursorR = 0, cursorSt = 0;
-    struct Clip { int row0 = 0, rows = 0, steps = 0; std::vector<int> hit, vel, split; };
+    struct Clip { int row0 = 0, rows = 0, steps = 0; std::vector<int> hit, vel, split, semis; };
     static Clip clip;
     int padSel = 0, padDownIdx = -1;
     // SLICE BANK: right-click a rank name or its slice name

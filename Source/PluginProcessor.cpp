@@ -391,7 +391,7 @@ void MeltdeckProcessor::handleCommands (const BeatContext& ctx)
             case CmdType::Seek:       d.seek (c.value, ctx, c.idx == 1); break;   // idx 1 = exact (no jump-grid snap)
             case CmdType::SetGrid:    d.setGridAnchorHere(); break;
             case CmdType::MoveLoop:   d.moveLoop (c.value); break;
-            case CmdType::KitHit:     kits[(size_t) c.deck].audition (c.idx / 256, c.idx % 256); break;
+            case CmdType::KitHit:     kits[(size_t) c.deck].audition (c.idx / 256, c.idx % 256, (int) c.value); break;
             case CmdType::KitPad:
             {
                 // offset in this block = how long after the last block started the hit came in: every hit is exactly
@@ -432,6 +432,8 @@ juce::String MeltdeckProcessor::describeTarget (int t) const
     t -= Params::numDecks * Params::numCues;
     return "Deck " + juce::String (t + 1) + " Play";
 }
+
+juce::String MeltdeckProcessor::paramForTarget (int t) const { return t >= 0 && t < (int) paramList.size() ? paramList[(size_t) t]->paramID : juce::String(); }
 
 juce::String MeltdeckProcessor::describeMappingFor (int target) const
 {
@@ -521,7 +523,7 @@ void MeltdeckProcessor::handleMidi (const juce::MidiMessage& m, const BeatContex
     {
         const int t = ccMap[key].load();
         const int v = m.getControllerValue();
-        if (t >= 0) applyTarget (t, (float) v / 127.f, v >= 64, ctx);
+        if (t >= 0) { applyTarget (t, (float) v / 127.f, v >= 64, ctx); uiCcTarget.store (t); }
         return;
     }
 
@@ -1508,7 +1510,7 @@ bool undoSkips (const juce::String& id)
 }
 bool sameSnap (const MeltdeckProcessor::UndoSnap& a, const MeltdeckProcessor::UndoSnap& b)
 {
-    return a.params == b.params && a.pat == b.pat && a.vel == b.vel && a.sub == b.sub && a.kitVals == b.kitVals;
+    return a.params == b.params && a.pat == b.pat && a.vel == b.vel && a.sub == b.sub && a.semis == b.semis && a.kitVals == b.kitVals;
 }
 }
 
@@ -1519,13 +1521,13 @@ MeltdeckProcessor::UndoSnap MeltdeckProcessor::captureUndo() const
         if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
             u.params.push_back (undoSkips (rp->getParameterID()) ? -1.f : rp->getValue());
     const size_t per = (size_t) bd::numPats * bd::numRows * bd::maxSteps;
-    u.pat.resize (per * Params::numDecks); u.vel.resize (per * Params::numDecks); u.sub.resize (per * Params::numDecks);
+    u.pat.resize (per * Params::numDecks); u.vel.resize (per * Params::numDecks); u.sub.resize (per * Params::numDecks); u.semis.resize (per * Params::numDecks);
     size_t i = 0;
     for (auto& k : kits)
     {
         for (int p = 0; p < bd::numPats; ++p)
             for (int r = 0; r < bd::numRows; ++r)
-                for (int st = 0; st < bd::maxSteps; ++st, ++i) { u.pat[i] = k.pat[p][r][st].load (std::memory_order_relaxed); u.vel[i] = k.vel[p][r][st].load (std::memory_order_relaxed); u.sub[i] = k.split[p][r][st].load (std::memory_order_relaxed); }
+                for (int st = 0; st < bd::maxSteps; ++st, ++i) { u.pat[i] = k.pat[p][r][st].load (std::memory_order_relaxed); u.vel[i] = k.vel[p][r][st].load (std::memory_order_relaxed); u.sub[i] = k.split[p][r][st].load (std::memory_order_relaxed); u.semis[i] = k.semis[p][r][st].load (std::memory_order_relaxed); }
         for (int p = 0; p < bd::numPats; ++p) { u.kitVals.push_back ((float) k.lenIdx[p].load()); u.kitVals.push_back ((float) k.reps[p].load()); }
         u.kitVals.push_back (k.chain.load() ? 1.f : 0.f);
         u.kitVals.push_back (k.swing.load());
@@ -1608,7 +1610,7 @@ void MeltdeckProcessor::applyUndo (const UndoSnap& u)
         for (int p = 0; p < bd::numPats; ++p)
             for (int r = 0; r < bd::numRows; ++r)
                 for (int st = 0; st < bd::maxSteps; ++st, ++i)
-                    if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); if (i < u.sub.size()) k.split[p][r][st].store (u.sub[i]); }
+                    if (i < u.pat.size()) { k.pat[p][r][st].store (u.pat[i]); k.vel[p][r][st].store (u.vel[i]); if (i < u.sub.size()) k.split[p][r][st].store (u.sub[i]); if (i < u.semis.size()) k.semis[p][r][st].store (u.semis[i]); }
         if (kv + 2 * bd::numPats + 2 + bd::numRows * 29 > u.kitVals.size()) break;
         for (int p = 0; p < bd::numPats; ++p) { k.lenIdx[p].store ((int) u.kitVals[kv++]); k.reps[p].store ((int) u.kitVals[kv++]); }
         k.chain.store (u.kitVals[kv++] > 0.5f);
@@ -1761,7 +1763,7 @@ void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
                     juce::StringArray st;
                     for (int k = 0; k < bd::maxSteps; ++k)
                         if (const int v = kit.hitAt (p, r, k); v > 0)
-                            st.add (juce::String (k) + ":" + juce::String (v) + ":" + juce::String (kit.rawAt (p, r, k)) + (kit.splitAt (p, r, k) ? ":1" : ""));   // :1 = split
+                            st.add (juce::String (k) + ":" + juce::String (v) + ":" + juce::String (kit.rawAt (p, r, k)) + (kit.semisAt (p, r, k) != 0 ? (kit.splitAt (p, r, k) ? ":1:" : ":0:") + juce::String (kit.semisAt (p, r, k)) : juce::String (kit.splitAt (p, r, k) ? ":1" : "")));   // :split:semitones
                     kp.add (st.joinIntoString ("."));
                 }
                 dx->setAttribute ("kitPat" + juce::String (p), kp.joinIntoString ("|"));
@@ -1939,6 +1941,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                             const int sk = juce::jlimit (0, bd::maxSteps - 1, f[0].getIntValue());
                             kit.setStep (p, r, sk, f[1].getIntValue(), f.size() > 2 ? f[2].getIntValue() : bd::defVel);
                             kit.setSplit (p, r, sk, f.size() > 3 && f[3].getIntValue() != 0 && f[1].getIntValue() > 0);
+                            kit.setSemis (p, r, sk, f.size() > 4 && f[1].getIntValue() > 0 ? f[4].getIntValue() : 0);
                         }
                     }
                 };
@@ -3213,6 +3216,7 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
                     h = (h - 1) % (int) k->rows[r].size() + 1;   // (as it plays)
                     int note = drum ? gmNote (r) : tonal ? midiNoteOf (k->rows[r][(size_t) h - 1].hz) : 48 + (h - 1);
                     if (note < 0) note = 48 + (h - 1);
+                    else if (tonal) note = juce::jlimit (0, 127, note + kit.semisAt (p, r, st));   // the step's own pitch
                     int len = 1;   // drums: one step; others: until the next step on the row (up to a bar)
                     if (! drum) while (st + len < steps && len < 16 && kit.hitAt (p, r, st + len) == 0) ++len;
                     const auto v = (juce::uint8) juce::jlimit (1, 127, kit.velAt (p, r, st));

@@ -249,9 +249,16 @@ public:
     // SPLIT: the step plays twice, as two 1/32 notes (right-click a step or a rank)
     bool splitAt (int p, int r, int s) const { return split[p][r][s].load (std::memory_order_relaxed) != 0; }
     void setSplit (int p, int r, int s, bool on) { split[p][r][s].store ((uint8_t) (on ? 1 : 0)); }
+    // STEP PITCH: semitones this step plays up / down, on top of the rank's PIT (the length stays)
+    static constexpr int maxStepSemis = 24;
+    int semisAt (int p, int r, int s) const { return semis[p][r][s].load (std::memory_order_relaxed); }
+    void setSemis (int p, int r, int s, int st) { semis[p][r][s].store ((int8_t) juce::jlimit (-maxStepSemis, maxStepSemis, st)); }
+    // a trigger code: hit | velocity + reverse << 8 | pad length << 16 | semitones (6 bits, signed) << 20
+    static int semisCode (int st) { return (juce::jlimit (-maxStepSemis, maxStepSemis, st) & 0x3f) << 20; }
+    static int semisOf (int code) { return (((code >> 20) & 0x3f) ^ 0x20) - 0x20; }
     void setStep (int p, int r, int s, int hit, int v = defVel)
     {
-        if (hit <= 0) split[p][r][s].store (0);
+        if (hit <= 0) { split[p][r][s].store (0); semis[p][r][s].store (0); }
         vel[p][r][s].store ((uint8_t) (juce::jlimit (1, 127, v & 0x7f) | (v & revBit)));
         pat[p][r][s].store ((int8_t) juce::jlimit (0, maxHits, hit));
     }
@@ -265,7 +272,7 @@ public:
     void copySettingsFrom (const KitPlayer& o);
     // audio thread
     void render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan);
-    void audition (int row, int hit);
+    void audition (int row, int hit, int st = 0);   // st = semitones
     void padDown (int pad, int velocity, int at = 0);   // audio thread (commands / MIDI); at = sample offset in this block
     void padUp (int pad);
     // MIDI note (channel 0-15, note) -> pad, or -1. Learn: the next note-on goes to padLearn.
@@ -283,6 +290,7 @@ public:
     std::atomic<int8_t> pat[numPats][numRows][maxSteps];
     std::atomic<uint8_t> vel[numPats][numRows][maxSteps];
     std::atomic<uint8_t> split[numPats][numRows][maxSteps];   // 1 = split into two 1/32 notes
+    std::atomic<int8_t> semis[numPats][numRows][maxSteps] {};  // step pitch, semitones
     std::atomic<int> lenIdx[numPats];            // index into lenBars
     std::atomic<int> reps[numPats];              // chain: times each pattern plays (0 = skipped)
     std::atomic<bool> chain { false };

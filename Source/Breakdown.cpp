@@ -1133,7 +1133,8 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             const int pl = (code >> 16) & 7;   // pad SLICE LEN (0 = full)
             const double force = pl > 0 && pl < numPadLens ? padLenBeats[pl] * 4.0 * spStep : 0.0;
             // (a note made when the rank had more slices plays one that is there, not silence)
-            if (h >= 0 && ! hits.empty()) trigger (hits[(size_t) h % hits.size()], speed, adv, vg, sus, spStep, (double) len, outRate, rv, force);
+            const int ss = KitPlayer::semisOf (code);   // the step's own pitch
+            if (h >= 0 && ! hits.empty()) trigger (hits[(size_t) h % hits.size()], ss == 0 ? speed : speed * std::pow (2.0, ss / 12.0), adv, vg, sus, spStep, (double) len, outRate, rv, force);
         }
         float l = 0.f, r = 0.f;
         for (auto& vc : v)
@@ -1475,7 +1476,7 @@ void KitPlayer::copySettingsFrom (const KitPlayer& o)
     for (int p = 0; p < numPats; ++p)
     {
         for (int r = 0; r < numRows; ++r)
-            for (int st = 0; st < maxSteps; ++st) { pat[p][r][st].store (o.pat[p][r][st].load()); vel[p][r][st].store (o.vel[p][r][st].load()); split[p][r][st].store (o.split[p][r][st].load()); }
+            for (int st = 0; st < maxSteps; ++st) { pat[p][r][st].store (o.pat[p][r][st].load()); vel[p][r][st].store (o.vel[p][r][st].load()); split[p][r][st].store (o.split[p][r][st].load()); semis[p][r][st].store (o.semis[p][r][st].load()); }
         lenIdx[p].store (o.lenIdx[p].load()); reps[p].store (o.reps[p].load());
     }
     chain.store (o.chain.load()); cueQ.store (o.cueQ.load()); editPat.store (o.editPat.load());
@@ -1518,20 +1519,20 @@ void KitPlayer::clearPattern (int p)
 {
     for (int q = 0; q < numPats; ++q)
         if (p == -2 || q == (p < 0 ? editPat.load() : p))
-            for (int r = 0; r < numRows; ++r) for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); vel[q][r][s].store ((uint8_t) defVel); split[q][r][s].store (0); }
+            for (int r = 0; r < numRows; ++r) for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); vel[q][r][s].store ((uint8_t) defVel); split[q][r][s].store (0); semis[q][r][s].store (0); }
 }
 
 void KitPlayer::clearRow (int r, int p)
 {
     const int q = p < 0 ? editPat.load() : p;
-    for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); split[q][r][s].store (0); }
+    for (int s = 0; s < maxSteps; ++s) { pat[q][r][s].store (0); split[q][r][s].store (0); semis[q][r][s].store (0); }
 }
 
 void KitPlayer::copyPattern (int from, int to)
 {
     if (from == to) return;
     for (int r = 0; r < numRows; ++r)
-        for (int s = 0; s < maxSteps; ++s) { vel[to][r][s].store (vel[from][r][s].load()); pat[to][r][s].store (pat[from][r][s].load()); split[to][r][s].store (split[from][r][s].load()); }
+        for (int s = 0; s < maxSteps; ++s) { vel[to][r][s].store (vel[from][r][s].load()); pat[to][r][s].store (pat[from][r][s].load()); split[to][r][s].store (split[from][r][s].load()); semis[to][r][s].store (semis[from][r][s].load()); }
     lenIdx[to].store (lenIdx[from].load());
 }
 
@@ -1615,7 +1616,7 @@ void KitPlayer::randomizeRow (int r, int steps, juce::Random& rnd)
     }
 }
 
-void KitPlayer::audition (int row, int hit) { pendingAudition.store (row * 256 + hit); }
+void KitPlayer::audition (int row, int hit, int st) { pendingAudition.store (row * 256 + hit + ((juce::jlimit (-maxStepSemis, maxStepSemis, st) & 0x3f) << 16)); }
 
 void duckCurve (DuckEnv& st, const std::vector<int>& srcAt, const RowSettings& rs, double rate, float* g, int n)
 {
@@ -1703,8 +1704,8 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
     for (int r = 0; r < numRows; ++r) { trigAt[r].clear(); trigHit[r].clear(); }
     if (const int a = pendingAudition.exchange (-1); a >= 0)
     {
-        const int r = juce::jlimit (0, numRows - 1, a / 256);
-        trigAt[r].push_back (0); trigHit[r].push_back ((a % 256) | (defVel << 8));
+        const int r = juce::jlimit (0, numRows - 1, (a >> 8) & 0xff);
+        trigAt[r].push_back (0); trigHit[r].push_back ((a & 0xff) | (defVel << 8) | (((a >> 16) & 0x3f) << 20));
     }
     const bool run = on && playing;
     { const double f = fitFor (ctx.bpm); for (auto& re : rows) re.fit = f; }
@@ -1735,7 +1736,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             const int g = groupOf (r);
             const int len = patSteps (curPat[g]);
             const int st = (int) ((((aR - patStartAbs[g]) % len) + len) % len);
-            setStep (curPat[g], r, st, h + 1, v);
+            setStep (curPat[g], r, st, h + 1, v); setSemis (curPat[g], r, st, 0);   // (as played)
             if (aR > lastStepAbs) skipAbs[r] = aR;   // that step hasn't played yet: don't play it twice
         }
     }
@@ -1779,7 +1780,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                             if (const int v = pat[curPat[g]][r][ls].load (std::memory_order_relaxed); v > 0)
                             {
                                 const int at = (rs[r].swing.load() && swungStep (lastStepAbs)) ? i + swDelay : i;
-                                const int code = (v - 1) | (vel[curPat[g]][r][ls].load (std::memory_order_relaxed) << 8);
+                                const int code = (v - 1) | (vel[curPat[g]][r][ls].load (std::memory_order_relaxed) << 8) | semisCode (semisAt (curPat[g], r, ls));
                                 if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
                                 else if (swPend[r] < 0) { swPend[r] = at - n; swHit[r] = code; }
                             }
@@ -1842,11 +1843,11 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                 const int g = groupOf (r), cp = curPat[g], st = stG[g];
                 if (erase.load())
                     for (int pd = 0; pd < numPadSlots; ++pd)
-                        if (((held >> pd) & 1ull) != 0 && padRow[pd].load() == r) pat[cp][r][st].store (0);
+                        if (((held >> pd) & 1ull) != 0 && padRow[pd].load() == r) { pat[cp][r][st].store (0); semis[cp][r][st].store (0); }
                 if (skipAbs[r] == a) { skipAbs[r] = LLONG_MIN; continue; }
                 if (const int v = pat[cp][r][st].load (std::memory_order_relaxed); v > 0)
                 {
-                    const int code = (v - 1) | (vel[cp][r][st].load (std::memory_order_relaxed) << 8);
+                    const int code = (v - 1) | (vel[cp][r][st].load (std::memory_order_relaxed) << 8) | semisCode (semisAt (cp, r, st));
                     // SWING: on a swung rank the second 1/16 of each 1/8 comes late
                     const int at = (rs[r].swing.load() && swungStep (a)) ? i + swDelay : i;
                     if (at < n) { trigAt[r].push_back (at); trigHit[r].push_back (code); }
@@ -1861,7 +1862,7 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
                         int r = 0;
                         const int h = padTarget (pd, r);
                         if (h < 0 || h >= (int) kit->rows[r].size()) continue;
-                        setStep (curPat[groupOf (r)], r, stG[groupOf (r)], h + 1, heldVel[pd]);
+                        setStep (curPat[groupOf (r)], r, stG[groupOf (r)], h + 1, heldVel[pd]); setSemis (curPat[groupOf (r)], r, stG[groupOf (r)], 0);
                         trigAt[r].push_back (i); trigHit[r].push_back (h | (heldVel[pd] << 8));
                     }
         }
@@ -1979,7 +1980,7 @@ void KitPlayer::renderSequence (int rowMask, const std::vector<int>& patsIn, dou
         for (int r = 0; r < numRows; ++r)
             if (const int v = pat[gp[(size_t) st]][r][gs[(size_t) st]].load(); v > 0)
             {
-                const int code = (v - 1) | (vel[gp[(size_t) st]][r][gs[(size_t) st]].load() << 8);
+                const int code = (v - 1) | (vel[gp[(size_t) st]][r][gs[(size_t) st]].load() << 8) | semisCode (semisAt (gp[(size_t) st], r, gs[(size_t) st]));
                 const double sw = rs[r].swing.load() && swungStep (st) ? swDelay : 0.0;
                 ev[r].push_back ({ (int) std::round (st * spStep + sw), code });
                 if (split[gp[(size_t) st]][r][gs[(size_t) st]].load() != 0) ev[r].push_back ({ (int) std::round ((st + 0.5) * spStep + sw), code });
