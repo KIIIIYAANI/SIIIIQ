@@ -200,11 +200,11 @@ The app remembers the scroll place for each deck. A DUCK link to a rank that is 
 
 **Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank, with each knob's name and value beside it (TONE: VOLUME, PITCH, ATTACK, SUSTAIN, LOW, MID, HIGH, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 
-**PITCH and TEMPO FIT**: a rank's **PITCH** knob moves the pitch only. The slices stay as long as before (they are time-stretched). With the deck on **SYNC**, every slice also plays at the master tempo. For example, a track at 100 BPM with a master at 125 BPM: each slice is 1.25 times shorter, and its pitch stays the same. With SYNC off, the slices play as cut. The drag-outs do the same.
+**PITCH and TEMPO FIT**: a rank's **ROW PITCH** knob moves the pitch only. The slices stay as long as before (they are time-stretched). With the deck on **SYNC**, every slice also plays at the master tempo. For example, a track at 100 BPM with a master at 125 BPM: each slice is 1.25 times shorter, and its pitch stays the same. With SYNC off, the slices play as cut. The drag-outs do the same.
 
 **Step pitch**
 
-Each step can have its own pitch, from -24 to +24 semitones. The length of the slice stays the same. The step's pitch adds to the rank's PITCH knob.
+Each step can have its own pitch, from -24 to +24 semitones. The length of the slice stays the same. The step's pitch adds to the rank's ROW PITCH knob.
 
 ![Step pitch and the knob pop-up](img/18-step-pitch.png)
 
