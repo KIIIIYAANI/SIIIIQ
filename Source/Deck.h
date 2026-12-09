@@ -69,6 +69,10 @@ struct SampleData
     std::vector<juce::Colour> binColours;  // frequency colour per peak bin (low=red, mid=green, high=blue)
     std::array<juce::AudioBuffer<float>, Params::numStems> stems;
     bool hasStems = false;
+    // For the KIT only: the splitter's own bass (full range: its growl and pluck are not cut at 230 Hz) and everything
+    // that is not vocals, drums or bass. Empty = not there (an old split): the kit then uses the Bass / Music stems.
+    juce::AudioBuffer<float> kitBass, kitOther;
+    bool hasKitStems() const { return hasStems && kitBass.getNumSamples() == length() && kitOther.getNumSamples() == length(); }
     std::vector<float> stemPeaks;          // bins * numStems, max |x|
     std::vector<double> onsets;            // detected hits (source samples), for "Slice By: Transients"
     void computeOnsets();

@@ -3208,8 +3208,9 @@ juce::StringArray MeltdeckProcessor::exportDeck (int deck, ExportKind kind)
                 int notes = 0;
                 for (int st = 0; st < steps; ++st)
                 {
-                    const int h = kit.hitAt (p, r, st);
-                    if (h <= 0 || h > (int) k->rows[r].size()) continue;
+                    int h = kit.hitAt (p, r, st);
+                    if (h <= 0 || k->rows[r].empty()) continue;
+                    h = (h - 1) % (int) k->rows[r].size() + 1;   // (as it plays)
                     int note = drum ? gmNote (r) : tonal ? midiNoteOf (k->rows[r][(size_t) h - 1].hz) : 48 + (h - 1);
                     if (note < 0) note = 48 + (h - 1);
                     int len = 1;   // drums: one step; others: until the next step on the row (up to a bar)

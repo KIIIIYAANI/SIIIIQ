@@ -97,6 +97,8 @@ int StemSeparator::deleteAllStems (const juce::File& keep)
 
 static const char* splitNames[] { "1_Vocals.wav", "2_Drums.wav", "3_Bass_below_230Hz.wav", "4_Music_230Hz-20kHz.wav" };
 
+static const char* kitBassName = "5_Bass_full_range.wav";   // for the KIT (and to drag out)
+
 static bool hasSplit (const juce::File& dir)
 {
     for (auto n : splitNames) if (! dir.getChildFile (n).existsAsFile()) return false;
@@ -155,12 +157,13 @@ void StemSeparator::run()
 
         state[d] = running;
         std::shared_ptr<SampleData> result;
-        if (hasSplit (outDir))
+        // a split from before the kit had its own full-range bass is made again (once), if the splitter is here
+        if (hasSplit (outDir) && (outDir.getChildFile (kitBassName).existsAsFile() || ! StemEngine::available()))
         {
             setMsg ("Loading stems...");
             result = loadSplit (src, outDir, err);
         }
-        else if (! isCached (src.file) && StemEngine::available())
+        else if ((! isCached (src.file) || hasSplit (outDir)) && StemEngine::available())
         {
             // ---- Native, progressive ----
             outDir.createDirectory();
@@ -271,25 +274,48 @@ std::shared_ptr<SampleData> StemSeparator::loadSplit (const SampleData& src, con
     auto s = copyOf (src);
     for (int i = 0; i < Params::numStems; ++i)
         if (! loadStereo (outDir.getChildFile (splitNames[i]), src, s->stems[(size_t) i], err)) return nullptr;
+    if (juce::String e2; outDir.getChildFile (kitBassName).existsAsFile() && loadStereo (outDir.getChildFile (kitBassName), src, s->kitBass, e2))
+        restoreKitOther (*s);
     s->hasStems = true;
     s->computePeaks();
     return s;
+}
+
+// The rest without the bass = Bass + Music stems minus the full-range bass. The two stems add up to the original turned
+// by the crossover's phase, so the bass goes through the same crossover before it is taken away.
+void StemSeparator::restoreKitOther (SampleData& s)
+{
+    const int len = s.length();
+    s.kitOther.setSize (2, len);
+    juce::dsp::LinkwitzRileyFilter<float> xo;
+    xo.prepare ({ s.sampleRate, 512, 2 });
+    xo.setCutoffFrequency (Params::stemCrossoverHz);
+    for (int c = 0; c < 2; ++c)
+    {
+        const float* b = s.kitBass.getReadPointer (c);
+        const float* lo = s.stems[2].getReadPointer (c);
+        const float* hi = s.stems[3].getReadPointer (c);
+        float* o = s.kitOther.getWritePointer (c);
+        for (int i = 0; i < len; ++i) { float bl, bh; xo.processSample (c, b[i], bl, bh); o[i] = lo[i] + hi[i] - (bl + bh); }
+    }
 }
 
 void StemSeparator::writeSplit (const SampleData& s, const juce::File& outDir)
 {
     // Meltdeck's split as files you can drag into Ableton (and the cache for next time)
     juce::WavAudioFormat wav;
-    for (int i = 0; i < Params::numStems; ++i)
+    for (int i = 0; i < Params::numStems + 1; ++i)
     {
-        auto f = outDir.getChildFile (splitNames[i]);
+        const auto& b = i < Params::numStems ? s.stems[(size_t) i] : s.kitBass;
+        if (b.getNumSamples() == 0) continue;
+        auto f = outDir.getChildFile (i < Params::numStems ? splitNames[i] : kitBassName);
         f.deleteFile();
         std::unique_ptr<juce::FileOutputStream> os (f.createOutputStream());
         if (os == nullptr) continue;
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), s.sampleRate, 2, 24, {}, 0));
         if (w == nullptr) continue;
         os.release();
-        w->writeFromAudioSampleBuffer (s.stems[(size_t) i], 0, s.stems[(size_t) i].getNumSamples());
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
     }
 }
 
@@ -393,6 +419,7 @@ std::shared_ptr<SampleData> StemSeparator::build (const SampleData& src, const j
         || ! load ("bass.wav", bass) || ! load ("other.wav", other))
         return nullptr;
 
+    s->kitBass.makeCopyOf (bass); s->kitOther.makeCopyOf (other);
     // Everything that isn't vocals or drums, split with a Linkwitz-Riley crossover (bands sum back flat)
     other.addFrom (0, 0, bass, 0, 0, len);
     other.addFrom (1, 0, bass, 1, 0, len);

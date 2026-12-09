@@ -1,5 +1,6 @@
 #include "Breakdown.h"
 #include "Interp.h"
+#include <juce_dsp/juce_dsp.h>
 
 namespace bd
 {
@@ -223,10 +224,9 @@ float detectPitch (const juce::AudioBuffer<float>& b, double pos, double sr, flo
     return (float) (sr / (bestLag + d));
 }
 
-struct Cand { double start; float level; int row; float hz; float tim[3] { -1.f, 0.f, 0.f }; };
+struct Cand { double start; float level; int row; float hz; int print = -1; };
 
-// keep the best maxHits, best first (slice 1 = the one that stands out most). Tonal rows: one per pitch first;
-// drum rows: sounds that differ from the ones already picked first (timbre = low / mid / high share)
+// keep the best maxHits, best first (slice 1 = the one that stands out most). Tonal rows: one per pitch first
 std::vector<int> pickHits (const std::vector<Cand>& c, bool byPitch)
 {
     std::vector<int> idx ((size_t) c.size());
@@ -242,23 +242,6 @@ std::vector<int> pickHits (const std::vector<Cand>& c, bool byPitch)
             const auto nm = noteName (c[(size_t) i].hz);
             if (nm.isEmpty() || seen.contains (nm)) continue;
             seen.add (nm); out.push_back (i);
-            if ((int) out.size() >= maxHits) break;
-        }
-    }
-    else
-    {
-        for (int i : idx)
-        {
-            const auto& a = c[(size_t) i];
-            if (a.tim[0] < 0.f) break;   // no timbre: plain order
-            bool alike = false;
-            for (int j : out)
-            {
-                const auto& b = c[(size_t) j];
-                const float d = std::abs (a.tim[0] - b.tim[0]) + std::abs (a.tim[1] - b.tim[1]) + std::abs (a.tim[2] - b.tim[2]);
-                alike |= d < 0.06f;
-            }
-            if (! alike) out.push_back (i);
             if ((int) out.size() >= maxHits) break;
         }
     }
@@ -322,6 +305,185 @@ int clapBursts (const juce::AudioBuffer<float>& b, double pos, double sr)
     }
     return peaks;
 }
+
+// ---- how a drum hit sounds, for telling sounds apart: 24 mel bands in 3 time windows (attack, body, tail), in dB under
+// the hit's loudest band (so level does not matter). Two hits of one sample are ~2-4 dB apart, different sounds 8+
+struct Print
+{
+    static constexpr int bands = 24, wins = 3, above200 = 4;   // bands 0-3 are under ~200 Hz
+    float v[wins][bands] {};
+    int valid = 0;                                              // windows before the next hit starts
+};
+class Printer
+{
+public:
+    explicit Printer (double rate) : sr (rate)
+    {
+        auto mel = [] (double f) { return 2595.0 * std::log10 (1.0 + f / 700.0); };
+        auto hz = [] (double m) { return 700.0 * (std::pow (10.0, m / 2595.0) - 1.0); };
+        // the first 4 bands cover 40-200 Hz evenly, the rest 200 Hz - 16 kHz in mel steps
+        edge[0] = 40.0; edge[1] = 75.0; edge[2] = 110.0; edge[3] = 150.0;
+        const double top = juce::jmin (16000.0, sr * 0.45);
+        for (int k = 0; k <= Print::bands - Print::above200; ++k)
+            edge[Print::above200 + k] = hz (mel (200.0) + (mel (top) - mel (200.0)) * k / (Print::bands - Print::above200));
+        for (int i = 0; i < N; ++i) win[i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) N);
+    }
+    Print make (const juce::AudioBuffer<float>& b, double pos, double next)
+    {
+        Print p;
+        static constexpr double from[] { 0.0, 0.02, 0.06, 0.14 };
+        const float* l = b.getReadPointer (0);
+        const float* r = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
+        const int len = b.getNumSamples();
+        for (int w = 0; w < Print::wins; ++w)
+        {
+            if (w > 0 && pos + (from[w] + 0.6 * (from[w + 1] - from[w])) * sr > next) break;
+            double e[Print::bands] {}; int n = 0;
+            for (int st = (int) (pos + from[w] * sr); st < (int) (pos + from[w + 1] * sr); st += N / 2)
+            {
+                if (w > 0 && n > 0 && st + N / 2 > next) break;
+                std::fill (buf.begin(), buf.end(), 0.f);
+                for (int i = 0; i < N; ++i) if (st + i >= 0 && st + i < len) buf[(size_t) i] = 0.5f * (l[st + i] + r[st + i]) * win[i];
+                fft.performFrequencyOnlyForwardTransform (buf.data(), true);
+                int k = 0;
+                for (int i = 1; i < N / 2; ++i)
+                {
+                    const double f = i * sr / N;
+                    if (f < edge[0]) continue;
+                    while (k < Print::bands && f >= edge[k + 1]) ++k;
+                    if (k >= Print::bands) break;
+                    e[k] += (double) buf[(size_t) i] * buf[(size_t) i];
+                }
+                ++n;
+            }
+            for (int k = 0; k < Print::bands; ++k) p.v[w][k] = (float) (e[k] / juce::jmax (1, n));
+            p.valid = w + 1;
+        }
+        return p;
+    }
+    // dB RMS between two prints over the bands from firstBand, each one against its own loudest band there
+    static float dist (const Print& a, const Print& b, int firstBand)
+    {
+        const int nw = juce::jmin (a.valid, b.valid);
+        float ma = 1.0e-12f, mb = 1.0e-12f;
+        for (int w = 0; w < nw; ++w) for (int k = firstBand; k < Print::bands; ++k) { ma = juce::jmax (ma, a.v[w][k]); mb = juce::jmax (mb, b.v[w][k]); }
+        float d2 = 0.f;
+        for (int w = 0; w < nw; ++w)
+            for (int k = firstBand; k < Print::bands; ++k)
+            {
+                const float d = 10.f * (std::log10 (a.v[w][k] / ma + 1.0e-4f) - std::log10 (b.v[w][k] / mb + 1.0e-4f));
+                d2 += d * d;
+            }
+        return nw > 0 ? std::sqrt (d2 / (float) (nw * (Print::bands - firstBand))) : 99.f;
+    }
+private:
+    static constexpr int N = 1024;
+    double sr;
+    double edge[Print::bands + 1] {};
+    float win[N] {};
+    juce::dsp::FFT fft { 10 };
+    std::vector<float> buf = std::vector<float> (2 * N);
+};
+
+// the real start of a note found at pos: back over the attack (1 ms steps, up to maxSecs) to where it begins to rise,
+// so the pluck is in the slice
+double attackStart (const juce::AudioBuffer<float>& b, double pos, double sr, double maxSecs)
+{
+    const int blk = juce::jmax (8, (int) (0.001 * sr)), steps = (int) (maxSecs * 1000.0);
+    const float* l = b.getReadPointer (0);
+    const float* r = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
+    // (first difference: follows the pluck, not the swing of a low note still ringing)
+    auto env = [&] (int at)
+    {
+        float e = 0.f;
+        for (int i = juce::jmax (1, at - blk); i < juce::jmin (b.getNumSamples(), at + 2 * blk); ++i) { const float d = l[i] + r[i] - l[i - 1] - r[i - 1]; e += d * d; }
+        return std::sqrt (e);
+    };
+    float pk = 0.f;
+    for (int k = 0; k < 12; ++k) pk = juce::jmax (pk, env ((int) pos + k * blk));
+    int at = (int) pos, best = at;
+    float lo = env (at);
+    for (int k = 1; k <= steps && at - blk > 0; ++k)
+    {
+        at -= blk;
+        const float e = env (at);
+        if (e < lo * 0.97f) { lo = e; best = at; }
+        else if (e > lo * 1.6f) break;          // the sound before this one
+        if (lo < 0.05f * pk) break;             // silence: far enough
+    }
+    return juce::jmax (0.0, (double) best - 0.001 * sr);
+}
+
+// ---- the lead line of a stem: per frame (~12 ms) the strongest pitch by its harmonics, how tonal the sound is, its level
+struct Lead { std::vector<int> note; std::vector<float> tonal, level; double hopSecs = 0.0; };
+Lead leadLine (const juce::AudioBuffer<float>& b, double sr)
+{
+    constexpr int order = 12, N = 1 << order, H = 512;
+    constexpr int lowNote = 53, highNote = 96, nn = highNote - lowNote + 1;   // F3 (175 Hz) .. C7
+    Lead o;
+    o.hopSecs = H / sr;
+    const int nf = juce::jmax (0, (b.getNumSamples() - N) / H);
+    o.note.assign ((size_t) nf, 0); o.tonal.assign ((size_t) nf, 0.f); o.level.assign ((size_t) nf, 0.f);
+    juce::dsp::FFT fft (order);
+    std::vector<float> buf ((size_t) (2 * N)), win ((size_t) N);
+    for (int i = 0; i < N; ++i) win[(size_t) i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) N);
+    const float* l = b.getReadPointer (0);
+    const float* r = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
+    const int k0 = (int) (160.0 * N / sr), k1 = juce::jmin (N / 2 - 4, (int) (5000.0 * N / sr));
+    std::vector<float> prev ((size_t) nn, 0.f), cur ((size_t) nn);
+    std::vector<int> back ((size_t) (nf * nn), 0);
+    for (int t = 0; t < nf; ++t)
+    {
+        std::fill (buf.begin(), buf.end(), 0.f);
+        double e = 0.0;
+        for (int i = 0; i < N; ++i) { const float m = 0.5f * (l[t * H + i] + r[t * H + i]); buf[(size_t) i] = m * win[(size_t) i]; e += (double) buf[(size_t) i] * buf[(size_t) i]; }
+        o.level[(size_t) t] = (float) std::sqrt (e / N);
+        float sal[nn] {}; float salMax = 0.f;
+        if (o.level[(size_t) t] > 1.0e-5f)
+        {
+            fft.performFrequencyOnlyForwardTransform (buf.data(), true);
+            // tonal: the share of the energy in clear narrow peaks (a note or a chord), not spread out (noise, a drum)
+            double all = 1.0e-12, pk = 0.0;
+            for (int k = k0; k < k1; ++k)
+            {
+                const double p = (double) buf[(size_t) k] * buf[(size_t) k];
+                all += p;
+                const float m = buf[(size_t) k];
+                if (m > buf[(size_t) k - 1] && m >= buf[(size_t) k + 1] && m > 4.f * juce::jmin (buf[(size_t) k - 3], buf[(size_t) k + 3]) && m > 2.5f * juce::jmax (buf[(size_t) k - 4], buf[(size_t) k + 4]))
+                    for (int q = -2; q <= 2; ++q) pk += (double) buf[(size_t) (k + q)] * buf[(size_t) (k + q)];
+            }
+            o.tonal[(size_t) t] = (float) juce::jmin (1.0, pk / all);
+            for (int n = 0; n < nn; ++n)
+            {
+                const double f0 = 440.0 * std::pow (2.0, (lowNote + n - 69) / 12.0);
+                float g = 1.f;
+                for (int h = 1; h <= 5; ++h, g *= 0.7f)
+                {
+                    const double c = f0 * h * N / sr, w = juce::jmax (1.0, c * 0.025);
+                    if (c + w >= k1) break;
+                    float m = 0.f;
+                    for (int k = (int) std::ceil (c - w); k <= (int) std::floor (c + w); ++k) m = juce::jmax (m, buf[(size_t) k]);
+                    sal[n] += g * std::sqrt (m) * (h == 1 ? 1.5f : 1.f);   // (the note itself must be there: no low ghosts)
+                }
+                salMax = juce::jmax (salMax, sal[n]);
+            }
+        }
+        // the line moves only when a new pitch is clearly stronger for a while (a path over time, not frame by frame)
+        int top = 0;
+        for (int n = 1; n < nn; ++n) if (prev[(size_t) n] > prev[(size_t) top]) top = n;
+        for (int n = 0; n < nn; ++n)
+        {
+            const float stay = prev[(size_t) n], move = prev[(size_t) top] - 2.f;
+            back[(size_t) (t * nn + n)] = stay >= move ? n : top;
+            cur[(size_t) n] = juce::jmax (stay, move) + (salMax > 0.f ? sal[n] / salMax : 0.f);
+        }
+        const float base = *std::max_element (cur.begin(), cur.end());
+        for (int n = 0; n < nn; ++n) prev[(size_t) n] = cur[(size_t) n] - base;
+    }
+    int n = nf > 0 ? (int) (std::max_element (prev.begin(), prev.end()) - prev.begin()) : 0;
+    for (int t = nf - 1; t >= 0; --t) { o.note[(size_t) t] = lowNote + n; n = back[(size_t) (t * nn + n)]; }
+    return o;
+}
 } // namespace
 
 std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source)
@@ -341,9 +503,34 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         stemFor[r] = isDrumRow (r) || r == fill || r == brk ? drumStem
                    : (r == sub || r == midb || r == bass) ? bassStem
                    : (r == vox || r == adlib) ? voxStem : musStem;
+    // the splitter's own full-range bass, and the music without it. (The Bass stem stops at 230 Hz: a mid bass cut from it
+    // has no growl and no pluck; the Music stem has the bass's upper half in it, which is not melody)
+    int lineStem = bassStem, melStem = musStem;
+    if (kit->fromStems && forced == -2 && s->hasKitStems())
+    {
+        melStem = kitOtherSrc;
+        double eOwn = 0.0, eLow = 0.0;
+        for (int c = 0; c < 2; ++c)
+        {
+            const float* a = s->kitBass.getReadPointer (c); const float* b = s->stems[2].getReadPointer (c);
+            for (int i = 0; i < s->length(); i += 3) { eOwn += (double) a[i] * a[i]; eLow += (double) b[i] * b[i]; }
+        }
+        lineStem = kitBassSrc;
+        if (eOwn < 0.2 * eLow)
+        {
+            // the splitter heard this track's bass as "other" (often a synth bass): bass and other together are the bass part
+            kit->ownBass.makeCopyOf (s->kitBass);
+            for (int c = 0; c < 2; ++c) kit->ownBass.addFrom (c, 0, s->kitOther, c, 0, s->length());
+            lineStem = kitOwnBassSrc;
+        }
+        stemFor[midb] = stemFor[bass] = lineStem;
+        stemFor[notes] = stemFor[uniq] = melStem;
+    }
     for (int r = 0; r < numRows; ++r) kit->stemOf[r] = stemFor[r];
-    auto buf = [&] (int stem) -> const juce::AudioBuffer<float>& { return stem >= 0 ? s->stems[(size_t) stem] : s->buffer; };
+    auto buf = [&] (int stem) -> const juce::AudioBuffer<float>& { return kit->bufferOf (stem); };
     const double framesPerSec = sr / hop;
+    constexpr float sameHat = 3.5f;   // hats are all close: small differences (open, closed, tight) count
+    constexpr float sameSound = 5.f, otherSound = 8.f;   // dB between two prints: under = the same sound / over = another kind of sound
     auto toPos = [&] (int frame) { return juce::jmax (0.0, frame * (double) hop - 0.001 * sr); };
 
     // ---- drums: onsets, sorted into kick / snare / hat / cymbal / perc by where the energy sits and how it rings ----
@@ -375,7 +562,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         const float share = juce::jlimit (0.f, 1.5f, e / (ref + 1.0e-12f));
         return std::sqrt (e) * (0.3f + share);
     };
-    struct DrumF { double pos; float lvl, low, body, crack, air, kickness, clapness; int row; float tim[3]; int bursts; };
+    struct DrumF { double pos; float lvl, low, body, crack, air, kickness, clapness; int row; int bursts; };
     std::vector<DrumF> feat;
     for (size_t k = 0; k < dOn.size(); ++k)
     {
@@ -407,69 +594,142 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         else if (air > 0.5f) row = decay > 0.9f ? cym : hat;
         else if (crack + air + mid > 0.4f && low < 0.25f && crack + air > 0.2f) row = snare;   // crack hits: snare or clap (below)
         const float lvl = std::sqrt (sumRange (drums.tot, t, t + 2) / (2 * hop));
-        DrumF f { pos, lvl, low, body, crack, air, kickness, clapness, row, { low, body + mid, crack + air }, bursts };
+        DrumF f { pos, lvl, low, body, crack, air, kickness, clapness, row, bursts };
         feat.push_back (f);
         drumOnsetPos.push_back (pos);
     }
-    // snare or clap, judged against this track's own crack hits: a clap has clearly less body than the track's
-    // typical crack hit and a few quick bursts (the flam); the rest stay SNARE
+    // ---- sounds, not hits: hits that sound alike make one group, and a whole group goes in ONE rank. So the same snare can
+    // never be in SNARE, CLAP and PERC at once
+    Printer printer (sr);
+    std::vector<Print> prints;
+    for (size_t i = 0; i < feat.size(); ++i)
+        prints.push_back (printer.make (dbuf, feat[i].pos, i + 1 < feat.size() ? feat[i + 1].pos : (double) s->length()));
+    struct Group { int lead; std::vector<int> members; int row = perc; float weight = 0.f, body = 0.f, low = 0.f, clappy = 0.f, crack = 0.f, air = 0.f, back = 0.f; };
+    std::vector<Group> groups;
     {
-        std::vector<float> bodies;
-        for (auto& f : feat) if (f.row == snare) bodies.push_back (f.body);
-        if (bodies.size() >= 4)
+        std::vector<int> order (feat.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = (int) i;
+        std::stable_sort (order.begin(), order.end(), [&] (int a, int b) { return feat[(size_t) a].lvl > feat[(size_t) b].lvl; });
+        for (int i : order)
         {
-            std::nth_element (bodies.begin(), bodies.begin() + (long) bodies.size() / 2, bodies.end());
-            const float medBody = bodies[bodies.size() / 2];
-            for (auto& f : feat)
-                if (f.row == snare && f.bursts >= 3 && f.body < 0.6f * medBody && f.crack > f.air) f.row = clap;
+            const bool isKick = feat[(size_t) i].row == kick;
+            const int fb = isKick ? 0 : Print::above200;
+            int best = -1; float bd2 = sameSound;
+            for (size_t g = 0; g < groups.size(); ++g)
+            {
+                if ((feat[(size_t) groups[g].lead].row == kick) != isKick) continue;
+                const float d = Printer::dist (prints[(size_t) i], prints[(size_t) groups[g].lead], fb);
+                if (d < bd2) { bd2 = d; best = (int) g; }
+            }
+            if (best < 0) { best = (int) groups.size(); groups.push_back ({ i, {} }); }
+            groups[(size_t) best].members.push_back (i);
+        }
+        for (auto& g : groups)
+        {
+            int votes[numRows] {}; const float n = (float) g.members.size();
+            for (int i : g.members)
+            {
+                const auto& f = feat[(size_t) i];
+                ++votes[f.row];
+                g.body += f.body / n; g.low += f.low / n; g.crack += f.crack / n; g.air += f.air / n;
+                g.clappy += (f.bursts >= 2 ? 1.f : 0.f) / n;
+                // the backbeat (beats 2 and 4; beat 3 in half time) is where a snare or a clap lives
+                const double b = grid.beat (f.pos), in4 = b - 4.0 * std::floor (b / 4.0), near = std::round (in4);
+                const int beat = std::abs (in4 - near) < 0.12 ? (int) near % 4 : -1;
+                g.back += (beat == 1 || beat == 2 || beat == 3 ? 1.f : 0.f) / n;
+                g.weight += f.lvl * (beat == 1 || beat == 3 ? 3.f : beat == 2 ? 2.f : 1.f);
+            }
+            g.row = (int) (std::max_element (votes, votes + numRows) - votes);
+            // a hat the splitter made dull: still all top and no body, and not on the backbeat
+            if ((g.row == snare || g.row == perc) && g.body < 0.03f && g.low < 0.05f && g.crack + g.air > 0.85f && g.air > 0.15f && g.back < 0.5f) g.row = hat;
         }
     }
-    // the basics always get something: an empty kick / snare / clap / hat row takes the hits that sound most like one
-    for (int want : { (int) kick, (int) snare, (int) clap, (int) hat })
+    auto apart = [&] (const Group& a, const Group& b) { return Printer::dist (prints[(size_t) a.lead], prints[(size_t) b.lead], Print::above200); };
+    {
+        // SNARE and CLAP each get an anchor: the track's main sound of that kind. Every other crack sound joins the anchor it
+        // is close to; one that is like neither is PERC
+        auto clapLike = [] (const Group& g) { return (g.crack + 0.3f * g.air) * (1.f - juce::jmin (1.f, 4.f * g.body)) * (1.f - g.low) * (0.4f + g.clappy); };
+        int aS = -1, aC = -1;
+        auto crackGroup = [] (const Group& g) { return g.row == snare || g.row == perc; };
+        float best = 0.f;
+        for (size_t i = 0; i < groups.size(); ++i)
+            if (const auto& g = groups[i]; crackGroup (g))   // loud, often, on the backbeat, with some crack
+                if (const float sc = g.weight * (g.row == snare ? 1.f : 0.5f) * juce::jmin (1.f, 3.f * (g.crack + g.air)) * (0.3f + g.back); sc > best) { best = sc; aS = (int) i; }
+        if (aS >= 0 && groups[(size_t) aS].body < 0.06f && groups[(size_t) aS].clappy > 0.6f)
+        {
+            // the backbeat itself is a clap: it goes in CLAP, SNARE gets the main other crack sound (with the most body)
+            aC = aS; aS = -1; best = 0.f;
+            for (size_t i = 0; i < groups.size(); ++i)
+                if (const auto& g = groups[i]; (int) i != aC && crackGroup (g) && apart (g, groups[(size_t) aC]) > otherSound)
+                    if (const float sc = g.weight * (0.05f + g.body) * (g.crack + g.air); sc > best) { best = sc; aS = (int) i; }
+        }
+        else if (aS >= 0)
+        {
+            best = 0.f;
+            for (size_t i = 0; i < groups.size(); ++i)
+                if (const auto& g = groups[i]; (int) i != aS && crackGroup (g) && apart (g, groups[(size_t) aS]) > otherSound)
+                    if (const float sc = std::sqrt (g.weight) * clapLike (g); sc > best) { best = sc; aC = (int) i; }
+        }
+        for (size_t i = 0; i < groups.size(); ++i)
+        {
+            auto& g = groups[i];
+            if (! crackGroup (g)) continue;
+            const float dS = aS >= 0 ? apart (g, groups[(size_t) aS]) : 99.f, dC = aC >= 0 ? apart (g, groups[(size_t) aC]) : 99.f;
+            g.row = (int) i == aS ? (int) snare : (int) i == aC ? (int) clap : juce::jmin (dS, dC) > otherSound ? (int) perc : dS <= dC ? (int) snare : (int) clap;
+        }
+    }
+    // an empty KICK or HAT rank takes the sound most like one (a whole group)
+    for (int want : { (int) kick, (int) hat })
     {
         bool any = false;
-        for (auto& f : feat) any |= f.row == want;
+        for (auto& g : groups) any |= g.row == want;
         if (any || feat.size() < 4) continue;
-        std::vector<size_t> order (feat.size());
-        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
-        auto score = [&] (const DrumF& f)
+        int bi = -1; float best = 0.02f;
+        for (size_t i = 0; i < groups.size(); ++i)
         {
-            return want == kick ? f.kickness + 0.1f * f.low : want == hat ? f.air : want == clap ? f.clapness : f.body * (f.crack + f.air);
-        };
-        std::stable_sort (order.begin(), order.end(), [&] (size_t a, size_t b) { return score (feat[a]) > score (feat[b]); });
-        int moved = 0;
-        for (size_t i = 0; i < order.size() && moved < maxHits; ++i)
-        {
-            auto& f = feat[order[i]];
-            if (score (f) <= 0.f) break;
-            if (f.row != perc && f.row != cym) continue;   // only from the catch-all rows: a sound is in one row only
-            f.row = want; ++moved;
-            if (moved >= (int) order.size() / 6 + 1) break;
+            const auto& g = groups[i];
+            if (g.row != perc && g.row != cym) continue;
+            float sc = 0.f;
+            for (int m : g.members) sc += (want == kick ? feat[(size_t) m].kickness + 0.1f * feat[(size_t) m].low : feat[(size_t) m].air) / (float) g.members.size();
+            if (sc > best) { best = sc; bi = (int) i; }
         }
+        if (bi >= 0) groups[(size_t) bi].row = want;
     }
-    for (auto& f : feat)
-    {
-        Cand c { f.pos, presence (f.row, f.pos, 0.06), f.row, 0.f };
-        for (int q = 0; q < 3; ++q) c.tim[q] = f.tim[q];
-        cand[f.row].push_back (c);
-    }
+    for (auto& g : groups)
+        for (int i : g.members) { auto& f = feat[(size_t) i]; f.row = g.row; cand[g.row].push_back ({ f.pos, presence (g.row, f.pos, 0.06), g.row, 0.f, i }); }
     auto nextDrumAfter = [&] (double p)
     {
         auto it = std::upper_bound (drumOnsetPos.begin(), drumOnsetPos.end(), p + 1.0);
         return it == drumOnsetPos.end() ? (double) s->length() : *it;
     };
-    for (int r = 0; r < numRows; ++r)
+    // the slices: best first, and only sounds that differ from the ones picked before. A rank with few different sounds is
+    // short; it is not filled up with copies. Snares, claps and percs must also differ from each other
+    std::vector<int> printOf[numRows];
+    for (int r : { (int) kick, (int) snare, (int) clap, (int) hat, (int) cym, (int) perc })
     {
-        if (! isDrumRow (r)) continue;
-        for (int i : pickHits (cand[r], false))
+        auto& c = cand[r];
+        std::vector<int> order (c.size());
+        for (size_t i = 0; i < order.size(); ++i) order[i] = (int) i;
+        std::stable_sort (order.begin(), order.end(), [&] (int a, int b) { return c[(size_t) a].level > c[(size_t) b].level; });
+        const int fb = r == kick ? 0 : Print::above200;
+        for (int i : order)
         {
-            const auto& c = cand[r][(size_t) i];
+            if ((int) kit->rows[r].size() >= maxHits) break;
+            const auto& x = c[(size_t) i];
+            const auto& pr = prints[(size_t) x.print];
+            if (! kit->rows[r].empty() && (x.level < 0.12f * kit->rows[r].front().level || pr.valid < 2)) continue;   // too quiet, or cut off at once
+            bool ok = true;
+            for (int j : printOf[r]) ok = ok && Printer::dist (pr, prints[(size_t) j], fb) > (r == hat || r == cym ? sameHat : sameSound);
+            for (int o : { (int) snare, (int) clap, (int) perc, (int) hat, (int) cym })
+                if (o != r && r != kick) for (int j : printOf[o]) ok = ok && Printer::dist (pr, prints[(size_t) j], Print::above200) > (r == hat || r == cym ? sameSound : otherSound - 1.f);
+            if (! ok) continue;
             Hit h;
-            h.start = c.start;
-            h.len = juce::jmax (0.03 * sr, juce::jmin (maxLenOf (r) * sr, nextDrumAfter (c.start) - c.start));
-            h.level = c.level;
+            h.start = x.start;
+            h.len = juce::jmax (0.03 * sr, juce::jmin (maxLenOf (r) * sr, nextDrumAfter (x.start) - x.start));
+            h.level = x.level;
             h.name = juce::String (r == cym ? "CYM" : rowNames[r]) + " " + juce::String ((int) kit->rows[r].size() + 1);
             kit->rows[r].push_back (h);
+            printOf[r].push_back (x.print);
         }
     }
     // hit positions already used by a row (a sound goes in one row only)
@@ -539,7 +799,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
     {
         // every bass note is weighed by where its energy sits: mostly under 80 Hz -> SUB, mostly 80-300 -> MID BASS,
         // the notes left over -> BASSLINE (so the three rows don't play the same slices)
-        const int stem = bassStem;
+        const int stem = lineStem;
         const auto fr = bandFrames (buf (stem), sr);
         const auto& curve = kit->fromStems ? fr.tot : fr.lo;
         const auto on = onsetFrames (curve, (int) (0.09 * framesPerSec), 0.06f);
@@ -549,7 +809,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         std::vector<BassN> notesFound;
         for (int t : on)
         {
-            const double p = toPos (t);
+            const double p = kit->fromStems ? attackStart (buf (stem), toPos (t), sr, 0.03) : toPos (t);
             if (! kit->fromStems && drumNear (p, 0.03)) continue;   // in the mix, a low hit right on a drum is the drum
             const float hz = detectPitch (buf (stem), p, sr, 30.f, 300.f);
             if (hz <= 0.f) continue;
@@ -586,54 +846,100 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         addHits (bass, rest.size() >= 4 ? rest : bassC, true, 1.5f, 0.05f, "");
     }
     {
-        // melody: pitched notes above the bass (in the mix, not the ones sitting right on a drum hit)
-        const int stem = musStem;
-        const auto fr = bandFrames (buf (stem), sr);
-        const auto on = onsetFrames (fr.tot, (int) (0.1 * framesPerSec), 0.06f);
-        std::vector<Cand> c;
-        for (int t : on)
+        // melody: the lead line of the music (chords count: their strongest note leads), cut where the line moves to a new
+        // pitch or the note is struck again
+        const int stem = melStem;
+        const auto& mb = buf (stem);
+        const auto lead = leadLine (mb, sr);
+        const int nf = (int) lead.note.size();
+        const double fps = 1.0 / juce::jmax (1.0e-6, lead.hopSecs);
+        float loud = 0.f;
+        if (nf > 0) { auto v = lead.level; std::nth_element (v.begin(), v.begin() + (long) (nf * 9 / 10), v.end()); loud = v[(size_t) (nf * 9 / 10)]; }
+        auto sounding = [&] (int t) { return lead.level[(size_t) t] > 0.12f * loud && lead.tonal[(size_t) t] > 0.3f; };
+        const double mid = 2048.0;   // a frame's time is its middle
+        std::vector<int> struck;
+        { const auto fr = bandFrames (mb, sr); for (int t : onsetFrames (fr.tot, (int) (0.09 * framesPerSec), 0.06f)) struck.push_back ((int) ((t * (double) hop - mid) / 512.0)); }
+        struct MelN { double start, end; int note; float level, tonal; };
+        std::vector<MelN> mel;
+        size_t sk = 0;
+        for (int t = 0; t < nf;)
         {
-            const double p = toPos (t);
-            // in the mix: not a sound that is already a drum slice
-            if (! kit->fromStems && usedNear ({ (int) kick, (int) snare, (int) clap, (int) hat, (int) cym, (int) perc }, p, 0.02)) continue;
-            const float hz = detectPitch (buf (stem), p, sr, 120.f, 1500.f);
-            if (hz <= 0.f) continue;
-            c.push_back ({ p, presence (notes, p, 0.15), notes, hz });
+            if (! sounding (t)) { ++t; continue; }
+            int e = t + 1, gap = 0; double ton = lead.tonal[(size_t) t], lv = lead.level[(size_t) t];
+            while (sk < struck.size() && struck[sk] <= t + 5) ++sk;
+            while (e < nf && lead.note[(size_t) e] == lead.note[(size_t) t] && ! (sk < struck.size() && e >= struck[sk]))
+            {
+                gap = sounding (e) ? 0 : gap + 1;
+                if (gap > 4) break;
+                ton += lead.tonal[(size_t) e]; lv += lead.level[(size_t) e]; ++e;
+            }
+            const int n = e - t;
+            if (n >= (int) (0.07 * fps))
+                mel.push_back ({ t * 512.0 + mid, e * 512.0 + mid, lead.note[(size_t) t], (float) (lv / n), (float) (ton / n) });
+            t = e;
         }
-        addHits (notes, c, true, 2.f, 0.05f, "");
-        // the melody as a PHRASE: the 4 bars with the most notes, cut from note to note, in time order, so the
-        // slices join up (pads 1, 2, 3 ... or one NEXT pad hit again and again play the melody back)
+        // a bit under ~1/16 that runs straight on into the next note is a slide or a passing ghost: the note before keeps it
+        {
+            const double tiny = 0.8 * grid.spbAt (0.5 * s->length()) / 4.0;
+            std::vector<MelN> joined;
+            for (auto& m : mel)
+            {
+                if (! joined.empty() && m.end - m.start < tiny && m.start - joined.back().end < 0.03 * sr) joined.back().end = m.end;
+                else joined.push_back (m);
+            }
+            mel = std::move (joined);
+        }
+        std::vector<Cand> c;
+        for (auto& m : mel)
+        {
+            if (! kit->fromStems && usedNear ({ (int) kick, (int) snare, (int) clap, (int) hat, (int) cym, (int) perc }, m.start, 0.02)) continue;
+            m.start = attackStart (mb, m.start, sr, 0.04);
+            c.push_back ({ m.start, m.level * m.tonal, notes, (float) (440.0 * std::pow (2.0, (m.note - 69) / 12.0)) });
+        }
+        // the melody as a PHRASE: the 4 bars that are most a tune (clear, present notes that move over several pitches), cut
+        // from note to note, in time order, so the slices join up (pads 1, 2, 3 ... play the melody back)
         std::sort (c.begin(), c.end(), [] (const Cand& x, const Cand& y) { return x.start < y.start; });
         const double fb = std::ceil (grid.beat (0.0) / 4.0) * 4.0, lb = std::floor (grid.beat ((double) s->length()));
-        double bestB = fb; int bestN = 0;
-        for (double b = fb; b + 16.0 <= lb; b += 4.0)
+        double bestB = fb; float bestS = 0.f;
+        auto tune = [&] (double b)
         {
             const double p0 = grid.pos (b), p1 = grid.pos (b + 16.0);
-            int nOn = 0;
-            for (auto& cc : c) if (cc.start >= p0 && cc.start < p1) ++nOn;
-            if (nOn > bestN) { bestN = nOn; bestB = b; }
-        }
-        if (bestN >= 3)
+            float sum = 0.f; int n = 0, moves = 0; float lastHz = 0.f; std::vector<float> pit;
+            for (auto& cc : c)
+            {
+                if (cc.start < p0) continue;
+                if (cc.start >= p1 || n >= maxHits) break;
+                sum += cc.level; ++n;
+                if (const float jump = lastHz > 0.f ? std::abs (std::log2 (cc.hz / lastHz)) : 0.f; jump > 0.04f && jump < 0.8f) ++moves;   // steps and small leaps make a tune
+                lastHz = cc.hz;
+                bool seen = false; for (float q : pit) seen |= std::abs (std::log2 (cc.hz / q)) < 0.04f;
+                if (! seen) pit.push_back (cc.hz);
+            }
+            if (n < 3) return 0.f;
+            return sum / (float) n * std::sqrt ((float) n) * (0.3f + juce::jmin (5.f, (float) pit.size())) * (0.5f + (float) moves / (float) n);
+        };
+        for (double b = fb; b + 16.0 <= lb; b += 4.0) if (const float sc = tune (b); sc > bestS) { bestS = sc; bestB = b; }
+        if (bestS > 0.f)
         {
-            const double p0 = grid.pos (bestB), p1 = grid.pos (bestB + 16.0);
+            const double p1 = grid.pos (bestB + 16.0);
             std::vector<const Cand*> in;
-            for (auto& cc : c) if (cc.start >= p0 && cc.start < p1) in.push_back (&cc);
+            for (auto& cc : c) if (cc.start >= grid.pos (bestB) && cc.start < p1) in.push_back (&cc);
+            const double cutEnd = (int) in.size() > maxHits ? in[(size_t) maxHits]->start : p1;
             if ((int) in.size() > maxHits) in.resize ((size_t) maxHits);   // the phrase from its start, 16 notes at most
-            std::vector<Hit> phrase;
             for (size_t k = 0; k < in.size(); ++k)
             {
                 Hit h;
                 h.start = in[k]->start;
                 const double barEnd = grid.pos (grid.beat (in[k]->start) + 4.0);   // a slice is one bar at most
-                const double end = juce::jmin (barEnd, k + 1 < in.size() ? in[k + 1]->start : juce::jmin (p1, in[k]->start + 2.0 * sr));
+                const double end = juce::jmin (barEnd, k + 1 < in.size() ? in[k + 1]->start : juce::jmin (cutEnd, in[k]->start + 2.0 * sr));
                 h.len = juce::jmax (0.05 * sr, end - h.start);
                 h.level = in[k]->level;
                 h.hz = in[k]->hz;
                 h.name = "PHR " + juce::String ((int) k + 1) + " " + noteName (h.hz);
-                phrase.push_back (h);
+                kit->rows[notes].push_back (h);
             }
-            kit->rows[notes] = std::move (phrase);
         }
+        else addHits (notes, c, true, 2.f, 0.05f, "");
     }
 
     // ---- vocals: long phrases (VOX) and short shouts / one-word ad-libs (ADLIB), by how long each one sounds ----
@@ -663,7 +969,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 
     // ---- unique: the sounds in the music that are least like the rest (a riser, a stab, a sweep, a one-off FX) ----
     {
-        const auto fr = bandFrames (buf (musStem), sr);
+        const auto fr = bandFrames (buf (melStem), sr);
         const auto on = onsetFrames (fr.tot, (int) (0.2 * framesPerSec), 0.05f);
         struct F { double pos; float f[5]; float lvl; };
         std::vector<F> fs;
@@ -712,7 +1018,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         for (double bar = bestBar; bar + 16.0 <= lastBeat; bar += 16.0)
             if (const int n = onsetsIn (bar, bar + 16.0); n > best) { best = n; bestBar = bar; }
     }
-    auto place = [&] (int row, double pos, float level, float hz)
+    auto place = [&] (int row, double pos, float level, float hz, int print)
     {
         if (kit->rows[row].empty()) return;
         const double b = grid.beat (pos) - bestBar;
@@ -724,15 +1030,16 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
         {
             const auto& h = kit->rows[row][(size_t) k];
             if (std::abs (h.start - pos) < 1.0) { bi = k; break; }
-            const float d = hz > 0.f && h.hz > 0.f ? std::abs (std::log2 (hz / h.hz)) * 10.f : std::abs (h.level - level) / juce::jmax (0.001f, level);
+            const float d = print >= 0 && k < (int) printOf[row].size() ? Printer::dist (prints[(size_t) print], prints[(size_t) printOf[row][(size_t) k]], row == kick ? 0 : Print::above200)
+                          : hz > 0.f && h.hz > 0.f ? std::abs (std::log2 (hz / h.hz)) * 10.f : std::abs (h.level - level) / juce::jmax (0.001f, level);
             if (d < bd) { bd = d; bi = k; }
         }
         kit->groove[row][st] = (int8_t) (bi + 1);
     };
     for (int r = 0; r < numRows; ++r)
-        if (isDrumRow (r)) for (auto& c : cand[r]) place (r, c.start, c.level, 0.f);
+        if (isDrumRow (r)) for (auto& c : cand[r]) place (r, c.start, c.level, 0.f, c.print);
     for (int r : { (int) bass, (int) sub, (int) midb, (int) notes, (int) vox, (int) adlib })
-        for (auto& h : kit->rows[r]) place (r, h.start, h.level, h.hz);
+        for (auto& h : kit->rows[r]) place (r, h.start, h.level, h.hz, -1);
     for (int k = 0; k < (int) kit->rows[fill].size(); ++k)   // a fill at the end of the 4-bar groove if one is there
     {
         const double b = grid.beat (kit->rows[fill][(size_t) k].start) - bestBar;
@@ -825,7 +1132,8 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             const float vg = vl > 0 ? std::pow ((float) vl / (float) defVel, 1.4f) : 1.f;
             const int pl = (code >> 16) & 7;   // pad SLICE LEN (0 = full)
             const double force = pl > 0 && pl < numPadLens ? padLenBeats[pl] * 4.0 * spStep : 0.0;
-            if (h >= 0 && h < (int) hits.size()) trigger (hits[(size_t) h], speed, adv, vg, sus, spStep, (double) len, outRate, rv, force);
+            // (a note made when the rank had more slices plays one that is there, not silence)
+            if (h >= 0 && ! hits.empty()) trigger (hits[(size_t) h % hits.size()], speed, adv, vg, sus, spStep, (double) len, outRate, rv, force);
         }
         float l = 0.f, r = 0.f;
         for (auto& vc : v)
@@ -1344,7 +1652,8 @@ int KitPlayer::padTarget (int pad, int& row) const
         const int nh = kit != nullptr ? (int) kit->rows[row].size() : 0;
         return nh > 0 ? ((padNext[pad].load() % nh) + nh) % nh : 0;
     }
-    return h >= 0 ? h : rs[row].sel.load();
+    const int nh = kit != nullptr ? (int) kit->rows[row].size() : 0;
+    return h >= 0 ? (nh > 0 ? h % nh : h) : rs[row].sel.load();
 }
 
 void KitPlayer::padDown (int pad, int velocity, int at)

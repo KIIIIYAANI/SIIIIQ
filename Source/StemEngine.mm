@@ -138,11 +138,12 @@ bool StemEngine::separate (SampleData& target, std::function<double()> playhead,
 
     // Accumulators. Native rate: write straight into the target stems (0 = vocals, 1 = drums, 2 = bass+other).
     juce::AudioBuffer<float> acc;
-    juce::AudioBuffer<float>* outBuf[3];
-    if (native) { outBuf[0] = &target.stems[0]; outBuf[1] = &target.stems[1]; outBuf[2] = &target.stems[2]; }
+    // 3 = the model's bass alone, full range (for the KIT); bass + other minus it = the rest (kitOther)
+    juce::AudioBuffer<float>* outBuf[4];
+    if (native) { outBuf[0] = &target.stems[0]; outBuf[1] = &target.stems[1]; outBuf[2] = &target.stems[2]; outBuf[3] = &target.kitBass; }
     else
     {
-        acc.setSize (6, len); acc.clear();
+        acc.setSize (8, len); acc.clear();
     }
     auto accPtr = [&] (int which, int ch) -> float*
     {
@@ -195,7 +196,7 @@ bool StemEngine::separate (SampleData& target, std::function<double()> playhead,
                 if (i >= 0 && i < segLen (k)) sw += segWeight (i);
             }
             const float inv = sw > 0.f ? 1.f / sw : 0.f;
-            for (int w = 0; w < 3; ++w)
+            for (int w = 0; w < 4; ++w)
                 for (int c = 0; c < 2; ++c) accPtr (w, c)[n] *= inv;
         }
         // bass+other -> Bass (<230 Hz) and Music (>230 Hz); warm the crossover on the finished audio just before
@@ -208,7 +209,9 @@ bool StemEngine::separate (SampleData& target, std::function<double()> playhead,
         {
             float* rest = target.stems[2].getWritePointer (c);
             float* music = target.stems[3].getWritePointer (c);
-            for (int n = a; n < b; ++n) { float lo, hi; xo.processSample (c, rest[n], lo, hi); rest[n] = lo; music[n] = hi; }
+            const float* kb = target.kitBass.getReadPointer (c);
+            float* ko = target.kitOther.getWritePointer (c);
+            for (int n = a; n < b; ++n) { float lo, hi; ko[n] = rest[n] - kb[n]; xo.processSample (c, rest[n], lo, hi); rest[n] = lo; music[n] = hi; }
         }
         target.updateStemPeaks (a, b);
     };
@@ -326,6 +329,7 @@ bool StemEngine::separate (SampleData& target, std::function<double()> playhead,
                         for (int n = 0; n < kFFT; ++n) o[n] += I.fftBuf[(size_t) n] * sc * I.window[(size_t) n];
                     }
                     float* dst = accPtr (dest, c);
+                    float* dstB = s == 1 ? accPtr (3, c) : nullptr;
                     for (int i = 0; i < cl; ++i)
                     {
                         const int si = trim + i;                       // index inside the model segment
@@ -334,6 +338,7 @@ bool StemEngine::separate (SampleData& target, std::function<double()> playhead,
                         const float freqPart = e2 > 1.0e-11f ? ola[(size_t) ci] / e2 : 0.f;
                         const float y = (freqPart + T.at ({ 0, s, c, si })) * gStd + gMean;
                         dst[off + i] += segWeight (i) * y;
+                        if (dstB != nullptr) dstB[off + i] += segWeight (i) * y;
                     }
                 }
             }
@@ -359,14 +364,14 @@ bool StemEngine::separate (SampleData& target, std::function<double()> playhead,
                 if (i >= 0 && i < segLen (k)) sw += segWeight (i);
             }
             const float inv = sw > 0.f ? 1.f / sw : 0.f;
-            for (int ch = 0; ch < 6; ++ch) acc.getWritePointer (ch)[n] *= inv;
+            for (int ch = 0; ch < 8; ++ch) acc.getWritePointer (ch)[n] *= inv;
         }
-        for (int w = 0; w < 3; ++w)
+        for (int w = 0; w < 4; ++w)
             for (int c = 0; c < 2; ++c)
             {
                 juce::LagrangeInterpolator li;
                 const int outN = juce::jmin (srcLen, (int) (len * ratio) - 4);
-                if (outN > 0) li.process (1.0 / ratio, acc.getReadPointer (w * 2 + c), target.stems[(size_t) w].getWritePointer (c), outN);
+                if (outN > 0) li.process (1.0 / ratio, acc.getReadPointer (w * 2 + c), (w < 3 ? target.stems[(size_t) w] : target.kitBass).getWritePointer (c), outN);
             }
         juce::dsp::LinkwitzRileyFilter<float> x2;
         x2.prepare ({ target.sampleRate, 512, 2 });
@@ -375,7 +380,9 @@ bool StemEngine::separate (SampleData& target, std::function<double()> playhead,
         {
             float* rest = target.stems[2].getWritePointer (c);
             float* music = target.stems[3].getWritePointer (c);
-            for (int n = 0; n < srcLen; ++n) { float lo, hi; x2.processSample (c, rest[n], lo, hi); rest[n] = lo; music[n] = hi; }
+            const float* kb = target.kitBass.getReadPointer (c);
+            float* ko = target.kitOther.getWritePointer (c);
+            for (int n = 0; n < srcLen; ++n) { float lo, hi; ko[n] = rest[n] - kb[n]; x2.processSample (c, rest[n], lo, hi); rest[n] = lo; music[n] = hi; }
         }
         target.updateStemPeaks (0, srcLen);
         for (int i = 0; i < target.stemReadyBlocks; ++i) target.stemReady[(size_t) i].store (1, std::memory_order_release);

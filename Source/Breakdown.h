@@ -19,8 +19,8 @@ inline const char* rowNames[] { "SUB BASS", "KICK", "MID BASS", "BASSLINE", "SNA
 struct RowBand { float hp, lp; };
 inline const RowBand rowBand[numRows] { { 0.f, 80.f },      // SUB BASS: the prominent stuff under 80 Hz
                                          { 30.f, 8000.f },   // KICK: low end + punch + beater click
-                                         { 85.f, 1000.f },   // MID BASS: body 90-200 Hz over the sub, its harmonics (200-800 Hz+) give it its character
-                                         { 30.f, 2000.f },   // BASSLINE: the whole bass part (its pluck and growl reach up to ~2 kHz)
+                                         { 60.f, 4000.f },   // MID BASS: body over the sub, its growl (200 Hz - 1 kHz+) and the pluck on top
+                                         { 30.f, 6000.f },   // BASSLINE: the whole bass part, pluck and growl too
                                          { 150.f, 0.f },     // SNARE: body + crack
                                          { 400.f, 0.f },     // CLAP: no body, all crack
                                          { 200.f, 8000.f },  // PERC
@@ -99,6 +99,7 @@ struct Hit
     RowBand ownBand() const { if (bandC <= 0.f) return { -1.f, -1.f }; const float k = std::pow (2.f, juce::jmax (0.05f, bandW)); return { juce::jmax (10.f, bandC / k), juce::jmin (20000.f, bandC * k) }; }
 };
 
+constexpr int kitBassSrc = 100, kitOtherSrc = 101, kitOwnBassSrc = 102;   // stemOf: the splitter's full-range bass / the rest without the bass
 struct KitData
 {
     std::shared_ptr<SampleData> src;            // keeps the audio (and stems) alive
@@ -108,9 +109,14 @@ struct KitData
     int8_t groove[numRows][grooveSteps] {};     // hit index + 1 per step, 0 = rest
     const juce::AudioBuffer<float>& bufferFor (int row) const
     {
-        const int s = stemOf[row];
-        return (s >= 0 && fromStems) ? src->stems[(size_t) s] : src->buffer;
+        return bufferOf (stemOf[row]);
     }
+    const juce::AudioBuffer<float>& bufferOf (int s) const
+    {
+        if (! fromStems || s < 0) return src->buffer;
+        return s == kitBassSrc ? src->kitBass : s == kitOtherSrc ? src->kitOther : s == kitOwnBassSrc ? ownBass : src->stems[(size_t) s];
+    }
+    juce::AudioBuffer<float> ownBass;           // bass + other, only when the splitter put the bass in "other"
 };
 
 // Slow: run on a background thread. grid = the deck's beat grid for s.

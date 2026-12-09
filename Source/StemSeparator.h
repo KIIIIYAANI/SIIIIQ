@@ -40,6 +40,7 @@ public:
 
     void request (int deck, std::shared_ptr<SampleData> sample);
     std::function<double (int deck)> playheadOf;   // deck position in source samples; steers progressive separation
+    static void restoreKitOther (SampleData&);   // kitOther from the saved Bass / Music stems and the full-range bass
     static bool nativeAvailable() { return StemEngine::available(); }
     int getState (int deck) const { return state[deck].load(); }
     float getProgress (int deck) const { return progress[deck].load(); }

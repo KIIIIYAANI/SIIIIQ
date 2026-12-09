@@ -405,6 +405,7 @@ void SampleData::prepareProgressiveStems()
 {
     const int len = length();
     for (auto& st : stems) { st.setSize (2, len); st.clear(); }
+    for (auto* st : { &kitBass, &kitOther }) { st->setSize (2, len); st->clear(); }
     stemReadyBlocks = (len + stemBlock - 1) / stemBlock;
     stemReady.reset (new std::atomic<uint8_t>[(size_t) juce::jmax (1, stemReadyBlocks)]);
     for (int i = 0; i < stemReadyBlocks; ++i) stemReady[(size_t) i].store (0);

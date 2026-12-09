@@ -1,4 +1,5 @@
 // Headless test: load a track, separate stems, play through the engine, check stem muting, snapshot the UI.
+#include "../Source/StemSeparator.h"
 #include "../Source/Interp.h"
 #include <typeinfo>
 #include "../Source/PluginProcessor.h"
@@ -411,6 +412,70 @@ int main (int argc, char** argv)
         }
         return ok ? 0 : 1;
     }
+    if (argc >= 5 && juce::String (argv[1]) == "kitlab")
+    {
+        // kitlab <audio> <stem cache dir> <out dir>: split (kept in the cache dir), cut the kit, write every slice as a
+        // WAV (as the rank plays it, BANDS on) and slices.csv. For judging the slice picker on real tracks
+        juce::ScopedJuceInitialiser_GUI gui;
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        auto readTo = [&] (const juce::File& f, juce::AudioBuffer<float>& b, double& rate)
+        {
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (f));
+            if (r == nullptr) return false;
+            rate = r->sampleRate;
+            b.setSize (2, (int) r->lengthInSamples);
+            return r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+        };
+        auto writeFrom = [] (const juce::File& f, const juce::AudioBuffer<float>& b, double rate)
+        {
+            f.deleteFile();
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::FileOutputStream> os (f.createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (os.get(), rate, 2, 32, {}, 0));
+            os.release();
+            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+        };
+        auto sd = std::make_shared<SampleData>();
+        sd->file = juce::File (juce::String::fromUTF8 (argv[2]));
+        if (! readTo (sd->file, sd->buffer, sd->sampleRate)) { std::cout << "can't read\n"; return 1; }
+        const juce::File cache (juce::String::fromUTF8 (argv[3])), out (juce::String::fromUTF8 (argv[4]));
+        cache.createDirectory(); out.deleteRecursively(); out.createDirectory();
+        sd->computePeaks();
+        const char* names[] { "vocals.wav", "drums.wav", "bass.wav", "music.wav", "kitbass.wav", "kitother.wav" };
+        juce::AudioBuffer<float>* bufs[] { &sd->stems[0], &sd->stems[1], &sd->stems[2], &sd->stems[3], &sd->kitBass, &sd->kitOther };
+        bool have = true; double dummy = 0.0;
+        for (int i = 0; i < 6 && have; ++i) have = readTo (cache.getChildFile (names[i]), *bufs[i], dummy);
+        if (have) sd->hasStems = true;
+        else
+        {
+            sd->prepareProgressiveStems();
+            StemEngine eng; juce::String err;
+            if (! eng.separate (*sd, [] { return 0.0; }, [] { return false; }, [] (float) {}, err)) { std::cout << "FAIL " << err << "\n"; return 1; }
+            for (int i = 0; i < 6; ++i) writeFrom (cache.getChildFile (names[i]), *bufs[i], sd->sampleRate);
+        }
+        sd->detectBeats();
+        Deck::Grid g; g.s = sd.get(); g.anchor = sd->detectedAnchor; g.spb = sd->sampleRate * 60.0 / juce::jmax (1.0, sd->detectedBpm);
+        g.map = sd->beatMap.size() >= 2; if (g.map) g.off = std::round (sd->posToBeat (g.anchor));
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        auto kit = bd::analyse (sd, g, -1);
+        std::cout << sd->file.getFileNameWithoutExtension() << "  " << sd->detectedBpm << " BPM  analysis "
+                  << (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0 << " s\n";
+        juce::String csv ("row,idx,name,start,len,beat,hz,level,file\n");
+        for (int r = 0; r < bd::numRows; ++r)
+            for (int h = 0; h < (int) kit->rows[r].size(); ++h)
+            {
+                const auto& x = kit->rows[r][(size_t) h];
+                juce::AudioBuffer<float> b;
+                if (! bd::renderSlice (*kit, r, h, true, b)) continue;
+                const auto fn = bd::rowTitle (r).replaceCharacter (' ', '_') + "_" + juce::String (h + 1).paddedLeft ('0', 2) + ".wav";
+                writeFrom (out.getChildFile (fn), b, sd->sampleRate);
+                csv << bd::rowTitle (r) << "," << h + 1 << "," << x.name << "," << x.start / sd->sampleRate << "," << x.len / sd->sampleRate << ","
+                    << g.beat (x.start) << "," << x.hz << "," << x.level << "," << fn << "\n";
+            }
+        out.getChildFile ("slices.csv").replaceWithText (csv);
+        return 0;
+    }
+
     if (argc < 3) { std::cout << "usage: MeltdeckTest <audio file> <snapshot.png> [noStems]\n"; return 1; }
     const juce::File file (juce::String::fromUTF8 (argv[1]));
     const juce::File png (juce::String::fromUTF8 (argv[2]));
@@ -1498,12 +1563,41 @@ int main (int argc, char** argv)
                     }
             check (k != nullptr && shared == 0, "no two rows share a slice (" + juce::String (shared) + " shared)");
             check (k != nullptr && ! k->rows[bd::clap].empty(), "there is a CLAP row with hits");
+            if (k != nullptr && ! k->rows[bd::snare].empty())
+            {
+                // an older pattern can ask for a slice the rank no longer has: it plays one that is there, not silence
+                const int n = (int) k->rows[bd::snare].size(), p3 = bd::numPats - 1;
+                std::vector<int> was;
+                for (int st = 0; st < bd::maxSteps; ++st) { was.push_back (kit.pat[p3][bd::snare][st].load()); kit.pat[p3][bd::snare][st].store (0); }
+                kit.pat[p3][bd::snare][0].store ((int8_t) (n + 1));
+                juce::AudioBuffer<float> x;
+                kit.renderOffline (1 << bd::snare, p3, 120.0, 48000.0, x);
+                for (int st = 0; st < bd::maxSteps; ++st) kit.pat[p3][bd::snare][st].store ((int8_t) was[(size_t) st]);
+                check (x.getNumSamples() > 0 && x.getMagnitude (0, x.getNumSamples()) > 1.0e-3f, "a note with a slice number past the rank's end still plays");
+            }
             // slices are ordered best first: slice 1 stands out at least as much as the last one
             bool ordered = true;
             if (k != nullptr)
                 for (int r = 0; r < bd::numRows; ++r)
                     if (bd::isDrumRow (r) && k->rows[r].size() > 2) ordered &= k->rows[r].front().level >= k->rows[r].back().level;
             check (ordered, "each drum row's slice 1 is its most present");
+        }
+        {
+            // a saved split: "music without the bass" is worked out from the Bass and Music stems and the full-range bass
+            SampleData q; q.sampleRate = 48000.0; const int n = 48000;
+            q.buffer.setSize (2, n); q.kitBass.setSize (2, n); q.stems[2].setSize (2, n); q.stems[3].setSize (2, n);
+            juce::dsp::LinkwitzRileyFilter<float> xo; xo.prepare ({ 48000.0, 512, 2 }); xo.setCutoffFrequency (Params::stemCrossoverHz);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < n; ++i)
+                {
+                    const float t2 = juce::MathConstants<float>::twoPi * (float) i / 48000.f;
+                    const float b = 0.4f * std::sin (t2 * 70.f) + 0.2f * std::sin (t2 * 700.f), o = 0.1f * std::sin (t2 * 1500.f);
+                    float lo, hi; xo.processSample (c, b + o, lo, hi);
+                    q.kitBass.setSample (c, i, b); q.stems[2].setSample (c, i, lo); q.stems[3].setSample (c, i, hi);
+                }
+            StemSeparator::restoreKitOther (q);
+            const float r = q.kitOther.getRMSLevel (0, n / 2, n / 2);   // only the 0.1 sine at 1.5 kHz is left
+            check (std::abs (r - 0.0707f) < 0.002f, "a saved split gives the music without the bass (rms " + juce::String (r, 4) + ", want 0.0707)");
         }
         if (doStems)
         {
@@ -1954,7 +2048,7 @@ int main (int argc, char** argv)
                        && std::abs (sb.getSample (0, sb.getNumSamples() - 1)) < 1.0e-4f, "slice bank renders a slice (cut length, faded end)");
             check (! bd::renderSlice (*kb, r0, 999, true, sb), "slice bank refuses a slice that isn't there");
             {
-                // BAND RANGE: a wider band lets more of the sound over the normal low-pass through (MID BASS: 80-300 Hz)
+                // BAND RANGE: a wider band lets more of the sound over the normal low-pass through 
                 int rb = -1;
                 for (int q : { (int) bd::midb, (int) bd::bass, (int) bd::sub, (int) bd::kick, (int) bd::perc })
                     if (rb < 0 && ! kb->rows[q].empty()) rb = q;
@@ -1971,9 +2065,9 @@ int main (int argc, char** argv)
                     };
                     const float n0 = above (0), w3 = above (3), op = above (bd::bandRangeMax);
                     const auto b2 = bd::bandFor (bd::midb, 2);
-                    check (w3 > n0 * 1.2f && op >= w3 * 0.95f && std::abs (b2.hp - 42.5f) < 0.5f && std::abs (b2.lp - 2000.f) < 0.5f,
+                    check (w3 > n0 * 1.2f && op >= w3 * 0.95f && std::abs (b2.hp - bd::rowBand[bd::midb].hp * 0.5f) < 0.5f && std::abs (b2.lp - bd::rowBand[bd::midb].lp * 2.f) < 0.5f,
                            juce::String ("BAND RANGE: ") + bd::rowNames[rb] + " wider = more over " + juce::String (juce::roundToInt (lp)) + " Hz ("
-                           + juce::String (n0, 4) + " -> " + juce::String (w3, 4) + ", open " + juce::String (op, 4) + "); +1 oct MID BASS = 42-2000 Hz");
+                           + juce::String (n0, 4) + " -> " + juce::String (w3, 4) + ", open " + juce::String (op, 4) + "); +1 oct MID BASS = half the low edge, twice the high one");
                 }
             }
             {
