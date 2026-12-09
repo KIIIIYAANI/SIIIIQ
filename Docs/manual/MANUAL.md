@@ -69,9 +69,9 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 | | Row 2: **TAKE, MIX, Format, Bar Sync, MASTER** drag-out | Record the master mix (MIX) and every armed deck, each to its own WAV. Format and Bar Sync apply to REC too. **MASTER** drag-out gives the last 8 bars of the master as you hear it now (whole bars, to the last downbeat; made fresh each drag). The **▾** menu: 4 / 8 / 16 bars, the last TAKE (with each armed deck as its own file), **each deck: the whole track + its kit looped over it** (one file per loaded deck, not looped), **all decks in turn** (one file: deck 1's kit patterns A→D, then deck 2's A→D, and on; only patterns with notes; at the master tempo, each deck's FX tail rings into the next; a cue marker at each deck and pattern), and the file type. A silent master gives no file. A REC recording does not come out of MASTER: drag it from the deck it went to. |
 | **LAPTOP KEYS** | **KEYS, FX STEP, Keys L, Keys R** | Play pads from the laptop keyboard. FX STEP = the step rate of the old effect-row SEQ lanes (not used now: the effects are in the FX RACK). |
 | **SETUP** | **MENU, SAVE, UNDO, REDO** | Sessions, skins, stems, the manual; save (Cmd+S); undo and redo. |
-| | **MIDI LEARN, AUDIO I/O, MAGNET** | Map a controller (right-click MIDI LEARN for its menu: clear the map); audio and MIDI devices; knobs snap to musical values. |
+| | **MIDI LEARN, AUDIO, MAGNET** | Map a controller (right-click MIDI LEARN for its menu: clear the map); all audio settings in one window; knobs snap to musical values. |
 
-**CLEAR MAP** and **VIRTUAL OUT** are in **MENU** now.
+**CLEAR MAP** is in **MENU** now. **VIRTUAL OUT** is in the **AUDIO** window.
 
 **Text size.** On a small screen (for example a 13" laptop) the whole board shrinks to fit the window. With **MENU > Text size > Auto** (the default) the text gets bigger to make up for most of that. You can also pick **Normal**, **Large** or **Larger**. Long names squeeze a little to fit instead of being cut.
 
@@ -547,11 +547,13 @@ With WHOLE TRACK, a rank handle or KIT ROWS gives that kit part over the whole l
 - The master limiter looks 1.5 ms ahead, so it turns peaks down smoothly instead of cutting into them. If several full decks play together, it still works hard. Lower the deck volumes a little to keep more punch.
 - An OTT on MAIN makes the mix denser. Take it out (or lower DEPTH) for the most open sound.
 
-### Sample rate
+### Audio settings
 
-**MENU > Sample rate** shows the audio device's rates, with the current one ticked. Pick one to change it. The engine, recordings, takes and drag-outs all use this rate. In a DAW (plug-in), the host sets the rate.
+Click **AUDIO** in the top bar (or **MENU > Audio settings**). Everything is in this one window:
 
----
+- **Speakers + input**: the output, the input, the sample rate and the buffer. A small buffer answers faster; if you hear clicks, pick a larger one. **TEST SOUND** plays a tone. If a saved device is not connected, the window tells you. The engine, recordings, takes and drag-outs all use this sample rate. In a DAW (plug-in), the host sets these.
+- **Recording**: the source, the deck it goes to, the format, the gain, how much of the input you hear, and bar sync. These are the same controls as in the top bar.
+- **Virtual out**: a second device that gets the master, so another app can record it (for example through BlackHole). It can also be one more input.
 
 ## 15. Skins
 

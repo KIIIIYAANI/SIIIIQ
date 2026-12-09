@@ -1359,6 +1359,7 @@ public:
 private:
     void timerCallback() override;
     void openAudioSetup();
+    juce::Component::SafePointer<juce::DialogWindow> audioWin;
     void showFilesMenu();
     void saveProgress (bool saveAs);   // SAVE button / Cmd+S (Shift+Cmd+S = save as)
     void updateMeltdown (float dt, double now);
@@ -1516,7 +1517,7 @@ private:
     juce::Point<float> wireEnd;
     juce::String cableKey;
     juce::OwnedArray<ui::ParamControl> topControls;
-    juce::TextButton learnBtn { "MIDI LEARN" }, clearMapBtn { "CLEAR MAP" }, virtBtn { "VIRTUAL OUT" }, setupBtn { "AUDIO I/O" },
+    juce::TextButton learnBtn { "MIDI LEARN" }, clearMapBtn { "CLEAR MAP" }, virtBtn { "VIRTUAL OUT" }, setupBtn { "AUDIO" },
         folderBtn { "MENU" }, saveBtn { "SAVE" }, undoBtn { "UNDO" }, redoBtn { "REDO" }, tremorBtn { "TREMOR" }, magnetBtn { "MAGNET" },
         keysBtn { "KEYS" };
     ui::BigPlayButton allPlayBtn;

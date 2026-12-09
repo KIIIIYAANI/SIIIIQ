@@ -1,5 +1,6 @@
 // Headless test: load a track, separate stems, play through the engine, check stem muting, snapshot the UI.
 #include "../Source/StemSeparator.h"
+#include "../Source/AudioPanel.h"
 #include "../Source/Interp.h"
 #include <typeinfo>
 #include "../Source/PluginProcessor.h"
@@ -1581,6 +1582,22 @@ int main (int argc, char** argv)
                 for (int r = 0; r < bd::numRows; ++r)
                     if (bd::isDrumRow (r) && k->rows[r].size() > 2) ordered &= k->rows[r].front().level >= k->rows[r].back().level;
             check (ordered, "each drum row's slice 1 is its most present");
+        }
+        {
+            // AUDIO: one window with the device, the recording and the virtual out (here with a manager that opens nothing)
+            ui::LookAndFeel lf; juce::AudioDeviceManager dm; juce::Value mute (juce::var (true));
+            AudioPanel ap (proc, &dm, &mute, [] {});
+            ap.setLookAndFeel (&lf);
+            check (ap.mainPick != nullptr && ap.mainPick->box[0].getNumItems() >= 1 && ap.rec[0].getNumItems() == Params::recSources.size(), "AUDIO window: devices and recording in one place");
+            ap.rec[2].setSelectedId (1, juce::sendNotificationSync);
+            check ((int) proc.apvts.getRawParameterValue ("recFormat")->load() == 0, "AUDIO window sets the record format");
+            setParam (proc, "recFormat", 0.5f);
+            AudioPanel host (proc, nullptr, nullptr, {});
+            check (host.mainPick == nullptr && host.getHeight() < ap.getHeight(), "AUDIO window in a DAW: the host has the device");
+            auto im = ap.createComponentSnapshot (ap.getLocalBounds(), true, 2.f);
+            juce::FileOutputStream os (png.getSiblingFile ("audio.png")); os.setPosition (0); os.truncate();
+            juce::PNGImageFormat().writeImageToStream (im, os);
+            ap.setLookAndFeel (nullptr);
         }
         {
             // a saved split: "music without the bass" is worked out from the Bass and Music stems and the full-range bass

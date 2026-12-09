@@ -3,6 +3,7 @@
 #include "Pressure.h"
 #include "BinaryData.h"
 #include "Metadata.h"
+#include "AudioPanel.h"
 #if JucePlugin_Build_Standalone
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
@@ -4728,7 +4729,7 @@ void EqScreen::paintSampler (juce::Graphics& g, juce::Rectangle<float> f)
     g.setColour (juce::Colours::white.withAlpha (0.06f)); g.fillRect (meter);
     g.setColour (lv > 0.97f ? rec : phos.withAlpha (0.8f)); g.fillRect (meter.withWidth (meter.getWidth() * lv));
     g.setFont (mono (8.f)); g.setColour (stencil);
-    juce::String info = src == 3 ? proc.systemAudio.getStatus() : (src == 1 ? juce::String ("External input: pick the device in AUDIO I/O") : juce::String ("Live: what REC will take"));
+    juce::String info = src == 3 ? proc.systemAudio.getStatus() : (src == 1 ? juce::String ("External input: pick the device in AUDIO") : juce::String ("Live: what REC will take"));
     fitText (g, info, juce::Rectangle<float> (sc.getX(), f.getBottom() - 12.f, sc.getWidth() - 64.f, 10.f), juce::Justification::centredLeft);
 }
 
@@ -8313,6 +8314,7 @@ MeltdeckEditor::~MeltdeckEditor()
 {
     stopTimer();
     if (bankWin != nullptr) { bankWin->setLookAndFeel (nullptr); bankWin.reset(); }
+    delete audioWin.getComponent();   // (it uses this editor's look)
     proc.autosave (true);   // the session is kept when the window closes
     KitPage::laptopKeysOn = nullptr;
     removeMouseListener (this);
@@ -9271,40 +9273,9 @@ void MeltdeckEditor::showFilesMenu()
         vt.addItem ("Pop-up over the knob", true, valueTipMode == 1, [this] { valueTipMode = 1; proc.apvts.state.setProperty ("valueTips", 1, nullptr); });
         m.addSubMenu ("Knob values while turning", vt);
     }
-    {
-        // SAMPLE RATE: the audio device's rate. The engine, recordings, takes and drag-outs all run at it
-        juce::PopupMenu sm;
-        bool any = false;
-       #if JucePlugin_Build_Standalone
-        if (auto* h = juce::StandalonePluginHolder::getInstance(); h != nullptr && proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
-            if (auto* dev = h->deviceManager.getCurrentAudioDevice())
-            {
-                const double now = dev->getCurrentSampleRate();
-                for (double r : dev->getAvailableSampleRates())
-                {
-                    any = true;
-                    sm.addItem (juce::String (r / 1000.0, std::fmod (r, 1000.0) == 0.0 ? 0 : 1) + " kHz", true, std::abs (r - now) < 1.0, [r]
-                    {
-                        if (auto* hh = juce::StandalonePluginHolder::getInstance())
-                        {
-                            auto setup = hh->deviceManager.getAudioDeviceSetup();
-                            setup.sampleRate = r;
-                            hh->deviceManager.setAudioDeviceSetup (setup, true);
-                            hh->saveAudioDeviceState();
-                        }
-                    });
-                }
-                sm.addSeparator();
-                sm.addItem ("Recordings, takes and drag-outs are written at this rate", false, false, nullptr);
-            }
-       #endif
-        if (! any) sm.addItem ("Set by the host (" + juce::String (proc.getSampleRate() / 1000.0, 1) + " kHz)", false, true, nullptr);
-        m.addSubMenu ("Sample rate (" + juce::String (proc.getSampleRate() / 1000.0, 1) + " kHz)", sm);
-    }
+    m.addItem ("Audio settings (speakers, input, recording, virtual out)...", [this] { openAudioSetup(); });
     m.addItem ("Slice bank browser...", [this] { showBankBrowser(); });
     m.addItem ("Clear MIDI map (in MIDI LEARN: the selected control only)", [this] { clearMapBtn.onClick(); });
-    m.addItem ("Virtual out (send audio to other apps)", true, proc.getExternalIO().isEnabled(),
-               [this] { proc.setExternalIOEnabled (! proc.getExternalIO().isEnabled()); virtBtn.setToggleState (proc.getExternalIO().isEnabled(), juce::dontSendNotification); });
     m.addItem ("Matrix admin (every setting)", [this]
     {
         juce::DialogWindow::LaunchOptions lo;
@@ -9897,17 +9868,33 @@ void MeltdeckEditor::timerCallback()
 
 void MeltdeckEditor::openAudioSetup()
 {
-    if (! proc.getExternalIO().isEnabled()) { proc.setExternalIOEnabled (true); virtBtn.setToggleState (true, juce::dontSendNotification); }
-    auto* sel = new juce::AudioDeviceSelectorComponent (proc.getExternalIO().getDeviceManager(), 0, 2, 0, 2, false, false, true, false);
-    sel->setSize (520, 420);
+    if (audioWin != nullptr) { audioWin->toFront (true); return; }
+    juce::AudioDeviceManager* dm = nullptr; juce::Value* mute = nullptr; std::function<void()> save;
+   #if JucePlugin_Build_Standalone
+    if (auto* h = juce::StandalonePluginHolder::getInstance(); h != nullptr && proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        dm = &h->deviceManager; mute = &h->getMuteInputValue();
+        save = []
+        {
+            if (auto* hh = juce::StandalonePluginHolder::getInstance())
+            {
+                if (hh->settings != nullptr) hh->settings->setValue ("siiqLowLatency", true);   // your own choice now: never changed for you
+                hh->saveAudioDeviceState();
+            }
+        };
+    }
+   #endif
+    auto* panel = new AudioPanel (proc, dm, mute, save);
+    panel->setLookAndFeel (&lnf);
     juce::DialogWindow::LaunchOptions o;
-    o.content.setOwned (sel);
-    o.dialogTitle = "SIIIIQ Virtual Out / External In";
+    o.content.setOwned (panel);
+    o.dialogTitle = "SIIIIQ  //  AUDIO";
     o.dialogBackgroundColour = plate2;
     o.escapeKeyTriggersCloseButton = true;
     o.useNativeTitleBar = true;
     o.resizable = false;
-    o.launchAsync();
+    o.componentToCentreAround = this;
+    audioWin = o.launchAsync();
 }
 
 //==============================================================================
