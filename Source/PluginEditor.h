@@ -213,12 +213,10 @@ private:
     void paintLive (juce::Graphics&, juce::Rectangle<float>);   // KIT ON: the kit's live scrolling scope
     void paintTrack (juce::Graphics&, juce::Rectangle<float>);  // the track waveform (zoom, grid, loop, cues, playhead)
     void ditherOver (juce::Graphics&, juce::Rectangle<float>, double fadeT, float duck);
-    int kitScreen() const;      // KIT ON: 0 = kit scope, 1 = split, 2 = ghost
+    int kitScreen() const;      // KIT ON: 1 = split, 2 = ghost
     double scrubFrom = 0.0;
-    double fadeMs = 700.0;      // the loop-cycle dither fade (shorter for short loops)
     int liveZoom = 3;            // the kit scope's span (2 beats): close up, to see the hits
     bool ignoreClick = false;
-    double lastPos = -1.0;       // KIT ON: to see the loop wrap (a new cycle dithers in)
     int lastKitStep = -1;
     bool kitOn() const { return proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f; }
     static float trackShare() { return 0.5f; }   // KIT ON: the track waveform's share of the height (top)

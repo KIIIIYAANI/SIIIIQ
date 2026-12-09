@@ -257,6 +257,7 @@ inline void drawPixelAligned (juce::Graphics& g, const juce::Component& c, const
         off = { (std::round (p.x) - p.x) / sc, (std::round (p.y) - p.y) / sc };
     }
     g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+    g.setOpacity (1.f);   // (an image is drawn with the last colour's alpha: after a faint line it nearly vanished)
     g.drawImageTransformed (img, juce::AffineTransform::scale (1.f / sc).translated (at.x + off.x, at.y + off.y));
     g.setImageResamplingQuality (juce::Graphics::mediumResamplingQuality);
 }
@@ -583,6 +584,7 @@ public:
         }
         juce::Graphics::ScopedSaveState ss (g);
         g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
+        g.setOpacity (1.f);   // (not the alpha of the last detent tick)
         g.drawImageTransformed (im, juce::AffineTransform::scale (1.f / sc).translated (c.x - half, c.y - half));
     }
 

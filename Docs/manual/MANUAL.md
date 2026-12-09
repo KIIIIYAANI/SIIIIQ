@@ -107,8 +107,8 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 **With KIT ON**:
 
-- On the **LOOP** and **MORE** tabs the screen is split: the track waveform on top (ZOOM works, click to jump), the kit's live scope under it (close up, 2 beats).
-- On the **KIT** tab, right-click the screen to pick what it shows: **Kit scope only** (the default), **Split** (track waveform over the kit scope) or **Ghost** (the track waveform in grey behind the kit scope; click to jump).
+- The loop (track) waveform is always on screen. The screen is split: the track waveform on top (ZOOM works, click to jump), the kit's live scope under it (close up, 2 beats).
+- On the **KIT** tab, right-click the screen to pick **Split** (the default) or **Ghost** (the track waveform in grey behind the kit scope; click to jump).
 - See [section 11](#11-loop-and-kit-together).
 
 ![The split live scope: kit above the red laser line, loop below](img/15-split-scope.png)
@@ -437,7 +437,7 @@ Each macro glows while what it moves is working (for example a DISTORT in the ra
 
 - the kit's whole waveform (peaks up, troughs down) along a red laser line, with a bright streak that crosses once a beat;
 - colour = energy (red = bass, green = mids, blue = highs);
-- **dither**: the kit fades in through a pixel dither when it comes in after silence or when its pattern starts again; the track waveform dithers in when the loop starts over (only with LOOP ON; with it off, the waveform stays in view). The part that is ducked is covered in dither, as dense as the duck is deep.
+- **dither**: the kit fades in through a pixel dither when it comes in after silence or when its pattern starts again. The part that is ducked is covered in dither, as dense as the duck is deep. On the track waveform the dither is light, so you always see the waveform.
 
 ---
 

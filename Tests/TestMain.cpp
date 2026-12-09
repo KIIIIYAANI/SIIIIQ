@@ -3205,6 +3205,32 @@ int main (int argc, char** argv)
                 kp->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
             }
 
+            {
+                // the loop's waveform stays on screen on the KIT tab with KIT ON: an old "kit scope only" choice, and a full duck too
+                ui::Waveform* wv = nullptr;
+                std::function<void (juce::Component&)> fw = [&] (juce::Component& c2) { for (auto* ch : c2.getChildren()) { if (! ch->isVisible()) continue; if (auto* w2 = dynamic_cast<ui::Waveform*> (ch); w2 != nullptr && w2->getWidth() > 50) wv = w2; fw (*ch); } };
+                fw (me->box (ui::zWave));
+                const float kitWas = proc.apvts.getRawParameterValue (Params::d (0, "kit"))->load(), duckWas = proc.apvts.getRawParameterValue (Params::d (0, "lkDuck"))->load();
+                const float lduWas = proc.uiLkDuck[0].load();
+                proc.apvts.state.setProperty ("kitScr0", 0, nullptr);
+                setParam (proc, Params::d (0, "kit"), 1.f); setParam (proc, Params::d (0, "lkDuck"), 1.f);
+                auto lit = [&] (float duck)
+                {
+                    proc.uiLkDuck[0].store (duck);
+                    auto im = wv->createComponentSnapshot (wv->getLocalBounds(), true, 1.f);
+                    int n2 = 0;
+                    for (int y = 12; y < im.getHeight() / 2 - 4; ++y) for (int x = 2; x < im.getWidth() - 2; ++x) n2 += im.getPixelAt (x, y).getBrightness() > 0.35f ? 1 : 0;
+                    return n2;
+                };
+                const int open = wv != nullptr ? lit (0.f) : 0, ducked = wv != nullptr ? lit (1.f) : 0;
+                check (wv != nullptr && wv->kitTab && open > wv->getWidth() * wv->getHeight() / 8 && ducked > open / 2, "KIT tab: the loop's waveform stays on screen (" + juce::String (open) + " lit pixels, " + juce::String (ducked) + " fully ducked)");
+                proc.uiLkDuck[0].store (0.f);
+                save (*e4, "_loopwave.png");
+                proc.uiLkDuck[0].store (lduWas);
+                setParam (proc, Params::d (0, "kit"), kitWas); setParam (proc, Params::d (0, "lkDuck"), duckWas);
+                proc.apvts.state.removeProperty ("kitScr0", nullptr);
+            }
+
             // any layout: nothing covers anything, nothing leaves the board, every container shows its content
             auto sound = [&]
             {

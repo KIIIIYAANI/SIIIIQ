@@ -828,10 +828,10 @@ void Waveform::ditherOver (juce::Graphics& g, juce::Rectangle<float> r, double t
 
 int Waveform::kitScreen() const
 {
-    // KIT tab: 0 = the kit's live scope only, 1 = split (track waveform over the scope), 2 = ghost (grey track behind the scope).
-    // LOOP / MORE tabs: always split
+    // the loop (track) waveform is always on screen with the kit: 1 = split (waveform over the kit's scope), 2 = ghost (KIT tab
+    // only: grey waveform behind the scope). An old session's 0 (kit scope only) is split now. LOOP / MORE tabs: always split
     if (! kitTab) return 1;
-    return juce::jlimit (0, 2, (int) proc.apvts.state.getProperty ("kitScr" + juce::String (deck), 0));
+    return juce::jlimit (1, 2, (int) proc.apvts.state.getProperty ("kitScr" + juce::String (deck), 1));
 }
 
 void Waveform::paint (juce::Graphics& g)
@@ -844,34 +844,19 @@ void Waveform::paint (juce::Graphics& g)
     if (kitNow && ! wasKit) enterMs[0] = juce::Time::getMillisecondCounterHiRes();   // the kit scope fades in
     if (kitNow && d.uiPlaying.load())
     {
-        // a new cycle: the track jumps back (the loop wraps), or the kit pattern goes back to step 1
-        // (only a real new cycle: back to the loop's start, or back to the START marker; chop / glitch jumps don't count)
-        const double pos = d.uiPos.load();
-        const double ssr = d.getSampleForGui() != nullptr ? d.getSampleForGui()->sampleRate : 44100.0;
-        const double ls = d.uiLoopStart.load(), ll = d.uiLoopLen.load();
-        const double sp = d.startPoint.load() >= 0.0 ? d.startPoint.load() : d.gridAnchor.load();
-        const bool loopOn = proc.apvts.getRawParameterValue (Params::d (deck, "loop"))->load() > 0.5f && ll > 0.0;
-        // only with LOOP ON: without it the track waveform stays in view (no dither when it jumps back to START)
-        if (loopOn && lastPos >= 0.0 && pos < lastPos - 0.02 * ssr
-            && (std::abs (pos - ls) < 0.08 * ssr || std::abs (pos - sp) < 0.08 * ssr || pos < 0.08 * ssr))
-        {
-            enterMs[1] = juce::Time::getMillisecondCounterHiRes();
-            fadeMs = juce::jlimit (60.0, 700.0, 500.0 * ll / ssr);   // short loops: a short fade
-        }
-        if (! loopOn) enterMs[1] = -1.0e9;   // a fade in progress ends at once when LOOP ON goes off
-        lastPos = pos;
+        // a new cycle: the kit pattern goes back to step 1 (the loop's waveform stays in view when the loop starts over)
         const int st = proc.getKit (deck).uiStep.load();
         if (st == 0 && lastKitStep > 0) enterMs[0] = juce::Time::getMillisecondCounterHiRes();
         lastKitStep = st;
     }
-    else { lastPos = -1.0; lastKitStep = -1; }
+    else lastKitStep = -1;
     wasKit = kitNow;
     if (kitNow)
     {
         const int mode = kitScreen();
-        if (mode == 0 || mode == 2)
+        if (mode == 2)
         {
-            if (mode == 2 && r.getWidth() >= 2.f && r.getHeight() >= 2.f)
+            if (r.getWidth() >= 2.f && r.getHeight() >= 2.f)
             {
                 // GHOST: the track waveform in grey behind the kit's scope
                 // made again 4 times a second (or on a resize), not on every frame: desaturate is per-pixel work
@@ -916,10 +901,9 @@ void Waveform::paint (juce::Graphics& g)
             juce::Graphics::ScopedSaveState ss (g);
             g.reduceClipRegion (tr.toNearestInt());
             paintTrack (g, tr);
-            // the track dithers in when the loop wraps, and is dithered over while it is ducked under the kit
+            // a light dither while it is ducked under the kit (never so dense that it hides the waveform)
             const int duckMode = (int) proc.apvts.getRawParameterValue (Params::d (deck, "lkDuck"))->load();
-            ditherOver (g, tr, (juce::Time::getMillisecondCounterHiRes() - enterMs[1]) / fadeMs,
-                        duckMode == 1 ? juce::jlimit (0.f, 1.f, proc.uiLkDuck[deck].load()) : 0.f);
+            ditherOver (g, tr, -1.0, duckMode == 1 ? 0.35f * juce::jlimit (0.f, 1.f, proc.uiLkDuck[deck].load()) : 0.f);
         }
         return;
     }
@@ -1209,8 +1193,8 @@ int Waveform::sliceLineAt (float x, float y) const
 {
     auto& d = proc.getDeck (deck);
     double v0 = 0, v1 = 1;
-    if (! d.slicePadsOn() || y < getHeight() * 0.45f || ! getView (v0, v1) || getWidth() <= 0) return -1;
-    if (kitOn() && kitScreen() == 0) return -1;
+    const float th = getHeight() * (kitOn() && kitScreen() == 1 ? trackShare() : 1.f);   // split: the lines are in the upper part
+    if (! d.slicePadsOn() || y < th * 0.45f || y > th || ! getView (v0, v1) || getWidth() <= 0) return -1;
     std::vector<double> sl;
     d.getSlicesForGui (sl);
     int best = -1; float bd = 6.f;
@@ -1270,7 +1254,6 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
         const int cur = kitScreen();
         juce::PopupMenu m;
         m.addSectionHeader ("KIT SCREEN");
-        m.addItem (1, "Kit scope only", true, cur == 0);
         m.addItem (2, "Split: track waveform over the kit scope", true, cur == 1);
         m.addItem (3, "Ghost: grey track waveform behind the kit scope", true, cur == 2);
         juce::Component::SafePointer<Waveform> safe (this);
@@ -1284,9 +1267,9 @@ void Waveform::mouseDown (const juce::MouseEvent& e)
         return;
     }
     if (e.mods.isPopupMenu()) { ignoreClick = true; RightClickGuard::toParent (*this, e); return; }   // right-click never seeks
-    // KIT ON: the scope is not for seeking (kit scope only: none of it; split: the lower part)
+    // KIT ON: the scope is not for seeking (split: the lower part)
     const int mode = kitOn() ? kitScreen() : -1;
-    ignoreClick = mode == 0 || (mode == 1 && e.y > getHeight() * trackShare());
+    ignoreClick = (mode == 1 && e.y > getHeight() * trackShare());
     if (ignoreClick) return;
     scrubFrom = proc.getDeck (deck).uiPos.load();
     // a press inside a running loop grabs the loop (drag slides it); a click without dragging still seeks
