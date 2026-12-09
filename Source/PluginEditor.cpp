@@ -1772,7 +1772,7 @@ namespace
 {
 // the rank colours (the user's own, see UiProfile.h): kitRowCol[rank]
 struct RowColours { juce::Colour operator[] (int r) const { return ui::prefs().rowCol[juce::jlimit (0, bd::numRows - 1, r)]; } } kitRowCol;
-const char* kitKnobNames[] { "VOLUME", "PITCH", "ATTACK", "SUSTAIN", "LOW", "MID", "HIGH" };
+const char* kitKnobNames[] { "VOLUME", "ROW PITCH", "ATTACK", "SUSTAIN", "LOW", "MID", "HIGH" };
 const char* kitFxNames[] { "REVERB", "SIZE", "DELAY", "TIME", "DRIVE", "CRUSH", "FILTER", "CHOP", "GLITCH" };
 juce::String signedNum (int v) { return (v > 0 ? "+" : "") + juce::String (v); }
 // a rank knob that shows percent: "80", "80%" and "0.8" all mean 80%
@@ -2130,6 +2130,27 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     learnBtn.setTooltip ("LEARN MIDI: then hit a pad on your controller; it plays the selected pad from now on");
     learnBtn.onClick = [this] { proc.getKit (deck).padLearn.store (learnBtn.getToggleState() ? padSel : -1); };
 
+    // NOTE PITCH: the picked note only (the rank's ROW PITCH moves them all)
+    addAndMakeVisible (noteK);
+    noteK.setRange (-(double) bd::KitPlayer::maxStepSemis, (double) bd::KitPlayer::maxStepSemis, 1.0);
+    noteK.defaultValue = 0.0;
+    noteK.setDoubleClickReturnValue (true, 0.0);
+    unitKnob (noteK, "st", 0);
+    noteK.popupName = "NOTE PITCH";
+    noteK.setColour (juce::Slider::rotarySliderFillColourId, ck::orange);
+    noteK.setTooltip ("NOTE PITCH: the pitch of ONE note, the one with the ring (the last note you placed, clicked or pitched). "
+                      "Other notes of the rank stay. ROW PITCH moves the whole rank. Double-click = 0");
+    noteK.onValueChange = [this]
+    {
+        if (! noteValid()) return;
+        auto& kt = proc.getKit (deck);
+        const int p = kt.editPat.load(), v = (int) noteK.getValue();
+        if (kt.semisAt (p, noteR, noteSt) == v) return;
+        kt.setSemis (p, noteR, noteSt, v);
+        audition (noteR, kt.hitAt (p, noteR, noteSt) - 1, v);
+        cellR = noteR; cellSt = noteSt;
+        repaint();
+    };
     for (int r = 0; r < bd::numRows; ++r)
     {
         auto rc = kitRowCol[r];
@@ -2155,12 +2176,12 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
             else if (k != 3) unitKnob (*kn, k == 1 ? "st" : "dB", k == 1 ? 0 : 1);
             kn->setValue (vals[k]->load(), juce::dontSendNotification);
             {
-                const char* sn[] { "VOL", "PITCH", "ATTACK", "SUSTAIN", "LOW", "MID", "HIGH" };
+                const char* sn[] { "VOL", "ROW PITCH", "ATTACK", "SUSTAIN", "LOW", "MID", "HIGH" };
                 kn->popupName = juce::String (bd::rowNames[r]) + " " + sn[k];
             }
             auto* target = vals[k];
             kn->onValueChange = [kn, target] { target->store ((float) kn->getValue()); };
-            const char* full[] { "Volume", "Pitch (semitones)", "Attack: left fades the hit in (up to 300 ms), right punches the transient (up to +12 dB)",
+            const char* full[] { "Volume", "Row pitch: moves EVERY note of this rank (semitones). For one note, use NOTE PITCH (left)", "Attack: left fades the hit in (up to 300 ms), right punches the transient (up to +12 dB)",
                                  "Sustain (tail): left shortens the tail with a fade, down to a sharp STAB at 0; centre plays the slice AS CUT; right holds the note from 1/16 up to 4 BARS",
                                  "Low EQ (dB)", "Mid EQ (dB)", "High EQ (dB)" };
             kn->setTooltip (juce::String (bd::rowNames[r]) + " " + full[k] + ". Double-click resets.");
@@ -2423,6 +2444,12 @@ void KitPage::resized()
             }
         x += 4 * 30 + 10;
         put (toneBtn, 52); put (fxBtn, 40); x += 8;
+        {
+            const int kh = st.getHeight() - 6;
+            noteK.setBounds (padView ? juce::Rectangle<int>() : juce::Rectangle<int> (x, st.getY() + 3, kh, kh));
+            noteArea = juce::Rectangle<int> (x, st.getY(), padView ? 0 : 150, st.getHeight());
+            if (! padView) x += 150 + 6;
+        }
         auto right = st.removeFromRight (186).withY (by).withHeight (bh);
         bandsBtn.setBounds (right.removeFromLeft (62).reduced (1, 0));
         swingBox.setBounds (right.reduced (1, 0));
@@ -2632,6 +2659,22 @@ juce::String KitPage::semisInfo (int r, int st) const
     return t;
 }
 
+bool KitPage::noteValid() const
+{
+    auto& kt = proc.getKit (deck);
+    return noteR >= 0 && noteR < bd::numRows && noteSt >= 0 && noteSt < totalSteps() && notePat == kt.editPat.load()
+           && kt.hitAt (notePat, noteR, noteSt) > 0;
+}
+
+void KitPage::setNote (int r, int st)
+{
+    auto& kt = proc.getKit (deck);
+    noteR = r; noteSt = st; notePat = kt.editPat.load();
+    noteK.setValue (noteValid() ? kt.semisAt (notePat, r, st) : 0, juce::dontSendNotification);
+    noteK.setEnabled (noteValid());
+    repaint();
+}
+
 void KitPage::nudgeSemis (int r, int st, int delta)
 {
     auto& kit = proc.getKit (deck);
@@ -2648,6 +2691,7 @@ void KitPage::nudgeSemis (int r, int st, int delta)
         cellR = r; cellSt = st;
         dragInfo = semisInfo (r, st);
         audition (r, h - 1, kit.semisAt (p, r, st));
+        setNote (r, st);
     }
     repaint();
 }
@@ -2662,7 +2706,7 @@ void KitPage::setSemisFor (int r, int st, int semis)
             for (int s2 = selS0; s2 <= selS1; ++s2) if (kit.hitAt (p, rankAt (q), s2) > 0) kit.setSemis (p, rankAt (q), s2, semis);
     }
     else if (kit.hitAt (p, r, st) > 0) kit.setSemis (p, r, st, semis);
-    if (const int h = kit.hitAt (p, r, st); h > 0) audition (r, h - 1, semis);
+    if (const int h = kit.hitAt (p, r, st); h > 0) { audition (r, h - 1, semis); setNote (r, st); }
     repaint();
 }
 
@@ -4035,6 +4079,12 @@ bool KitPage::keyPressed (const juce::KeyPress& key)
 
 void KitPage::tick()
 {
+    {
+        const bool ok = noteValid();
+        if (noteK.isEnabled() != ok) { noteK.setEnabled (ok); repaint(); }
+        if (ok && ! noteK.isMouseButtonDown())
+            if (const int v = proc.getKit (deck).semisAt (notePat, noteR, noteSt); v != (int) noteK.getValue()) { noteK.setValue (v, juce::dontSendNotification); repaint(); }
+    }
     refreshBankMarks (false);   // a new kit or song: look up its bank marks once
     if (prefsGen != ui::prefs().gen) prefsChanged();
     auto& kit = proc.getKit (deck);
@@ -4441,6 +4491,22 @@ void KitPage::paint (juce::Graphics& g)
             g.setColour (ck::daylight ? ck::inkC : ck::phos); g.setFont (ck::mono (12.f));
             g.drawFittedText (const_cast<Knob*> (kn)->getTextFromValue (kn->getValue()), tr.toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
         }
+        if (! padView && ! noteArea.isEmpty())
+        {
+            // NOTE PITCH: its name, the note's pitch (and note name), or how to pick one
+            const bool ok = noteValid();
+            auto tr = noteArea.toFloat().withLeft ((float) noteK.getRight() + 3.f).withSizeKeepingCentre (noteArea.getRight() - noteK.getRight() - 3.f, 30.f);
+            if (noteK.isMouseOverOrDragging()) { g.setColour (ck::orange.withAlpha (0.2f)); g.fillRoundedRectangle (tr.expanded (2.f, 3.f), 3.f); }
+            g.setColour (ok ? ck::orange : ck::stencil); g.setFont (ck::mono (9.5f));
+            g.drawFittedText ("NOTE PITCH", tr.removeFromTop (13.f).toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
+            g.setColour (ok ? (ck::daylight ? ck::inkC : ck::phos) : ck::stencil); g.setFont (ck::mono (ok ? 12.f : 9.5f));
+            juce::String vt = ok ? semisInfo (noteR, noteSt).replace ("PITCH ", "") : juce::String ("click a note");
+            if (ok) vt = vt.contains (" =") ? vt.replaceFirstOccurrenceOf (" =", " st =") : vt + " st";
+            g.drawFittedText (vt, tr.toNearestInt(), juce::Justification::centredLeft, 1, 0.6f);
+            // a thin line splits NOTE (one note) from the rank's own knobs (whole row)
+            g.setColour (ck::stencil.withAlpha (0.35f));
+            g.fillRect ((float) noteArea.getRight() + 2.f, (float) noteArea.getY() + 8.f, 1.f, (float) noteArea.getHeight() - 16.f);
+        }
     }
 
     // DUCK whips: a cable from each ducked rank's handle to the rank it ducks under
@@ -4507,6 +4573,12 @@ void KitPage::paint (juce::Graphics& g)
             g.setColour (ck::orange.withAlpha (0.85f));
             g.fillRect (cr.getX() - 1.5f, (float) headH, 2.f, (float) ((pageR1() - pageR0()) * rowH));
             g.drawRect (cr.expanded (1.f), 1.5f);
+        }
+        if (noteValid() && noteSt >= first && noteSt < first + vs && onPage (noteR))
+        {
+            // the picked note (NOTE PITCH edits it): an orange ring
+            auto nr = cellRect (noteR, noteSt - first).expanded (2.f);
+            g.setColour (ck::orange); g.drawRoundedRectangle (nr, 2.5f, 2.f);
         }
         if (hasSel)
         {
@@ -4789,6 +4861,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         drag = Drag::cell;
         cellR = r; cellSt = st; startVel = kit.velAt (ep, r, st); startHit = cur; axis = 0;
         if (startSemis.empty()) startSemis.push_back (kit.semisAt (ep, r, st));
+        setNote (r, st);
         repaint();
         return;
     }
@@ -4797,7 +4870,10 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     drag = Drag::paint;
     dragRow = r;
     kit.setStep (ep, r, st, dragVal, bd::defVel);
-    kit.setSemis (ep, r, st, 0);
+    // in PITCH mode a new note starts at the pitch of the note you had picked (write a melody note by note)
+    const int carry = pitchBtn.getToggleState() && noteValid() && noteR == r ? kit.semisAt (ep, noteR, noteSt) : 0;
+    kit.setSemis (ep, r, st, carry);
+    setNote (r, st);
     lastStep = st;
     audition (r, dragVal - 1);
     repaint();
@@ -4983,7 +5059,12 @@ void KitPage::mouseUp (const juce::MouseEvent& e)
     if (drag == Drag::cell && axis == 0)
     {
         if (hasSel) hasSel = false;   // PITCH: a click in the box only lets the box go
-        else kit.setStep (kit.editPat.load(), cellR, cellSt, 0);   // a click on a lit step clears it
+        else if (pitchBtn.getToggleState()) setNote (cellR, cellSt);   // PITCH: a click picks the note (it stays)
+        else
+        {
+            kit.setStep (kit.editPat.load(), cellR, cellSt, 0);   // a click on a lit step clears it
+            if (cellR == noteR && cellSt == noteSt) setNote (-1, -1);
+        }
     }
     if (drag == Drag::marquee && selR0 == selR1 && selS0 == selS1 && ! selBtn.getToggleState()) hasSel = false;
     padDownIdx = -1;

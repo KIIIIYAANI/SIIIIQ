@@ -3172,6 +3172,28 @@ int main (int argc, char** argv)
                 kp->mouseWheelMove (ev (wp, wp, 0, false), wd); kp->mouseWheelMove (ev (wp, wp, 0, false), wd);
                 const bool wh = kt.semisAt (ep, bd::bass, 32) == 2 && kt.hitAt (ep, bd::bass, 32) == 1;
                 check (dr && bx && cpy && wh, juce::String ("step pitch on the grid: drag ") + (dr ? "ok" : "NO") + ", box " + (bx ? "ok" : "NO") + ", copy / paste " + (cpy ? "ok" : "NO") + ", wheel " + (wh ? "ok" : "NO"));
+                {
+                    // NOTE PITCH: one note only. In PITCH mode a click picks a note (it stays lit); the NOTE knob moves that
+                    // note and no other; the rank's ROW PITCH stays; a new note starts at the picked note's pitch
+                    kp->keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+                    const float rowWas = kt.rs[bd::bass].pitch.load();
+                    const auto c36 = kp->cellRect (bd::bass, 36).getCentre();
+                    kp->mouseDown (ev (c36, c36, lb, false)); kp->mouseUp (ev (c36, c36, lb, false));
+                    const bool kept = kt.hitAt (ep, bd::bass, 36) > 0;
+                    auto& nk = kp->noteKnob();
+                    const bool on = nk.isEnabled() && nk.isVisible() && nk.getWidth() > 10;
+                    nk.setValue (4.0, juce::sendNotificationSync);
+                    const bool one = kt.semisAt (ep, bd::bass, 36) == 4 && kt.semisAt (ep, bd::bass, 40) == 0 && kt.semisAt (ep, bd::bass, 44) == 0 && kt.rs[bd::bass].pitch.load() == rowWas;
+                    const auto c37 = kp->cellRect (bd::bass, 37).getCentre();
+                    kp->mouseDown (ev (c37, c37, lb, false)); kp->mouseUp (ev (c37, c37, lb, false));
+                    const bool carry = kt.hitAt (ep, bd::bass, 37) > 0 && kt.semisAt (ep, bd::bass, 37) == 4 && (int) nk.getValue() == 4;
+                    nk.setValue (-7.0, juce::sendNotificationSync);
+                    const bool sep = kt.semisAt (ep, bd::bass, 37) == -7 && kt.semisAt (ep, bd::bass, 36) == 4;
+                    save (*kp, "_notepitch.png");
+                    check (kept && on && one && carry && sep, juce::String ("NOTE PITCH: click picks ") + (kept ? "ok" : "NO") + ", knob on " + (on ? "ok" : "NO")
+                           + ", one note only " + (one ? "ok" : "NO") + ", new note carries the pitch " + (carry ? "ok" : "NO") + ", each note apart " + (sep ? "ok" : "NO"));
+                    kt.setStep (ep, bd::bass, 37, 0); kt.setSemis (ep, bd::bass, 36, 0);
+                }
                 save (*kp, "_pitch4.png");
                 kp->setZoomSteps (256); save (*kp, "_pitch16.png"); kp->setZoomSteps (64);
                 btn (*kp, "HIT")->setToggleState (true, juce::sendNotificationSync);
@@ -3186,7 +3208,7 @@ int main (int argc, char** argv)
                 }
                 // a knob shows its name and value over it while it turns, also the rank knobs
                 ui::Knob* pk = nullptr;
-                std::function<void (juce::Component&)> fk = [&] (juce::Component& c2) { for (auto* ch : c2.getChildren()) if (auto* k2 = dynamic_cast<ui::Knob*> (ch); k2 != nullptr && k2->isVisible() && k2->getWidth() > 10 && k2->popupName.endsWith (" PITCH")) pk = k2; };
+                std::function<void (juce::Component&)> fk = [&] (juce::Component& c2) { for (auto* ch : c2.getChildren()) if (auto* k2 = dynamic_cast<ui::Knob*> (ch); k2 != nullptr && k2->isVisible() && k2->getWidth() > 10 && k2->popupName.endsWith (" ROW PITCH")) pk = k2; };
                 fk (*kp);
                 if (pk != nullptr)
                 {

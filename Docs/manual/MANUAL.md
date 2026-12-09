@@ -210,6 +210,9 @@ Each step can have its own pitch, from -24 to +24 semitones. The length of the s
 
 - Click **PITCH** in the header row. Then drag a lit step up or down (or scroll on it). You see the pitch while you drag, and the note on the bass and melody ranks. With AUDITION on and the kit stopped, you also hear it.
 - In PITCH mode, the number on each step is its pitch, not its slice.
+- **NOTE PITCH and ROW PITCH are separate.** In the rank strip at the bottom, the orange **NOTE PITCH** knob moves **one note only**. An orange ring shows that note. The **ROW PITCH** knob moves **every note** of the rank. The two add up.
+- The ring goes on the last note that you placed, clicked or pitched. In PITCH mode, a click on a lit step picks it (it does not clear it). In VEL and HIT modes, a click still clears a step.
+- **To write a melody with one slice:** click **PITCH**. Place a note and turn NOTE PITCH. Place the next note: it starts at the same pitch, so you only turn it to the next note. Each note keeps its own pitch.
 - **More than one step**: draw a box with SELECT (or Shift-drag). Then drag a step in the box: all its steps move together.
 - **In any mode**: Alt-scroll on a step, or put the mouse on it and press the up / down arrow keys. With Shift, the arrow keys move it an octave.
 - **Right-click a step**: pick a pitch from the list, give every step that plays this slice the same pitch, or set the whole rank back to 0.

@@ -791,6 +791,17 @@ private:
     void nudgeSemis (int row, int st, int delta);
     void setSemisFor (int row, int st, int semis);
     juce::String semisInfo (int row, int st) const;   // "PITCH +3 (D#2)"
+    // NOTE PITCH: the one note you last placed, clicked or pitched (a ring marks it). Its knob in the rank strip moves
+    // only that note; the rank's ROW PITCH knob moves every note of the rank.
+    int noteR = -1, noteSt = -1, notePat = -1;
+    juce::Rectangle<int> noteArea;
+    Knob noteK;
+    void setNote (int r, int st);
+    bool noteValid() const;
+public:
+    Knob& noteKnob() { return noteK; }   // (tests)
+    void pickNote (int r, int st) { setNote (r, st); }   // (tests)
+private:
     bool litUnderMouse (int& row, int& st) const;
     int dragKind (bool cmd) const { return pitchBtn.getToggleState() ? (cmd ? 1 : 2) : (hitBtn.getToggleState() != cmd ? 1 : 0); }   // 0 velocity, 1 slice, 2 pitch
     void nudgeHits (int row, int delta);   // the selected steps on this row play the next / previous hit
