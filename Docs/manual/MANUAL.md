@@ -176,6 +176,8 @@ The app remembers the scroll place for each deck. A DUCK link to a rank that is 
 
 **Zoom.** The grid shows **16 bars** at a time (the zoom key can show 1, 2, 4 or 8). A shorter pattern fills the width. With 16 bars, a step is about 5 pixels wide and shows as a plain bar: zoom in to see the slice numbers.
 
+**Pinch to zoom.** On a trackpad, pinch over the steps. Move your fingers apart to zoom in (fewer bars, wider steps). Move them together to zoom out (more bars). Each pinch moves one step: 16, 8, 4, 2 or 1 bar. The step under your fingers stays on screen. With a mouse, hold **Cmd** and turn the wheel over the steps.
+
 **Steps scroll by half a view.** `<` and `>`, the `[` and `]` keys, or a side-to-side swipe (or Shift + wheel) over the steps move the view by **half** of it: with 4 bars on screen, 2 bars at a time, so you always see where you came from. With **FOLLOW** on, the view moves the same way with the playhead: 2 bars at a time, with the next 2 bars ahead in view.
 
 **Header row**
@@ -618,6 +620,7 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 | Cmd+Z / Shift+Cmd+Z | Undo / Redo |
 | Kit grid: Cmd+C / X / V / D, Delete | Copy, cut, paste, duplicate, delete the selection |
 | Kit grid: `-` and `=` | Zoom out / in |
+| Kit grid: pinch, or Cmd + wheel | Zoom in / out around the mouse |
 | Kit grid: `[` and `]` | Page back / forward |
 | Kit grid: F | FOLLOW on / off |
 

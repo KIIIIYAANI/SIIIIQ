@@ -2506,6 +2506,36 @@ void KitPage::setZoom (int steps)
     repaint();
 }
 
+void KitPage::zoomAround (int bars, float x)
+{
+    bars = juce::jlimit (1, 16, bars);
+    if (bars == zoomBars || padView) return;
+    auto c = cols();
+    const float fx = juce::jlimit (0.f, 1.f, (x - c.grid) / juce::jmax (1.f, c.gridW));
+    const int under = juce::jlimit (0, juce::jmax (0, totalSteps() - 1), pageFirst() + (int) (fx * vis()));
+    setZoom (bars * bd::stepsPerBar);
+    // the step under the fingers stays on screen (the view still moves by halves of itself)
+    const int vs = vis(), half = juce::jmax (1, vs / 2);
+    const int maxFirst = juce::jmax (0, ((totalSteps() - vs + half - 1) / half) * half);
+    page = juce::jlimit (0, maxFirst / half, (int) std::floor ((under - fx * vs) / (float) half + 0.5f));
+    manualUntil = juce::Time::getMillisecondCounter() + 4000;
+    repaint();
+}
+
+void KitPage::mouseMagnify (const juce::MouseEvent& ev, float scale)
+{
+    // trackpad pinch over the steps: fingers apart = zoom in (fewer bars, wider steps), together = zoom out
+    if (padView || scale <= 0.f) return;
+    const auto e = ev.getEventRelativeTo (this);
+    if (e.position.y < headH) return;
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - pinchAt > 400) pinchAcc = 1.f;   // a new gesture
+    pinchAt = now;
+    pinchAcc *= scale;
+    if (pinchAcc > 1.3f) { zoomAround (zoomBars / 2, e.position.x); pinchAcc = 1.f; }
+    else if (pinchAcc < 0.77f) { zoomAround (zoomBars * 2, e.position.x); pinchAcc = 1.f; }
+}
+
 void KitPage::setFollow (bool on)
 {
     page = pageFirst() / juce::jmax (1, vis() / 2);   // the view stays where it is
@@ -4972,6 +5002,13 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
         if (patRect (q).contains (e.position)) { kit.reps[q].store (juce::jlimit (0, 16, kit.reps[q].load() + (w.deltaY > 0 ? 1 : -1))); repaint(); return; }
     auto c = cols();
     if (e.position.y < headH) return;
+    // Cmd + wheel over the steps: zoom (like a pinch), for a mouse without a trackpad
+    if (! padView && e.mods.isCommandDown() && e.position.x >= c.grid - 4.f && std::abs (w.deltaY) > 0.001f)
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - pinchAt > 250) { zoomAround (w.deltaY > 0 ? zoomBars / 2 : zoomBars * 2, e.position.x); pinchAt = now; }
+        return;
+    }
     // side to side (trackpad, or Shift + wheel) over the steps: the view moves by half of itself (2 of 4 bars)
     if (! padView && (std::abs (w.deltaX) > std::abs (w.deltaY) || e.mods.isShiftDown()) && e.position.x >= c.grid - 4.f)
     {

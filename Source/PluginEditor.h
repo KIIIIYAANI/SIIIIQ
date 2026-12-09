@@ -709,6 +709,8 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scale) override;   // pinch: steps on screen (1 .. 16 bars)
+    void zoomAround (int bars, float x);   // new bars on screen, the step under x stays in view
     bool keyPressed (const juce::KeyPress&) override;
     void tick();
     bool showsPads() const { return padView && isShowing(); }
@@ -765,6 +767,7 @@ private:
     int hoverRow() const;
     void playRow (int r);
     int zoomBars = 2;
+    float pinchAcc = 1.f; juce::uint32 pinchAt = 0;
     bool follow = true;
     struct Cols { float play, grip, name, hitL, hitName, hitR, grid, gridW, dk, m, s; };
     Cols cols() const;

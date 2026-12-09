@@ -3111,6 +3111,28 @@ int main (int argc, char** argv)
             const auto from = juce::Point<float> (12.f, kp->cellRect (bd::hat, 0).getCentreY()), to = juce::Point<float> (12.f, (float) ui::KitPage::headH + 1.f);
             kp->mouseDown (ev (from, from, lb, false)); kp->mouseDrag (ev (to, from, lb, true)); kp->mouseUp (ev (to, from, lb, true));
             const bool moved = ui::prefs().order[0] == bd::hat && ui::prefs().order[1] == bd::sub && kp->rowAt ((float) ui::KitPage::headH + 3.f) == bd::hat && kp->cellRect (bd::hat, 0).getY() < kp->cellRect (bd::sub, 0).getY();
+            {
+                // PINCH over the steps: apart = fewer bars (zoom in), together = more bars; Cmd + wheel does the same
+                kp->setZoomSteps (64);
+                const int bs = juce::jmax (4, kt.barSteps.load());
+                const auto pm = kp->cellRect (bd::kick, 2).getCentre();
+                const int v4 = kp->visSteps();
+                kp->mouseMagnify (ev (pm, pm, 0, false), 1.5f);
+                const int v2 = kp->visSteps();
+                kp->mouseMagnify (ev (pm, pm, 0, false), 1.01f);   // a tiny move: no change
+                const int v2b = kp->visSteps();
+                juce::Thread::sleep (450);
+                kp->mouseMagnify (ev (pm, pm, 0, false), 0.6f);
+                juce::Thread::sleep (450);
+                kp->mouseMagnify (ev (pm, pm, 0, false), 0.6f);
+                const int v8 = kp->visSteps();
+                juce::Thread::sleep (300);
+                juce::MouseWheelDetails wd {}; wd.deltaY = 0.2f;
+                kp->mouseWheelMove (ev (pm, pm, juce::ModifierKeys::commandModifier, false), wd);
+                const int vw = kp->visSteps();
+                const bool ok = v2 * 2 == v4 && v2b == v2 && v8 >= v4 && vw < v8 && kp->viewFirst() <= kp->cellRect (bd::kick, 2).getX() + 1e9f;
+                check (ok && v4 >= 4 * bs - 1, "kit: pinch zooms the steps (" + juce::String (v4) + " > " + juce::String (v2) + " > " + juce::String (v8) + ", Cmd+wheel " + juce::String (vw) + ")");
+            }
             kp->setZoomSteps (64);
             for (int q = 0; q < 32; ++q) { kt.setStep (ep, bd::hat, q, q < 16 && q % 3 == 0 ? 1 : 0); kt.setStep (ep, bd::sub, q, q < 16 && q % 5 == 0 ? 1 : 0); }
             const int kickWas = kt.hitAt (ep, bd::kick, 16);
