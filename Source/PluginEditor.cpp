@@ -1392,6 +1392,20 @@ void BigBpm::paint (juce::Graphics& g)
 
     const float master = (float) proc.uiBpm.load();
     const float v = param()->convertFrom0to1 (param()->getValue());
+    if (deck >= 0 && getHeight() < 50)
+    {
+        // on a small card: the tempo, and the SYNC lamp beside it
+        const bool syn = proc.apvts.getRawParameterValue (Params::d (deck, "sync"))->load() > 0.5f, has = proc.getDeck (deck).getSampleForGui() != nullptr;
+        auto lamp = lampArea();
+        g.setColour (syn ? stemCol[0] : panel2); g.fillRoundedRectangle (lamp, 3.f);
+        g.setFont (bold (8.5f)); g.setColour (syn ? ink : dim);
+        fitText (g, "SYNC", lamp, juce::Justification::centred);
+        g.setFont (bold (juce::jmin (17.f, r.getHeight() - 14.f))); g.setColour (! has ? dim : syn ? stemCol[0] : juce::Colour (0xffffb22e));
+        fitText (g, juce::String (showsMaster() ? master : v, 1), r.withTop (lamp.getBottom()).reduced (4.f, 0.f), juce::Justification::centred);
+        g.setColour (accent.withAlpha (0.6f)); g.drawRoundedRectangle (r, 5.f, 1.4f);
+        drawLearnOverlay (g, *this, proc, (int) getProperties()["lt"]);
+        return;
+    }
     juce::Colour numCol = learn;
     juce::String sub;
     bool synced = false;
@@ -1748,16 +1762,8 @@ void RouteJack::paint (juce::Graphics& g)
 //==============================================================================
 namespace
 {
-// row colours run with frequency, like a spectrum: low rows red / orange, high rows blue / violet; open rows gold / grey
-// SUB BASS .. CYMBAL: red -> bright yellow, one clear step per rank; MELODY / UNIQUE: blues; VOX / ADLIB: greens;
-// FILL / BREAK: greys
-const juce::Colour kitRowCol[] { juce::Colour (0xffe8202e), juce::Colour (0xffff3a2a), juce::Colour (0xffff5a26), juce::Colour (0xffff7a22),
-                                 juce::Colour (0xffff9420), juce::Colour (0xffffad1e), juce::Colour (0xffffc41e), juce::Colour (0xffffda24),
-                                 juce::Colour (0xfffff03a),
-                                 juce::Colour (0xff3f8cff), juce::Colour (0xff6fc4ff),
-                                 juce::Colour (0xff2fd463), juce::Colour (0xff9ae85a),
-                                 juce::Colour (0xffb4b8bf), juce::Colour (0xff7d838c) };
-static_assert (sizeof (kitRowCol) / sizeof (kitRowCol[0]) == bd::numRows, "one colour per kit row");
+// the rank colours (the user's own, see UiProfile.h): kitRowCol[rank]
+struct RowColours { juce::Colour operator[] (int r) const { return ui::prefs().rowCol[juce::jlimit (0, bd::numRows - 1, r)]; } } kitRowCol;
 const char* kitKnobNames[] { "VOL", "PIT", "ATK", "SUS", "LO", "MID", "HI" };
 const char* kitFxNames[] { "REV", "SIZE", "DLY", "TIME", "DRV", "CRU", "FLT", "CHOP", "GLT" };
 constexpr int numFxKnobs = 9;
@@ -1999,11 +2005,11 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     nextBtn.setTooltip ("On half a view: 2 bars when 4 are on screen (hotkey: ] ). Or swipe side to side / Shift + wheel over the steps");
     addAndMakeVisible (followBtn);
     addAndMakeVisible (zoomBtn);
-    rowTop = juce::jlimit (0, bd::numRows - rowsVis, (int) proc.apvts.state.getProperty ("kitRowTop" + juce::String (d), 0));
+    rowTop = juce::jlimit (0, bd::numRows - 1, (int) proc.apvts.state.getProperty ("kitRowTop" + juce::String (d), 0));
     toggle (followBtn, ck::phos);
     followBtn.setTooltip ("FOLLOW: the view moves with the playhead. Off: the view stays where you put it (use < > or [ ]). Hotkey: F");
     followBtn.onClick = [this] { setFollow (followBtn.getToggleState()); };
-    zoomBtn.setTooltip ("Zoom: show 1, 2, 4 (default), 8 or 16 bars. The view moves by half of it. Hotkeys: - and =");
+    zoomBtn.setTooltip ("Zoom: show 1, 2, 4, 8 or 16 (default) bars. A shorter pattern fills the width. The view moves by half of it. Hotkeys: - and =");
     zoomBtn.onClick = [this]
     {
         juce::PopupMenu m;
@@ -2012,7 +2018,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     };
     follow = (bool) proc.apvts.state.getProperty ("kitFollow" + juce::String (d), true);
     followBtn.setToggleState (follow, juce::dontSendNotification);
-    setZoom ((int) proc.apvts.state.getProperty ("kitZoom4_" + juce::String (d), 64));   // 4 bars on screen (scrolls by 2)
+    setZoom ((int) proc.apvts.state.getProperty ("kitZoom5_" + juce::String (d), ui::prefs().zoomBars * bd::stepsPerBar));   // 16 bars on screen
     // what DRAG OUT hands over: the kit loop (WAV / MP3 / MIDI / one WAV per row) or the track itself (a loop of the
     // pattern's length from the playhead's bar, WAV / MP3 / stems). Loops are exactly the pattern's length.
     addAndMakeVisible (exportBox);
@@ -2260,13 +2266,20 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     bandsBtn.setColour (juce::TextButton::buttonOnColourId, ck::lime);
     bandsBtn.setColour (juce::TextButton::textColourOnId, ink);
     bandsBtn.setToggleState (proc.getKit (d).bands.load(), juce::dontSendNotification);
-    bandsBtn.setTooltip ("BANDS: each row plays only its own frequency band (SUB under 80 Hz, MID BASS 85 Hz-1 kHz: body + harmonics, HAT over 5 kHz ...). "
+    bandsBtn.setTooltip ("BANDS: each row plays only its own frequency band (SUB under 80 Hz, MID BASS 60 Hz-4 kHz, HAT over 5 kHz ...). "
                          "Off: every slice plays full range. Right-click a rank name > BAND RANGE to make one rank's band wider (clearer) or tighter.");
     bandsBtn.onClick = [this] { proc.getKit (deck).bands.store (bandsBtn.getToggleState()); };
+    for (auto* b : { &inspPrev, &inspNext })
+    {
+        addAndMakeVisible (b);
+        b->setTooltip (b == &inspPrev ? "The rank's slice before this one" : "The rank's next slice");
+        b->onClick = [this, b] { setSel (insp, proc.getKit (deck).rs[insp].sel.load() + (b == &inspPrev ? -1 : 1), true); };
+    }
     toneBtn.onClick = [this] { setBank (false); };
     fxBtn.onClick = [this] { setBank (true); };
     setView ((bool) proc.apvts.state.getProperty ("kitPads" + juce::String (d), false));
     setBank ((bool) proc.apvts.state.getProperty ("kitFx" + juce::String (d), false));
+    insp = juce::jlimit (0, bd::numRows - 1, (int) proc.apvts.state.getProperty ("kitInsp" + juce::String (d), (int) bd::kick));
 }
 
 void KitPage::setBank (bool fx)
@@ -2284,12 +2297,12 @@ KitPage::Cols KitPage::cols() const
 {
     Cols c {};
     const float W = (float) getWidth();
-    // one cluster per row on the left: PLAY, name, < slice >, M, S, dice, clear. Then the grid, the knobs, reverse, drag.
-    c.play = 0.f; c.name = 7.f;   /* (the ranks' scroll bar sits at the left edge) */   /* (no HEAR column: KIT / LOOP tabs sit left of the page) */ c.hitL = c.name + 56.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 80.f;
-    c.m = c.hitR + 15.f; c.s = c.m + 21.f; c.dice = c.s + 22.f; c.clr = c.dice + 21.f;
-    c.grid = c.clr + 24.f;
-    c.drag = W; c.rv = c.drag - 23.f;   /* (no WAV column: drag a rank name for its WAV) */ c.sw = c.rv - 23.f; c.dk = c.sw - 23.f; c.knobs = c.dk - knobBankW - 4.f;
-    c.gridW = c.knobs - 8.f - c.grid;
+    // on each rank: grip (drag = its place in the list), name, < slice >, M, S, DK. Then the steps, all the way to the right.
+    // The rest of a rank's controls are in the strip under the list, for the rank you picked
+    c.play = 0.f; c.grip = 7.f; c.name = c.grip + 12.f; c.hitL = c.name + 62.f; c.hitName = c.hitL + 14.f; c.hitR = c.hitName + 84.f;
+    c.m = c.hitR + 15.f; c.s = c.m + 21.f; c.dk = c.s + 21.f;
+    c.grid = c.dk + 25.f;
+    c.gridW = W - 4.f - c.grid;
     return c;
 }
 
@@ -2303,7 +2316,7 @@ juce::Rectangle<float> KitPage::cellRect (int r, int kk) const
 juce::Rectangle<float> KitPage::padRect (int pad) const
 {
     auto c = cols();
-    const float h = (float) bodyH - 8.f, gap = 8.f;
+    const float h = juce::jlimit (150.f, 420.f, (float) (getHeight() - headH - inspH)) - 8.f, gap = 8.f;
     const float sz = juce::jmin ((h - 2 * gap) / 3.f, (c.gridW * 0.6f - 2 * gap) / 3.f);
     const int cx = pad % 3, cy = 2 - pad / 3;   // pad 1 bottom left, as on an MPC
     return { c.grid + 6.f + cx * (sz + gap), (float) headH + 4.f + cy * (sz + gap), sz, sz };
@@ -2360,38 +2373,42 @@ void KitPage::resized()
         // left of the grid: PLAYING / EDIT / NEXT (one rank list now: no DRUMS / MUSIC page keys)
         status.setBounds (4, y2, juce::jmax (0, (int) c.grid - 34), 22);
     }
+    const int body = juce::jmax (minRowH(), getHeight() - headH - inspH);
+    nVis = juce::jlimit<int> (1, bd::numRows, body / minRowH());
+    rowTop = juce::jlimit (0, bd::numRows - nVis, rowTop);
+    rowH = juce::jlimit (minRowH(), 44, body / nVis);
+    // the strip for the picked rank: name, < slice >, dice, clear, swing, reverse | TONE / FX and their knobs | the kit's BANDS, SWING
     {
-        auto bank = juce::Rectangle<int> ((int) c.knobs, y2, (int) knobBankW, 22);
-        toneBtn.setBounds (bank.removeFromLeft (58).reduced (1, 0));
-        fxBtn.setBounds (bank.removeFromLeft (46).reduced (1, 0));
-        bandsBtn.setBounds (bank.removeFromLeft (bank.getWidth() / 2 - 4).reduced (1, 0));
-        swingBox.setBounds (bank.withRight ((int) c.rv + 20).reduced (1, 0));
+        auto st = getLocalBounds().removeFromBottom (inspH).withTrimmedTop (4);
+        const int bh = 26, by = st.getCentreY() - bh / 2;
+        int x = 130;
+        auto put = [&] (juce::Component& q, int w) { q.setBounds (x, by, w, bh); x += w + 2; };
+        put (inspPrev, 22); x += 118; put (inspNext, 22); x += 8;
+        for (int r = 0; r < bd::numRows; ++r)
+            for (auto* b : { diceB[r], clrB[r], swB[r], revB[r] })
+            {
+                const int k = b == diceB[r] ? 0 : b == clrB[r] ? 1 : b == swB[r] ? 2 : 3;
+                b->setBounds (r == insp ? juce::Rectangle<int> (x + k * 30, by, 28, bh) : juce::Rectangle<int>());
+            }
+        x += 4 * 30 + 10;
+        put (toneBtn, 52); put (fxBtn, 40); x += 8;
+        auto right = st.removeFromRight (186).withY (by).withHeight (bh);
+        bandsBtn.setBounds (right.removeFromLeft (62).reduced (1, 0));
+        swingBox.setBounds (right.reduced (1, 0));
+        inspKnobs = juce::Rectangle<int> (x, st.getY(), juce::jmax (9, juce::jmin (9 * 78, st.getRight() - 8 - x)), st.getHeight());
     }
-    rowH = juce::jlimit (20, 44, (getHeight() - headH) / juce::jmax (1, pageR1() - pageR0()));
     for (int r = 0; r < bd::numRows; ++r)
     {
-        if (! onPage (r))
-        {
-            // the other page's ranks: their controls fold away (zero size keeps the TONE / FX bank's visibility as it is)
-            for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setBounds ({});
-            for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setBounds ({});
-            for (auto* b : { muteB[r], revB[r], swB[r], soloB[r], diceB[r], clrB[r] }) b->setBounds ({});
-            playB[r]->setVisible (false); drags[r]->setVisible (false);
-            continue;
-        }
+        const float tw = inspKnobs.getWidth() / 7.f, fw = inspKnobs.getWidth() / (float) numFxKnobs;
+        const int ky = inspKnobs.getY() + 10, kh = inspKnobs.getHeight() - 10;
+        // (zero size folds a knob away and keeps the TONE / FX bank's visibility as it is)
+        for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setBounds (r == insp ? juce::Rectangle<int> (inspKnobs.getX() + (int) (k * tw), ky, (int) tw, kh) : juce::Rectangle<int>());
+        for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setBounds (r == insp ? juce::Rectangle<int> (inspKnobs.getX() + (int) (k * fw), ky, (int) fw, kh) : juce::Rectangle<int>());
+        playB[r]->setVisible (false); drags[r]->setVisible (false);
         auto rr = rowRect (r);
-        const int y = (int) rr.getY(), rh = (int) rr.getHeight();
-        const float tw = knobBankW / 7.f, fw = knobBankW / numFxKnobs;
-        for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setBounds ((int) (c.knobs + k * tw), y, (int) tw, rh);
-        for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setBounds ((int) (c.knobs + k * fw), y, (int) fw, rh);
-        playB[r]->setVisible (false);   // no HEAR buttons: click the rank name (track paused) to hear the rank
-        muteB[r]->setBounds ((int) c.m, y + 2, 20, rh - 4);
-        revB[r]->setBounds ((int) c.rv, y + 2, 20, rh - 4);
-        swB[r]->setBounds ((int) c.sw, y + 2, 20, rh - 4);
-        soloB[r]->setBounds ((int) c.s, y + 2, 20, rh - 4);
-        drags[r]->setVisible (false);
-        diceB[r]->setBounds ((int) c.dice, y + 2, 20, rh - 4);
-        clrB[r]->setBounds ((int) c.clr, y + 2, 20, rh - 4);
+        const bool onp = onPage (r);
+        muteB[r]->setBounds (onp ? juce::Rectangle<int> ((int) c.m, (int) rr.getY() + 2, 20, rowH - 4) : juce::Rectangle<int>());
+        soloB[r]->setBounds (onp ? juce::Rectangle<int> ((int) c.s, (int) rr.getY() + 2, 20, rowH - 4) : juce::Rectangle<int>());
     }
     // pad view: the controls sit right of the 3 x 3 pads
     auto pr = padRect (2);
@@ -2450,7 +2467,8 @@ void KitPage::setZoom (int steps)
     zoomBars = 1;
     while (zoomBars * bd::stepsPerBar < steps && zoomBars < 16) zoomBars *= 2;
     page = first / juce::jmax (1, vis() / 2);
-    proc.apvts.state.setProperty ("kitZoom4_" + juce::String (deck), zoomBars * bd::stepsPerBar, nullptr);
+    proc.apvts.state.setProperty ("kitZoom5_" + juce::String (deck), zoomBars * bd::stepsPerBar, nullptr);
+    if (isShowing() && ui::prefs().zoomBars != zoomBars) { ui::prefs().zoomBars = zoomBars; ui::prefs().keep(); }
     const int bars = zoomBars;
     zoomBtn.setButtonText (juce::String (bars) + (bars == 1 ? " BAR" : " BARS"));
     repaint();
@@ -2475,9 +2493,33 @@ void KitPage::pageBy (int delta)
     repaint();
 }
 
+void KitPage::setInsp (int r)
+{
+    r = juce::jlimit (0, bd::numRows - 1, r);
+    if (r == insp) return;
+    insp = r;
+    proc.apvts.state.setProperty ("kitInsp" + juce::String (deck), r, nullptr);
+    resized();
+    repaint();
+}
+
+// the user's colours or rank order changed (here, on another deck, or a profile was loaded)
+void KitPage::prefsChanged()
+{
+    prefsGen = ui::prefs().gen;
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        for (int k = 0; k < 7; ++k) knobs[r * 7 + k]->setColour (juce::Slider::rotarySliderFillColourId, kitRowCol[r]);
+        for (int k = 0; k < numFxKnobs; ++k) fxKnobs[r * numFxKnobs + k]->setColour (juce::Slider::rotarySliderFillColourId, kitRowCol[r]);
+    }
+    hasSel = false;
+    resized();
+    repaint();
+}
+
 void KitPage::scrollRowsTo (int top)
 {
-    top = juce::jlimit (0, bd::numRows - rowsVis, top);
+    top = juce::jlimit (0, bd::numRows - nVis, top);
     if (top == rowTop) return;
     rowTop = top;
     proc.apvts.state.setProperty ("kitRowTop" + juce::String (deck), top, nullptr);
@@ -2487,14 +2529,14 @@ void KitPage::scrollRowsTo (int top)
 
 juce::Rectangle<float> KitPage::rowBar() const
 {
-    return { 0.f, (float) headH + 2.f, 4.f, (float) (rowsVis * rowH) - 4.f };
+    return { 0.f, (float) headH + 2.f, 4.f, (float) (nVis * rowH) - 4.f };
 }
 
 int KitPage::rowAt (float y) const
 {
     if (y < headH) return -1;
-    const int r = pageR0() + (int) std::floor ((y - headH) / (float) rowH);
-    return r < pageR1() ? r : -1;
+    const int q = pageR0() + (int) std::floor ((y - headH) / (float) rowH);
+    return q < pageR1() ? ui::prefs().order[q] : -1;
 }
 
 int KitPage::hoverRow() const
@@ -2525,6 +2567,7 @@ void KitPage::setSel (int row, int sel, bool doAudition)
     const int n = (int) k->rows[row].size();
     sel = ((sel % n) + n) % n;
     kit.rs[row].sel.store (sel);
+    setInsp (row);
     if (doAudition) proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + sel);
     repaint();
 }
@@ -3468,6 +3511,73 @@ void KitPage::refreshBankMarks (bool force)
     }
 }
 
+// a rank's look: its colour (swatches, or any colour) and its place in the list
+namespace
+{
+struct RankColourPicker : public juce::Component, private juce::ChangeListener
+{
+    RankColourPicker (int rank) : r (rank)
+    {
+        addAndMakeVisible (sel);
+        sel.setCurrentColour (ui::prefs().rowCol[r]);
+        sel.addChangeListener (this);
+        setSize (300, 320);
+    }
+    ~RankColourPicker() override { sel.removeChangeListener (this); ui::prefs().keep(); }
+    void resized() override { sel.setBounds (getLocalBounds()); }
+    void changeListenerCallback (juce::ChangeBroadcaster*) override { ui::prefs().rowCol[r] = sel.getCurrentColour().withAlpha (1.f); ++ui::prefs().gen; }
+    int r;
+    juce::ColourSelector sel { juce::ColourSelector::showColourAtTop | juce::ColourSelector::editableColour | juce::ColourSelector::showColourspace };
+};
+}
+
+void KitPage::addLookItems (juce::PopupMenu& m, int r)
+{
+    auto safe = juce::Component::SafePointer<KitPage> (this);
+    auto changed = [safe] { ++ui::prefs().gen; ui::prefs().keep(); if (safe != nullptr) safe->prefsChanged(); };
+    juce::PopupMenu sw;
+    static const struct { const char* n; juce::uint32 c; } cols16[] {
+        { "Red", 0xffe8202e }, { "Orange", 0xffff7a22 }, { "Amber", 0xffffad1e }, { "Yellow", 0xfffff03a }, { "Lime", 0xff9ae85a }, { "Green", 0xff2fd463 },
+        { "Teal", 0xff1fd0b0 }, { "Cyan", 0xff35d6ff }, { "Blue", 0xff3f8cff }, { "Indigo", 0xff7a6cff }, { "Violet", 0xffb05cff }, { "Pink", 0xffff5cb8 },
+        { "Rose", 0xffff8a9a }, { "White", 0xfff2f2f2 }, { "Grey", 0xff9aa0a8 } };
+    for (auto& q : cols16)
+    {
+        juce::PopupMenu::Item it (q.n);
+        it.itemID = 9000; it.colour = juce::Colour (q.c); it.isTicked = ui::prefs().rowCol[r] == juce::Colour (q.c);
+        it.action = [r, c = juce::Colour (q.c), changed] { ui::prefs().rowCol[r] = c; changed(); };
+        sw.addItem (it);
+    }
+    sw.addSeparator();
+    sw.addItem ("Any colour...", [safe, r]
+    {
+        if (safe == nullptr) return;
+        auto c = safe->cols();
+        juce::CallOutBox::launchAsynchronously (std::make_unique<RankColourPicker> (r),
+            safe->localAreaToGlobal (juce::Rectangle<float> (c.name, safe->rowRect (r).getY(), c.hitL - c.name, (float) safe->rowH).toNearestInt()), nullptr);
+    });
+    sw.addItem ("This rank's default", [r, changed] { ui::prefs().rowCol[r] = ui::UiPrefs::defaultColours()[r]; changed(); });
+    sw.addItem ("Every rank's default", [changed] { ui::prefs().resetColours(); changed(); });
+    m.addSectionHeader ("LOOK  " + bd::rowTitle (r));
+    m.addSubMenu ("Colour", sw);
+    const bool free = ! ui::prefs().locked;
+    const int at = ui::prefs().posOf (r);
+    juce::PopupMenu pl;
+    pl.addItem ("To the top", free && at > 0, false, [r, changed] { ui::prefs().moveRank (r, 0); changed(); });
+    pl.addItem ("Up", free && at > 0, false, [r, at, changed] { ui::prefs().moveRank (r, at - 1); changed(); });
+    pl.addItem ("Down", free && at < bd::numRows - 1, false, [r, at, changed] { ui::prefs().moveRank (r, at + 1); changed(); });
+    pl.addItem ("To the bottom", free && at < bd::numRows - 1, false, [r, changed] { ui::prefs().moveRank (r, bd::numRows - 1); changed(); });
+    pl.addSeparator();
+    pl.addItem ("Default order", free, false, [changed] { ui::prefs().resetOrder(); changed(); });
+    m.addSubMenu ("Move (or drag its grip)", pl);
+}
+
+void KitPage::rankMenu (int r)
+{
+    juce::PopupMenu m;
+    addLookItems (m, r);
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
 void KitPage::sliceMenu (int r)
 {
     auto& kit = proc.getKit (deck);
@@ -3524,12 +3634,14 @@ void KitPage::sliceMenu (int r)
     m.addItem (6, "Open the slice bank folder");
     m.addItem (7, "Open the favourites folder");
     m.addItem (9, "Open the slice bank browser...");
+    m.addSeparator();
+    addLookItems (m, r);
     auto c = cols();
     auto area = juce::Rectangle<float> (c.name, rowRect (r).getY(), c.hitR + 14.f - c.name, (float) rowH);
     m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (area.toNearestInt())),
                      [safe = juce::Component::SafePointer<KitPage> (this), r, h, hitNm, isFav] (int res)
                      {
-                         if (safe == nullptr || res <= 0) return;
+                         if (safe == nullptr || res <= 0 || res == 9000) return;   // (9000: a colour, done by its own action)
                          auto& pr = safe->proc;
                          const int d = safe->deck;
                          auto say = [&] (const juce::String& t) { safe->note = t; safe->noteUntil = juce::Time::getMillisecondCounter() + 4000; };
@@ -3550,7 +3662,7 @@ void KitPage::sliceMenu (int r)
                              else if (res == 320)
                              {
                                  const int b = juce::jmax ((int) kt.hitBus[r][h].load(), kt.rs[r].bus.load());
-                                 if (auto* ed = safe->findParentComponentOfClass<MeltdeckEditor>(); ed != nullptr && b > 0)
+                                 if (auto* ed = MeltdeckEditor::of (*safe); ed != nullptr && b > 0)
                                  { if (auto* rd = ed->getRackDrawer()) rd->setBus (rk::kitBus (d, b - 1)); ed->setRackOpen (true); }
                              }
                              safe->repaint();
@@ -3566,7 +3678,7 @@ void KitPage::sliceMenu (int r)
                          }
                          if (res == 9)
                          {
-                             if (auto* ed = safe->findParentComponentOfClass<MeltdeckEditor>()) ed->showBankBrowser();
+                             if (auto* ed = MeltdeckEditor::of (*safe)) ed->showBankBrowser();
                              return;
                          }
                          if (res == 8)
@@ -3665,12 +3777,12 @@ void KitPage::copySel()
     for (int r = 0; r < clip.rows; ++r)
         for (int s = 0; s < clip.steps; ++s)
         {
-            clip.hit[(size_t) (r * clip.steps + s)] = kit.hitAt (p, selR0 + r, selS0 + s);
-            clip.vel[(size_t) (r * clip.steps + s)] = kit.rawAt (p, selR0 + r, selS0 + s);
-            clip.split[(size_t) (r * clip.steps + s)] = kit.splitAt (p, selR0 + r, selS0 + s) ? 1 : 0;
+            clip.hit[(size_t) (r * clip.steps + s)] = kit.hitAt (p, rankAt (selR0 + r), selS0 + s);
+            clip.vel[(size_t) (r * clip.steps + s)] = kit.rawAt (p, rankAt (selR0 + r), selS0 + s);
+            clip.split[(size_t) (r * clip.steps + s)] = kit.splitAt (p, rankAt (selR0 + r), selS0 + s) ? 1 : 0;
         }
     cursorSt = (selS1 + 1) % juce::jmax (1, totalSteps());   // past the end: the paste point wraps to the start
-    cursorR = selR0;
+    cursorR = rankAt (selR0);
     repaint();
 }
 
@@ -3680,11 +3792,11 @@ void KitPage::pasteAt (int step, int row)
     proc.backup ("before paste", true);
     auto& kit = proc.getKit (deck);
     const int p = kit.editPat.load(), total = totalSteps();
-    const int r0 = clip.rows == 1 ? row : clip.row0;
+    const int r0 = clip.rows == 1 ? ui::prefs().posOf (row) : clip.row0;   // (places in the list, as you see them)
     for (int r = 0; r < clip.rows; ++r)
         for (int s = 0; s < clip.steps; ++s)
         {
-            const int rr = r0 + r, ss = total > 0 ? (step + s) % total : -1;   // a paste past the end wraps round to bar 1
+            const int rr = r0 + r < bd::numRows ? rankAt (r0 + r) : -1, ss = total > 0 ? (step + s) % total : -1;   // a paste past the end wraps round to bar 1
             if (rr < 0 || rr >= bd::numRows || ss < 0 || ss >= total) continue;
             kit.setStep (p, rr, ss, clip.hit[(size_t) (r * clip.steps + s)], clip.vel[(size_t) (r * clip.steps + s)]);
             if ((size_t) (r * clip.steps + s) < clip.split.size()) kit.setSplit (p, rr, ss, clip.split[(size_t) (r * clip.steps + s)] != 0 && clip.hit[(size_t) (r * clip.steps + s)] > 0);
@@ -3702,7 +3814,7 @@ void KitPage::duplicateSel()
     if (! hasSel) return;
     const int after = selS1 + 1;
     copySel();
-    pasteAt (after, selR0);
+    pasteAt (after, rankAt (selR0));
 }
 
 void KitPage::deleteSel()
@@ -3712,7 +3824,7 @@ void KitPage::deleteSel()
     auto& kit = proc.getKit (deck);
     const int p = kit.editPat.load();
     for (int r = selR0; r <= selR1; ++r)
-        for (int s = selS0; s <= selS1; ++s) kit.setStep (p, r, s, 0);
+        for (int s = selS0; s <= selS1; ++s) kit.setStep (p, rankAt (r), s, 0);
     repaint();
 }
 
@@ -3746,7 +3858,7 @@ bool KitPage::keyPressed (const juce::KeyPress& key)
     if (hr >= 0 && (kc == juce::KeyPress::leftKey || kc == juce::KeyPress::rightKey))
     {
         const int dlt = kc == juce::KeyPress::leftKey ? -1 : 1;
-        if (hasSel && hr >= selR0 && hr <= selR1) nudgeHits (hr, dlt);
+        if (hasSel && inSel (hr)) nudgeHits (hr, dlt);
         else setSel (hr, proc.getKit (deck).rs[hr].sel.load() + dlt, true);
         return true;
     }
@@ -3767,6 +3879,7 @@ bool KitPage::keyPressed (const juce::KeyPress& key)
 void KitPage::tick()
 {
     refreshBankMarks (false);   // a new kit or song: look up its bank marks once
+    if (prefsGen != ui::prefs().gen) prefsChanged();
     auto& kit = proc.getKit (deck);
     const int st = kit.uiState.load();
     auto k = kit.getKitForGui();
@@ -3852,11 +3965,23 @@ void KitPage::tick()
     dupBtn.setEnabled (hasSel);
     pasteBtn.setEnabled (clip.rows > 0);
     if (padView) { repaint(); return; }
-    // the moving parts are the header and the grid (left of the knob bank): repainting the whole page every frame
-    // also redrew ~110 knobs, which was most of the app's drawing time
+    // the moving parts: the header and the rank names (levels) each frame. The steps (up to 12 x 256 of them) only when
+    // something there changed: the playhead, the view, a mute, an edit from elsewhere
     const auto c = cols();
     repaint (0, 0, getWidth(), headH);
-    repaint (0, headH, juce::jmax (0, (int) std::ceil (c.knobs) - 2), getHeight() - headH);
+    repaint (0, headH, (int) std::ceil (c.grid) - 1, getHeight() - headH - inspH);
+    juce::uint64 sig = 1469598103934665603ull;
+    auto mix = [&sig] (juce::uint64 v) { sig = (sig ^ v) * 1099511628211ull; };
+    const int ep = kit.editPat.load();
+    mix ((juce::uint64) first); mix ((juce::uint64) vis()); mix ((juce::uint64) ep); mix ((juce::uint64) totalSteps()); mix ((juce::uint64) (size_t) k.get());
+    for (int q = 0; q < 2; ++q) mix ((juce::uint64) (kit.uiPatG[q].load() == ep ? kit.uiStepG[q].load() + 2 : 1));
+    mix (proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f ? 1 : 0);
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        mix ((kit.rs[r].mute.load() ? 1u : 0u) | (kit.rs[r].solo.load() ? 2u : 0u) | (kit.rs[r].backward.load() ? 4u : 0u));
+        if (onPage (r)) for (int q = first; q < juce::jmin (totalSteps(), first + vis()); ++q) mix ((juce::uint64) kit.hitAt (ep, r, q) * 256u + (juce::uint64) kit.rawAt (ep, r, q) + (kit.splitAt (ep, r, q) ? 65536u : 0u));
+    }
+    if (sig != gridSig) { gridSig = sig; repaint ((int) c.grid - 1, headH, getWidth(), getHeight() - headH - inspH); }
 }
 
 void KitPage::paint (juce::Graphics& g)
@@ -3915,16 +4040,18 @@ void KitPage::paint (juce::Graphics& g)
         g.setColour (ck::inkC); g.fillRect (strip);
         g.setColour (col.withAlpha (0.5f));
         g.fillRect (strip.getX() + strip.getWidth() * first / (float) total, strip.getY(), strip.getWidth() * count / (float) total, strip.getHeight());
+        // bar numbers over the bars on screen
+        g.setFont (ck::mono (8.5f));
+        for (int st = first; st < first + count; st += bsP)
+        {
+            const float x = c.grid + c.gridW * (st - first) / (float) vs;
+            g.setColour (ck::inkC); g.fillRect (x, strip.getY() - 3.f, 15.f, 10.f);
+            g.setColour (juce::Colours::white.withAlpha (0.85f)); g.drawText (juce::String (st / bsP + 1), juce::Rectangle<float> (x, strip.getY() - 3.f, 15.f, 10.f), juce::Justification::centred, false);
+        }
+        g.setFont (ck::mono (9.5f));
         if (playing >= 0) { g.setColour (ck::paper); g.fillRect (strip.getX() + strip.getWidth() * playing / (float) total, strip.getY() - 1.f, 2.f, strip.getHeight() + 2.f); }
     }
     g.setColour (ck::stencil);
-    {
-        const int nk = fxBank ? numFxKnobs : 7;
-        const float kw = knobBankW / nk;
-        for (int kk = 0; kk < nk; ++kk) fitText (g, (fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (c.knobs + kk * kw, ly - 2.f, kw, 11.f), juce::Justification::centred);
-    }
-    fitText (g, "REV", juce::Rectangle<float> (c.rv - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
-    fitText (g, "SW", juce::Rectangle<float> (c.sw - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
     fitText (g, "DK", juce::Rectangle<float> (c.dk - 2.f, ly - 2.f, 24.f, 11.f), juce::Justification::centred);
     fitText (g, "M", juce::Rectangle<float> (c.m, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
     fitText (g, "S", juce::Rectangle<float> (c.s, ly - 2.f, 20.f, 11.f), juce::Justification::centred);
@@ -3932,13 +4059,19 @@ void KitPage::paint (juce::Graphics& g)
 
     bool anySolo = false;
     for (auto& q : kit.rs) anySolo |= q.solo.load();
-    for (int r = pageR0(); r < pageR1(); ++r)
+    const bool tiny = cw < 8.f;   // 8 or 16 bars on screen: plain bright bars, no frames (they would hide the notes)
+    for (int q = pageR0(); q < pageR1(); ++q)
     {
+        const int r = rankAt (q);
         auto rr = rowRect (r);
         auto rc = kitRowCol[r];
         const bool has = k != nullptr && ! k->rows[r].empty();
         const bool audible = has && ! kit.rs[r].mute.load() && (! anySolo || kit.rs[r].solo.load());
-        if (r % 2 == 0) { g.setColour (ck::inkC.withAlpha (0.25f)); g.fillRect (rr); }
+        if (q % 2 == 0) { g.setColour (ck::inkC.withAlpha (0.25f)); g.fillRect (rr); }
+        if (r == insp) { g.setColour (rc.withAlpha (0.16f)); g.fillRect (rr.withRight (c.grid - 2.f)); g.setColour (rc); g.fillRect (c.grid - 4.f, rr.getY() + 3.f, 2.f, rr.getHeight() - 6.f); }
+        // the grip: three lines; drag it to move the rank up or down the list
+        g.setColour (drag == Drag::order && dragRow == r ? rc : ck::stencil.withAlpha (0.55f));
+        for (int gl = -1; gl <= 1; ++gl) g.fillRect (c.grip + 2.f, rr.getCentreY() + gl * 4.f - 0.5f, 7.f, 1.5f);
         // name + level
         const float lvl = juce::jlimit (0.f, 1.f, kit.uiRowLevel[r].load() * 1.6f);
         auto nm = juce::Rectangle<float> (c.name + 2.f, rr.getY() + 2.f, c.hitL - c.name - 5.f, rr.getHeight() - 4.f);
@@ -4001,7 +4134,13 @@ void KitPage::paint (juce::Graphics& g)
             const float vel = v != 0 ? (float) kit.velAt (ep, r, st) / 127.f : 1.f;
             const bool beat = st % 4 == 0;
             const juce::Colour sc = (has ? rc : ck::stencil).withAlpha (on && audible ? 1.f : 0.45f);
-            if (skin.skin == cockpit)
+            if (tiny)
+            {
+                const bool evenBeat = ((st / 4) & 1) == 0;
+                g.setColour (v != 0 ? sc.withMultipliedBrightness (0.45f + 0.55f * vel) : (evenBeat ? ck::slateShade : ck::inkC).withAlpha (beat ? 0.95f : 0.7f));
+                g.fillRect (v != 0 ? cell.expanded (0.5f, 0.f) : cell);
+            }
+            else if (skin.skin == cockpit)
                 drawCockpitStep (g, cell, v != 0, v != 0 ? sc.withMultipliedBrightness (0.35f + 0.65f * vel) : sc, beat, false);
             else
             {
@@ -4011,10 +4150,13 @@ void KitPage::paint (juce::Graphics& g)
             if (v != 0)
             {
                 // velocity bar along the bottom of the step
+                if (! tiny)
+                {
                 g.setColour (ck::inkC.withAlpha (0.7f));
                 g.fillRect (cell.getX() + 1.f, cell.getBottom() - 3.f, cell.getWidth() - 2.f, 2.f);
                 g.setColour (ck::paper.withAlpha (0.85f));
                 g.fillRect (cell.getX() + 1.f, cell.getBottom() - 3.f, (cell.getWidth() - 2.f) * vel, 2.f);
+                }
                 if (kit.revAt (ep, r, st) != kit.rs[r].backward.load())
                 {
                     // reversed: a small left-pointing wedge in the top-left corner
@@ -4061,16 +4203,48 @@ void KitPage::paint (juce::Graphics& g)
                 }
                 else
                 {
-                    g.setColour (ck::stencil.withAlpha (0.5f));
-                    g.fillRect (gapX - 0.5f, rr.getY() + 1.f, 1.f, rr.getHeight() - 2.f);
+                    g.setColour (ck::stencil.withAlpha (tiny ? 0.8f : 0.5f));
+                    g.fillRect (gapX - 0.5f, rr.getY() + (tiny ? 0.f : 1.f), 1.f, rr.getHeight() - (tiny ? 0.f : 2.f));
                 }
             }
         }
     }
 
-    // DUCK whips: a cable from each ducked rank's handle to the rank it ducks under
-    for (int r = pageR0(); r < pageR1(); ++r)
+    // where a dragged rank will land
+    if (drag == Drag::order && orderTo >= 0)
     {
+        const float y = (float) headH + (juce::jlimit (pageR0(), pageR1(), orderTo) - pageR0()) * rowH;
+        g.setColour (ck::orange); g.fillRect (c.grip, y - 1.5f, (float) getWidth() - c.grip, 3.f);
+    }
+    // the strip for the picked rank
+    {
+        auto st = getLocalBounds().removeFromBottom (inspH).withTrimmedTop (4).toFloat();
+        const auto rc = kitRowCol[insp];
+        const bool has = k != nullptr && ! k->rows[insp].empty();
+        g.setColour (ck::inkC.withAlpha (ck::daylight ? 0.12f : 0.55f)); g.fillRoundedRectangle (st, 4.f);
+        g.setColour (rc); g.fillRoundedRectangle (st.withWidth (5.f), 2.f);
+        g.setFont (ck::mono (12.5f));
+        fitText (g, bd::rowNames[insp], st.withTrimmedLeft (14.f).withWidth (112.f), juce::Justification::centredLeft);
+        auto lcd = inspPrev.getBounds().toFloat().withX ((float) inspPrev.getRight() + 2.f).withRight ((float) inspNext.getX() - 2.f);
+        g.setColour (ck::screen); g.fillRect (lcd); g.setColour (ck::slateLo); g.drawRect (lcd, 1.f);
+        g.setFont (ck::mono (10.5f)); g.setColour (ck::phos.withAlpha (has ? 1.f : 0.35f));
+        if (has)
+        {
+            const int sel = juce::jlimit (0, (int) k->rows[insp].size() - 1, kit.rs[insp].sel.load());
+            fitText (g, k->rows[insp][(size_t) sel].name, lcd.reduced (5.f, 0.f).withTrimmedRight (32.f), juce::Justification::centredLeft);
+            fitText (g, juce::String (sel + 1) + "/" + juce::String ((int) k->rows[insp].size()), lcd.reduced (5.f, 0.f), juce::Justification::centredRight);
+        }
+        else fitText (g, "no slices", lcd.reduced (5.f, 0.f), juce::Justification::centredLeft);
+        const int nk = fxBank ? numFxKnobs : 7;
+        const float kw = inspKnobs.getWidth() / (float) nk;
+        g.setColour (ck::stencil); g.setFont (ck::mono (9.5f));
+        for (int kk = 0; kk < nk; ++kk) fitText (g, (fxBank ? kitFxNames : kitKnobNames)[kk], juce::Rectangle<float> (inspKnobs.getX() + kk * kw, st.getY() + 1.f, kw, 11.f), juce::Justification::centred);
+    }
+
+    // DUCK whips: a cable from each ducked rank's handle to the rank it ducks under
+    for (int q = pageR0(); q < pageR1(); ++q)
+    {
+        const int r = rankAt (q);
         const auto a = whipEnd (r);
         const int ds = kit.rs[r].duckSrc.load();
         const bool linked = ds >= 0 && ds < bd::numRows && ds != r;
@@ -4092,7 +4266,7 @@ void KitPage::paint (juce::Graphics& g)
         {
             // a link to a rank on the other page runs to the page edge, with that rank's name there
             if (! onPage (r) && ! onPage (ds)) continue;
-            const float edgeY = r < pageR0() || ds < pageR0() ? (float) headH + 2.f : (float) (headH + (pageR1() - pageR0()) * rowH) - 2.f;
+            const float edgeY = posOf (r) < pageR0() || posOf (ds) < pageR0() ? (float) headH + 2.f : (float) (headH + (pageR1() - pageR0()) * rowH) - 2.f;
             const auto a = onPage (r) ? whipEnd (r) : juce::Point<float> (whipEnd (ds).x + 14.f, edgeY);
             const auto b = onPage (ds) ? whipEnd (ds) : juce::Point<float> (whipEnd (r).x + 14.f, edgeY);
             cable (a, b, kitRowCol[r].withAlpha (0.85f), 1.6f);   // the colour of the rank it comes from
@@ -4111,12 +4285,12 @@ void KitPage::paint (juce::Graphics& g)
         auto end = ok ? whipEnd (tr) : whipPos;
         // its rank is on the other page now (the page changed while dragging): it starts at the page edge
         const auto start = onPage (dragRow) ? whipEnd (dragRow)
-                                            : juce::Point<float> (whipEnd (pageR0()).x + 14.f, dragRow < pageR0() ? (float) headH + 2.f
+                                            : juce::Point<float> (whipEnd (rankAt (pageR0())).x + 14.f, posOf (dragRow) < pageR0() ? (float) headH + 2.f
                                                                                                          : (float) (headH + (pageR1() - pageR0()) * rowH) - 2.f);
         cable (start, end, ok ? kitRowCol[dragRow] : ck::stencil, 2.f);
         juce::String t = ok ? juce::String (bd::rowNames[dragRow]) + " DUCKS UNDER " + bd::rowNames[tr] : juce::String ("DROP ON A RANK (OFF HERE)");
         g.setFont (ck::mono (9.5f));
-        auto tip = juce::Rectangle<float> (juce::jmax (4.f, end.x - 230.f), end.y - 8.f, 200.f, 16.f);
+        auto tip = juce::Rectangle<float> (end.x + 24.f, end.y - 8.f, 220.f, 16.f);
         g.setColour (ck::inkC.withAlpha (0.92f)); g.fillRoundedRectangle (tip, 3.f);
         g.setColour (ok ? kitRowCol[tr] : ck::stencil); fitText (g, t, tip, juce::Justification::centred);
     }
@@ -4124,7 +4298,7 @@ void KitPage::paint (juce::Graphics& g)
     if (! padView)
     {
         // the cursor (paste point) and the selection box
-        if (cursorSt >= first && cursorSt < first + vs)
+        if (cursorSt >= first && cursorSt < first + vs && onPage (cursorR))
         {
             // the paste point: an orange line, and a marker on the row a one-row paste goes to
             auto cr = cellRect (cursorR, cursorSt - first);
@@ -4138,7 +4312,7 @@ void KitPage::paint (juce::Graphics& g)
             const int ra = juce::jmax (selR0, pageR0()), rb = juce::jmin (selR1, pageR1() - 1);
             if (a <= b && ra <= rb)
             {
-                auto sr = cellRect (ra, a - first).getUnion (cellRect (rb, b - first)).expanded (1.5f, 1.5f);
+                auto sr = cellRect (rankAt (ra), a - first).getUnion (cellRect (rankAt (rb), b - first)).expanded (1.5f, 1.5f);
                 g.setColour (ck::orange.withAlpha (0.12f)); g.fillRect (sr);
                 g.setColour (ck::orange); g.drawRect (sr, 1.2f);
                 ck::brackets (g, sr.expanded (1.f), 5.f, 1.6f);
@@ -4221,26 +4395,27 @@ void KitPage::paint (juce::Graphics& g)
                          "Drag a slice name (left) onto a pad to put it there.",
                          "Keys: T Y U / G H J / B N M play the pads, 5 6 7 8 = bank.", "MIDI: ch 10, notes 36-71 (4 banks), or LEARN.",
                          "REC > STEPS: what you drum is written on the rank's steps.", "CLICK: metronome; the box sets the time signature." };
-    auto hl = info.withY ((float) headH + 188.f).withHeight (23.f);   // under the pad controls; each line may wrap once
+    auto hl = info.getWidth() > 620.f ? info.withTrimmedLeft (270.f).withHeight (23.f)   // beside the pad controls when there is room
+                                      : info.withY ((float) headH + 188.f).withHeight (23.f);   // under the pad controls; each line may wrap once
     for (auto* line : help) { g.drawFittedText (line, hl.toNearestInt(), juce::Justification::topLeft, 2, 1.f); hl.translate (0.f, 24.f); }
 }
 
 void KitPage::paintOverChildren (juce::Graphics& g)
 {
-    if (padView) return;
-    // the rank list's scroll bar: where the 9 ranks on screen sit in all 15 (drag it, or scroll over the rank names)
+    if (padView || nVis >= bd::numRows) return;
+    // the rank list's scroll bar: where the ranks on screen sit in all 15 (drag it, or scroll over the rank names)
     auto bar = rowBar();
     g.setColour (ck::inkC.withAlpha (0.8f));
     g.fillRoundedRectangle (bar, 2.f);
     const float n = (float) bd::numRows;
-    auto thumb = bar.withY (bar.getY() + bar.getHeight() * rowTop / n).withHeight (bar.getHeight() * rowsVis / n);
+    auto thumb = bar.withY (bar.getY() + bar.getHeight() * rowTop / n).withHeight (bar.getHeight() * nVis / n);
     g.setColour (col.withAlpha (rowBarDrag ? 1.f : 0.75f));
     g.fillRoundedRectangle (thumb, 2.f);
     // a hint that more ranks sit above / below
     g.setColour (ck::stencil);
     g.setFont (ck::mono (8.f));
     if (rowTop > 0) g.drawText (juce::CharPointer_UTF8 ("\xe2\x96\xb2"), juce::Rectangle<float> (6.f, (float) headH - 11.f, 10.f, 10.f), juce::Justification::centred);
-    if (rowTop < bd::numRows - rowsVis) g.drawText (juce::CharPointer_UTF8 ("\xe2\x96\xbc"), juce::Rectangle<float> (6.f, bar.getBottom() + 1.f, 10.f, 10.f), juce::Justification::centred);
+    if (rowTop < bd::numRows - nVis) g.drawText (juce::CharPointer_UTF8 ("\xe2\x96\xbc"), juce::Rectangle<float> (6.f, bar.getBottom() + 1.f, 10.f, 10.f), juce::Justification::centred);
 }
 
 void KitPage::mouseDown (const juce::MouseEvent& e)
@@ -4315,11 +4490,20 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     if (r < 0) { if (e.mods.isPopupMenu()) RightClickGuard::toParent (*this, e); return; }
     auto k = kit.getKitForGui();
     const bool has = k != nullptr && ! k->rows[r].empty();
+    setInsp (r);
+    if (p.x >= c.grip - 2.f && p.x < c.name && ! padView && ! e.mods.isPopupMenu())
+    {
+        if (ui::prefs().locked) { note = "LAYOUT IS LOCKED (LAYOUT > Lock)"; noteUntil = juce::Time::getMillisecondCounter() + 3000; return; }
+        drag = Drag::order; dragRow = r; orderTo = -1;
+        repaint();
+        return;
+    }
     if (e.mods.isPopupMenu())
     {
         // right-click on a rank: only menus (duck, slice bank, step), never a step, a hit or a play
         if (p.x >= c.dk && p.x < c.dk + 21.f) { duckMenu (r); return; }
-        if (p.x >= c.name && p.x < c.hitR + 14.f) { if (has) sliceMenu (r); return; }
+        if (p.x < c.name || (p.x >= c.name && p.x < c.hitR + 14.f && ! has)) { rankMenu (r); return; }
+        if (p.x >= c.name && p.x < c.hitR + 14.f) { sliceMenu (r); return; }
         if (! padView && p.x >= c.grid && p.x < c.grid + c.gridW)
             if (const int st = stepAt (p.x); st >= 0 && st < totalSteps()) { cursorR = r; cursorSt = st; stepMenu (r, st); }
         return;
@@ -4332,7 +4516,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         return;
     }
     // < > : with a box over this row, its steps change hit; without, the hit for new steps changes
-    const bool boxOnRow = hasSel && r >= selR0 && r <= selR1;
+    const bool boxOnRow = hasSel && inSel (r);
     if (e.mods.isPopupMenu() && p.x >= c.name && p.x < c.hitR + 14.f) { if (has) sliceMenu (r); return; }   // SLICE BANK menu
     if (p.x >= c.hitL && p.x < c.hitName) { if (boxOnRow) nudgeHits (r, -1); else setSel (r, kit.rs[r].sel.load() - 1, auditionOn()); return; }
     if (p.x >= c.hitR && p.x < c.hitR + 14.f) { if (boxOnRow) nudgeHits (r, 1); else setSel (r, kit.rs[r].sel.load() + 1, auditionOn()); return; }
@@ -4367,7 +4551,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     {
         // Shift-click: the box grows to here from its first corner, also across pages (select up to the whole pattern)
         drag = Drag::marquee;
-        selR0 = juce::jmin (anchorR, r); selR1 = juce::jmax (anchorR, r);
+        selR0 = juce::jmin (anchorR, posOf (r)); selR1 = juce::jmax (anchorR, posOf (r));
         selS0 = juce::jmin (anchorS, st); selS1 = juce::jmax (anchorS, st);
         repaint();
         return;
@@ -4375,8 +4559,8 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     if (selBtn.getToggleState() || e.mods.isShiftDown())
     {
         drag = Drag::marquee;
-        anchorR = r; anchorS = st;
-        hasSel = true; selR0 = selR1 = r; selS0 = selS1 = st;
+        anchorR = posOf (r); anchorS = st;
+        hasSel = true; selR0 = selR1 = posOf (r); selS0 = selS1 = st;
         repaint();
         return;
     }
@@ -4415,7 +4599,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
     {
         auto bar = rowBar();
         const float f = (e.position.y - bar.getY()) / juce::jmax (1.f, bar.getHeight());
-        scrollRowsTo (juce::roundToInt (f * bd::numRows - rowsVis * 0.5f));
+        scrollRowsTo (juce::roundToInt (f * bd::numRows - nVis * 0.5f));
         return;
     }
     auto& kit = proc.getKit (deck);
@@ -4428,10 +4612,22 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
         // hold the whip at the top or bottom edge of the ranks: the list scrolls, so it can be dropped on any rank
         if (const auto now = juce::Time::getMillisecondCounter(); now > edgeScrollAt)
         {
-            const float top = (float) headH, bot = (float) (headH + rowsVis * rowH);
+            const float top = (float) headH, bot = (float) (headH + nVis * rowH);
             if (e.position.y < top + 10.f && rowTop > 0) { scrollRowsTo (rowTop - 1); edgeScrollAt = now + 180; }
-            else if (e.position.y > bot - 10.f && rowTop < bd::numRows - rowsVis) { scrollRowsTo (rowTop + 1); edgeScrollAt = now + 180; }
+            else if (e.position.y > bot - 10.f && rowTop < bd::numRows - nVis) { scrollRowsTo (rowTop + 1); edgeScrollAt = now + 180; }
         }
+        repaint();
+        return;
+    }
+    if (drag == Drag::order)
+    {
+        // the line shows where the rank goes; hold at an edge to scroll
+        if (const auto now = juce::Time::getMillisecondCounter(); now > edgeScrollAt)
+        {
+            if (e.position.y < headH + 4.f && rowTop > 0) { scrollRowsTo (rowTop - 1); edgeScrollAt = now + 180; }
+            else if (e.position.y > headH + nVis * rowH - 4.f && rowTop < bd::numRows - nVis) { scrollRowsTo (rowTop + 1); edgeScrollAt = now + 180; }
+        }
+        orderTo = juce::jlimit (pageR0(), pageR1(), pageR0() + juce::roundToInt ((e.position.y - headH) / (float) rowH));
         repaint();
         return;
     }
@@ -4474,7 +4670,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
         if (e.position.x > c.grid + c.gridW + 8.f && pageFirst() + vis() < total && juce::Time::getMillisecondCounter() > manualUntil - 3600) { pageBy (1); manualUntil = juce::Time::getMillisecondCounter() + 4000; }
         else if (e.position.x < c.grid - 8.f && pageFirst() > 0 && juce::Time::getMillisecondCounter() > manualUntil - 3600) { pageBy (-1); manualUntil = juce::Time::getMillisecondCounter() + 4000; }
         const int st = juce::jlimit (pageFirst(), juce::jmin (total - 1, pageFirst() + vis() - 1), stepAt (juce::jlimit (c.grid, c.grid + c.gridW - 1.f, e.position.x)));
-        selR0 = juce::jmin (anchorR, r); selR1 = juce::jmax (anchorR, r);
+        selR0 = juce::jmin (anchorR, r); selR1 = juce::jmax (anchorR, r);   // (r: a place in the list)
         selS0 = juce::jmin (anchorS, st); selS1 = juce::jmax (anchorS, st);
         repaint();
         return;
@@ -4535,6 +4731,12 @@ void KitPage::mouseUp (const juce::MouseEvent& e)
     if (rowBarDrag) { rowBarDrag = false; repaint(); return; }
     auto& kit = proc.getKit (deck);
     if (drag == Drag::pad && padDownIdx >= 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, deck, padDownIdx);
+    if (drag == Drag::order && dragRow >= 0 && orderTo >= 0)
+    {
+        const int from = posOf (dragRow), to = orderTo > from ? orderTo - 1 : orderTo;
+        if (to != from) { ui::prefs().moveRank (dragRow, to); ui::prefs().keep(); prefsChanged(); }
+    }
+    orderTo = -1;
     if (drag == Drag::rankName && dragRow >= 0)
     {
         // a click: the deck is paused -> play this rank once (again = stop); playing -> hear its chosen slice
@@ -4582,8 +4784,8 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
     }
     // up / down (trackpad or wheel) over the rank names, the gaps, or the knobs: the rank list scrolls.
     // (Over the steps and the hit names the wheel still flips hits.)
-    const bool swipeZone = ! padView && (e.position.x < c.hitL || (e.position.x >= c.hitR && e.position.x < c.grid)
-                                         || e.position.x >= c.knobs - 4.f || e.position.y > headH + (pageR1() - pageR0()) * rowH);
+    const bool swipeZone = ! padView && (e.position.x < c.hitL || (e.position.x >= c.hitR + 14.f && e.position.x < c.grid)
+                                         || e.position.y > headH + (pageR1() - pageR0()) * rowH);
     if (swipeZone)
     {
         const auto now = juce::Time::getMillisecondCounter();
@@ -4605,7 +4807,7 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
     if (! padView && e.position.x >= c.grid && e.position.x < c.grid + c.gridW)
     {
         const int st = stepAt (e.position.x);
-        if (hasSel && r >= selR0 && r <= selR1 && st >= selS0 && st <= selS1) { nudgeHits (r, delta); return; }
+        if (hasSel && inSel (r) && st >= selS0 && st <= selS1) { nudgeHits (r, delta); return; }
         auto k = kit.getKitForGui();
         const int p = kit.editPat.load();
         if (k != nullptr && st >= 0 && st < totalSteps() && ! k->rows[r].empty())
@@ -4621,7 +4823,7 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
         return;
     }
     // over a hit name: flip through the row's hits (for new steps)
-    if (e.position.x < c.hitL || e.position.x >= c.dice) return;
+    if (e.position.x < c.hitL || e.position.x >= c.hitR + 14.f) return;
     setSel (r, kit.rs[r].sel.load() - delta, false);
 }
 
@@ -5541,14 +5743,6 @@ void DeckStrip::setFocus (int pg)
 
 void DeckStrip::paintOverChildren (juce::Graphics& g)
 {
-    // focused tab: a bar under it in the deck colour
-    juce::Component* ft = focus < pgMore ? (juce::Component*) tabs[focus] : (juce::Component*) &moreTab;
-    if (ft != nullptr && ! collapsed)
-    {
-        auto b = ft->getBounds().toFloat();
-        g.setColour (col);
-        g.fillRoundedRectangle (b.getX() + 4.f, b.getBottom() + 1.f, b.getWidth() - 8.f, 3.f, 1.5f);
-    }
     if (dragOver)
     {
         g.setColour (col);
@@ -5595,6 +5789,7 @@ void DeckStrip::applyCardMode()
 void DeckStrip::setCollapsed (bool c)
 {
     collapsed = c;
+    moveToHosts();
     for (auto* comp : std::initializer_list<juce::Component*> { &info, &trackArtist, &stemStatus, &stemsBtn, &gridBtn, &zoomKnob, &zoomLabel,
                                                                &loadBtn, &deckMenuBtn, stretchBox.get(), seqStrip.get(), armBtn.get(), &takeDrag })
         comp->setVisible (! c);
@@ -5638,28 +5833,9 @@ void DeckStrip::paint (juce::Graphics& g)
         g.setColour (deckCol[deck].withAlpha (0.25f));
         g.fillRoundedRectangle (deckStripe.toFloat().expanded (2.f, 1.f), 3.f);
     }
-    if (! collapsed && eq.mode == 2)
-    {
-        const char* en[] { "", "REPEAT", "STUTTER", "CHOP", "GLITCH", "TIME" };
-        g.setFont (ck::mono (9.5f));
-        for (auto& l : fxLabelRows)
-        {
-            g.setColour (ck::orange.withAlpha (0.85f));
-            fitText (g, en[juce::jlimit (0, 5, l.page)], l.r.toFloat(), juce::Justification::centredLeft);
-        }
-    }
-    if (! collapsed && ! fxTabArea.isEmpty())
-    {
-        // the EFFECTS group: a recessed tray with its own label, apart from the main LOOP / KIT tabs
-        auto a = fxTabArea.toFloat();
-        g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (a, 4.f);
-        g.setColour (ck::orange.withAlpha (0.45f)); g.drawRoundedRectangle (a.reduced (0.5f), 4.f, 1.f);
-        g.setFont (ck::mono (9.5f)); g.setColour (ck::orange.withAlpha (0.85f));
-        fitText (g, "EFFECTS", a.withWidth (58.f), juce::Justification::centred);
-    }
     if (skin.skin != cockpit) return;
-    drawScreenBezel (g, wave.getBounds().toFloat(), collapsed ? 3.f : 5.f);
-    drawScreenBezel (g, art.getBounds().toFloat(), collapsed ? 3.f : 4.f);
+    drawScreenBezel (g, wave.getBounds().toFloat(), 3.f);
+    drawScreenBezel (g, art.getBounds().toFloat(), 3.f);
     // name tag: black stencil plate behind the title, like the map labels
     if (! title.getBounds().isEmpty())
     {
@@ -5682,8 +5858,12 @@ void DeckStrip::paint (juce::Graphics& g)
 
 void DeckStrip::resized()
 {
-    if (collapsed) layoutCard (body().toNearestInt().reduced (14, 8));
-    else           layoutOpen (body().toNearestInt().reduced (16, 10));
+    if (collapsed)
+    {
+        if (getWidth() >= 1000) layoutCard (body().toNearestInt().reduced (14, 8));
+        else                    layoutSmallCard (body().toNearestInt().reduced (10, 6));
+    }
+    else for (int z : { (int) zDeck, (int) zWave, (int) zScreen, (int) zKit }) layoutZone (z);
 }
 
 // Slim card: art, name, transport + mute/solo, waveform, the 8 pads, tempo, mini screen
@@ -5806,101 +5986,218 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     wave.setBounds (r.reduced (2, 3));
 }
 
-// The open deck: the full console
-void DeckStrip::layoutOpen (juce::Rectangle<int> r)
+// a card in a third of the window's width: volume | play / stop | the track, its wave, and the cues or sequence tabs
+void DeckStrip::layoutSmallCard (juce::Rectangle<int> r)
 {
-    // header: name tag, track, transport, mute / solo / arm ... stretch + key / rev / quant, file info
-    auto row1 = r.removeFromTop (26);
-    title.setBounds ({});   // no "DECK n" tag: the deck colour (stripe by the title, waveform, pads) says which deck it is
-    deckStripe = row1.removeFromLeft (6).reduced (0, 3);
-    row1.removeFromLeft (8);
-    info.setBounds (row1.removeFromRight (74));
-    auto sideArea = row1.removeFromRight (3 * 54 + 64);
-    stretchBox->setBounds (sideArea.removeFromLeft (64).reduced (1, 0));
-    for (auto* t : sideToggles) t->setBounds (sideArea.removeFromLeft (54).reduced (1, 0));
-    row1.removeFromRight (10);
-    outJack.setBounds (row1.removeFromRight (48).reduced (0, 1));
-    row1.removeFromRight (2);
-    takeDrag.setBounds (row1.removeFromRight (58).reduced (1));
-    row1.removeFromRight (6);
-    armBtn->setBounds (row1.removeFromRight (46).reduced (1));   // (M / S sit in the left column, beside PLAY / STOP, as on the cards)
-    row1.removeFromRight (8);
-    gridBtn.setBounds (row1.removeFromRight (54).reduced (1));
-    // stems are on by default: the STEMS key shows only when a split needs you (start it by hand, or retry)
-    stemsBtn.setBounds (row1.removeFromRight (92).reduced (1));
-    loadBtn.setBounds ({});   // load is in the deck menu (and drag and drop)
-    deckMenuBtn.setBounds (row1.removeFromRight (26).reduced (1));
-    row1.removeFromRight (8);
-    trackTitle.setBounds (row1.removeFromLeft (row1.getWidth() * 2 / 3));
-    trackArtist.setBounds (row1);
-    r.removeFromTop (10);
+    title.setBounds ({}); deckStripe = {}; vis.setBounds ({}); spec.setBounds ({});
+    eq.setVisible (false);
+    const int h = r.getHeight();
+    mixKnobs[0]->setBounds (r.removeFromLeft (48).withSizeKeepingCentre (48, juce::jmin (h, 52)));
+    r.removeFromLeft (2);
+    auto tc = r.removeFromLeft (62);
+    playBtn.setBounds (tc.removeFromTop (h * 11 / 20).reduced (1));
+    stopBtn.setBounds (tc.reduced (1));
+    r.removeFromLeft (6);
+    const int lh = juce::jlimit (20, 26, h * 3 / 10);
+    auto top = r.removeFromTop (lh);
+    muteBtn->setBounds (top.removeFromLeft (26).reduced (1));
+    soloBtn->setBounds (top.removeFromLeft (26).reduced (1));
+    top.removeFromLeft (4);
+    expandBtn.setBounds (top.removeFromRight (58).reduced (1));
+    outJack.setBounds (top.removeFromRight (46).withSizeKeepingCentre (46, 22));
+    trackTitle.setBounds (top.withTrimmedRight (4));
+    auto bot = r.removeFromBottom (lh + 2).withTrimmedTop (2);
+    cardModeBtn.setBounds (bot.removeFromLeft (44).reduced (1, 0));
+    bot.removeFromLeft (4);
+    for (int q = 0; q < bd::numPats; ++q) { auto b2 = bot; seqTabs[q].setBounds (b2.withX (bot.getX() + q * bot.getWidth() / bd::numPats).withWidth (bot.getWidth() / bd::numPats).reduced (2, 0)); }
+    for (int q = 0; q < pads.size(); ++q) pads[q]->setBounds (bot.withX (bot.getX() + q * bot.getWidth() / pads.size()).withWidth (bot.getWidth() / pads.size()));
+    r = r.reduced (0, 3);
+    auto artBox = r.removeFromLeft (juce::jmin (r.getHeight(), 46));
+    art.setBounds (artBox); scope.setBounds ({});
+    r.removeFromLeft (5);
+    bpm.setBounds (r.removeFromRight (78));
+    r.removeFromRight (5);
+    wave.setBounds (r.reduced (1));
+}
 
-    // left column: artwork (scope over its bottom), big tempo, zoom
-    auto left = r.removeFromLeft (120);
-    auto artBox = left.removeFromTop (112).withSizeKeepingCentre (108, 108);
-    art.setBounds (artBox);
-    scope.setBounds (artBox.reduced (6, 0).removeFromBottom (24).translated (0, -6));
-    left.removeFromTop (10);
-    bpm.setBounds (left.removeFromTop (96));
-    left.removeFromTop (8);
-    auto zoomCol = left.removeFromTop (56).withSizeKeepingCentre (56, 56);
-    zoomLabel.setBounds (zoomCol.removeFromBottom (12));
-    zoomKnob.setBounds (zoomCol);
-    // the transport, big and easy to find: PLAY / PAUSE under the zoom knob, STOP under it
-    left.removeFromTop (8);
-    playBtn.setBounds (left.removeFromTop (40).withSizeKeepingCentre (104, 40));
-    left.removeFromTop (4);
-    stopBtn.setBounds (left.removeFromTop (26).withSizeKeepingCentre (104, 26));
-    // M / S: always on the left beside the transport, open or closed (the cards have them right of PLAY / STOP)
-    left.removeFromTop (4);
+int DeckStrip::zoneOf (juce::Component* c) const
+{
+    auto in = [c] (const auto& arr) { for (auto* x : arr) if (static_cast<const juce::Component*> (x) == c) return true; return false; };
+    for (const juce::Component* x : std::initializer_list<const juce::Component*> { &art, &scope, &bpm, &zoomKnob, &zoomLabel, &playBtn, &stopBtn, muteBtn.get(), soloBtn.get(), mixKnobs[0], trimKnob.get() })
+        if (x == c) return zDeck;
+    for (const juce::Component* x : std::initializer_list<const juce::Component*> { &wave, &spec, &info, stretchBox.get(), &outJack, &takeDrag, armBtn.get(), &gridBtn, &stemsBtn, &loadBtn, &deckMenuBtn,
+                                                                                     &trackTitle, &trackArtist, &title, &expandBtn, &cardModeBtn })
+        if (x == c) return zWave;
+    if (in (sideToggles) || in (stemSlides)) return zWave;
+    for (const juce::Component* x : std::initializer_list<const juce::Component*> { &vis, &eq, &scrTabs[0], &scrTabs[1], &scrTabs[2], &fxGroupTabs[0], &fxGroupTabs[1], &smpWav, &duckShapeBtn, &stemStatus, macros.get(), mixKnobs[3] })
+        if (x == c) return zScreen;
+    if (in (eqCtrls) || in (msCtrls) || in (eqBandBtns) || in (smpCtrls)) return zScreen;
+    return zKit;
+}
+
+// open: each control goes into its container. Closed: all of them come back onto the card
+void DeckStrip::moveToHosts()
+{
+    if (zoneHost == nullptr) return;
+    std::vector<juce::Component*> all (getChildren().begin(), getChildren().end());
+    if (collapsed)
     {
-        auto ms = left.removeFromTop (24).withSizeKeepingCentre (104, 24);
-        muteBtn->setBounds (ms.removeFromLeft (52).reduced (1, 0));
-        soloBtn->setBounds (ms.reduced (1, 0));
+        for (int z : { (int) zDeck, (int) zWave, (int) zScreen, (int) zKit }) if (auto* h = zoneHost (z)) for (auto* c : h->getChildren()) if (c->getProperties().getWithDefault ("deckPart", -1).equals (deck)) all.push_back (c);
+        for (auto* c : all) if (c->getParentComponent() != this) addChildComponent (c);
+        return;
     }
-    left.removeFromTop (8);
-    mixKnobs[0]->setBounds (left.removeFromTop (84).withSizeKeepingCentre (84, 84));   // deck VOLUME, on the left
-    left.removeFromTop (2);
-    trimKnob->setBounds (left.removeFromTop (juce::jlimit (0, 62, left.getHeight())).withSizeKeepingCentre (62, juce::jlimit (0, 62, left.getHeight())));   // TRACK GAIN
-    r.removeFromLeft (14);
+    for (auto* c : all) { c->getProperties().set ("deckPart", deck); if (auto* h = zoneHost (zoneOf (c))) h->addChildComponent (c); }
+}
 
-    // right column: the screen section. Tabs above (EQ / SAMPLER / VIS + EFFECTS), the screen, its controls under it
-    auto right = r.removeFromRight (340);
-    r.removeFromRight (14);
-    const int waveH = 204;
-    const bool kitView = focus == pgKit;
+bool DeckStrip::hovered()
+{
+    if (collapsed || zoneHost == nullptr) return isMouseOver (true);
+    for (int z : { (int) zDeck, (int) zWave, (int) zScreen, (int) zKit }) if (auto* h = zoneHost (z)) if (h->isMouseOver (true)) return true;
+    return false;
+}
+
+void DeckStrip::paintZone (juce::Graphics& g, int z)
+{
+    if (z == zWave && ! deckStripe.isEmpty())
     {
-        auto st = right.removeFromTop (24);
+        // the deck's colour in place of a "DECK n" tag (hover the track name for the deck number)
+        g.setColour (deckCol[deck].withAlpha (0.95f));
+        g.fillRoundedRectangle (deckStripe.toFloat(), 2.f);
+        g.setColour (deckCol[deck].withAlpha (0.25f));
+        g.fillRoundedRectangle (deckStripe.toFloat().expanded (2.f, 1.f), 3.f);
+    }
+    if (skin.skin != cockpit) return;
+    if (z == zWave) drawScreenBezel (g, wave.getBounds().toFloat(), 5.f);
+    if (z == zDeck) drawScreenBezel (g, art.getBounds().toFloat(), 4.f);
+}
+
+void DeckStrip::layoutZone (int z)
+{
+    auto* host = zoneHost != nullptr ? dynamic_cast<Plate*> (zoneHost (z)) : nullptr;
+    if (collapsed || host == nullptr || host->getWidth() < 20) return;
+    const bool kitView = focus == pgKit;
+    auto r = host->body().toNearestInt().reduced (z == zKit ? 8 : 12, 8);
+    if (z == zDeck)
+    {
+        const auto ms = [this] (juce::Rectangle<int> a) { muteBtn->setBounds (a.removeFromLeft (a.getWidth() / 2).reduced (1, 0)); soloBtn->setBounds (a.reduced (1, 0)); };
+        const auto zoomAt = [this] (juce::Rectangle<int> a) { zoomLabel.setBounds (a.removeFromBottom (12)); zoomKnob.setBounds (a); };
+        if (r.getWidth() >= 180 && r.getHeight() < 560)
+        {
+            // two columns: art, play, stop, M / S  |  tempo, volume, gain + zoom
+            auto a = r.removeFromLeft (r.getWidth() / 2 - 4);
+            r.removeFromLeft (8);
+            const int artH = juce::jlimit (60, 190, juce::jmin (a.getWidth(), a.getHeight() - 112));
+            auto artBox = a.removeFromTop (artH).withSizeKeepingCentre (artH, artH);
+            art.setBounds (artBox);
+            scope.setBounds (artBox.reduced (6, 0).removeFromBottom (22).translated (0, -6));
+            a.removeFromTop (8);
+            const int left = juce::jmin (a.getHeight(), 150);
+            playBtn.setBounds (a.removeFromTop (left * 45 / 104).reduced (1));
+            a.removeFromTop (3);
+            stopBtn.setBounds (a.removeFromTop (left * 28 / 104).reduced (1));
+            a.removeFromTop (4);
+            ms (a.removeFromTop (juce::jmin (24, a.getHeight())));
+            bpm.setBounds (r.removeFromTop (juce::jlimit (70, 110, r.getHeight() * 38 / 100)));
+            r.removeFromTop (4);
+            auto low = r.removeFromBottom (juce::jlimit (50, 70, r.getHeight() * 45 / 100));
+            mixKnobs[0]->setBounds (r.withSizeKeepingCentre (juce::jmin (90, r.getWidth()), juce::jmin (90, r.getHeight())));
+            trimKnob->setBounds (low.removeFromLeft (low.getWidth() / 2));
+            zoomAt (low.withTrimmedBottom (2));
+            return;
+        }
+        // one column, top to bottom
+        auto artBox = r.removeFromTop (juce::jmin (112, r.getWidth())).withSizeKeepingCentre (juce::jmin (108, r.getWidth()), juce::jmin (108, r.getWidth()));
+        art.setBounds (artBox);
+        scope.setBounds (artBox.reduced (6, 0).removeFromBottom (24).translated (0, -6));
+        r.removeFromTop (8);
+        const int cw = juce::jmin (r.getWidth(), 130);
+        bpm.setBounds (r.removeFromTop (96).withSizeKeepingCentre (cw, 96));
+        r.removeFromTop (6);
+        zoomAt (r.removeFromTop (56).withSizeKeepingCentre (56, 56));
+        r.removeFromTop (6);
+        playBtn.setBounds (r.removeFromTop (40).withSizeKeepingCentre (cw - 4, 40));
+        r.removeFromTop (4);
+        stopBtn.setBounds (r.removeFromTop (26).withSizeKeepingCentre (cw - 4, 26));
+        r.removeFromTop (4);
+        ms (r.removeFromTop (24).withSizeKeepingCentre (cw - 4, 24));
+        r.removeFromTop (6);
+        mixKnobs[0]->setBounds (r.removeFromTop (84).withSizeKeepingCentre (84, 84));
+        trimKnob->setBounds (r.removeFromTop (juce::jlimit (0, 62, r.getHeight())).withSizeKeepingCentre (62, juce::jlimit (0, 62, r.getHeight())));
+        return;
+    }
+    if (z == zWave)
+    {
+        // the track's name on its own line when the container is narrow
+        auto row1 = r.removeFromTop (24);
+        auto names = row1;
+        const bool two = r.getWidth() < 960;
+        if (two) { r.removeFromTop (4); row1 = r.removeFromTop (24); }
+        title.setBounds ({});   // no "DECK n" tag: the deck colour (stripe by the title, waveform, pads) says which deck it is
+        auto& nameRow = two ? names : row1;
+        deckStripe = nameRow.removeFromLeft (6).reduced (0, 3);
+        nameRow.removeFromLeft (8);
+        deckMenuBtn.setBounds (nameRow.removeFromRight (26).reduced (1));
+        info.setBounds (nameRow.removeFromRight (74));
+        auto side = row1.removeFromRight (3 * 54 + 64);
+        stretchBox->setBounds (side.removeFromLeft (64).reduced (1, 0));
+        for (auto* t : sideToggles) t->setBounds (side.removeFromLeft (54).reduced (1, 0));
+        row1.removeFromRight (8);
+        outJack.setBounds (row1.removeFromRight (48).reduced (0, 1));
+        takeDrag.setBounds (row1.removeFromRight (60).reduced (1));
+        armBtn->setBounds (row1.removeFromRight (50).reduced (1));
+        gridBtn.setBounds (row1.removeFromRight (54).reduced (1));
+        stemsBtn.setBounds (row1.removeFromRight (juce::jmin (92, two ? row1.getWidth() : 92)).reduced (1));
+        loadBtn.setBounds ({});   // load is in the deck menu (and drag and drop)
+        auto& nm = two ? names : row1;
+        trackTitle.setBounds (nm.removeFromLeft (nm.getWidth() * 2 / 3));
+        trackArtist.setBounds (nm);
+        r.removeFromTop (9);
+        if (kitView)
+        {
+            // stems with the KIT in view: slide bars (click = mute, drag = volume)
+            auto sRow = r.removeFromBottom (26);
+            r.removeFromBottom (9);
+            const int sw = sRow.getWidth() / Params::numStems;
+            for (auto* ss : stemSlides) ss->setBounds (sRow.removeFromLeft (sw).reduced (2, 0));
+        }
+        spec.setBounds (r.removeFromRight (juce::jmin (260, r.getWidth() / 4)).reduced (2, 0));
+        r.removeFromRight (4);
+        wave.setBounds (r.reduced (4, 0));
+        return;
+    }
+    if (z == zScreen)
+    {
+        // tabs (EQ / SAMPLER / VIS + MACROS), the screen, and its controls: beside it when wide, under it when tall
+        auto st = r.removeFromTop (24);
         const int tw = st.getWidth() / 3;
         for (int k = 0; k < 3; ++k) scrTabs[k].setBounds (st.removeFromLeft (tw).reduced (2, 0));
+        r.removeFromTop (8);
+        if (r.getWidth() >= 500 && r.getHeight() < 420)
+        {
+            auto right = r.removeFromRight (juce::jlimit (290, 400, r.getWidth() * 57 / 100));
+            r.removeFromRight (12);
+            stemStatus.setBounds (right.removeFromBottom (14));
+            vis.setBounds (r.reduced (3, 2));
+            scrCtrlArea = right;
+        }
+        else
+        {
+            stemStatus.setBounds (r.removeFromBottom (14));
+            vis.setBounds (r.removeFromTop (juce::jmax (90, juce::jmin (r.getHeight() - 178, r.getWidth() * 3 / 4))).reduced (3, 2));
+            r.removeFromTop (10);
+            scrCtrlArea = r;
+        }
+        eq.setBounds (vis.getBounds());
+        layoutScreenControls();
+        return;
     }
-    right.removeFromTop (6);
-    vis.setBounds (right.removeFromTop (waveH - 24));
-    eq.setBounds (vis.getBounds());
-    right.removeFromTop (10);
-    stemStatus.setBounds (right.removeFromBottom (14));
-    scrCtrlArea = right;
-    layoutScreenControls();
-
-    // centre: the big screen, pads, the sequencer, then the effect pages
-    // KIT view: a shorter screen and no pads / strip, so the breakdown rows get the room
-    const int kitRowsH = KitPage::headH + KitPage::bodyH;
-    {
-        auto wr = r.removeFromTop (kitView ? juce::jmax (64, r.getHeight() - kitRowsH - 46) : waveH);
-        spec.setBounds (wr.removeFromRight (juce::jmin (260, wr.getWidth() / 4)).reduced (2, 0));
-        wr.removeFromRight (4);
-        wave.setBounds (wr.reduced (2, 0));
-    }
-    r.removeFromTop (kitView ? 8 : 12);
-    {
-        // KIT (top), LOOP, MORE: tall tabs down the left of everything under the waveform
-        auto vt = r.removeFromLeft (30);
-        r.removeFromLeft (6);
-        const int kh = (int) (vt.getHeight() * 0.42f), lh = (int) (vt.getHeight() * 0.38f);
-        vTabs[0]->setBounds (vt.removeFromTop (kh).reduced (0, 2));
-        vTabs[1]->setBounds (vt.removeFromTop (lh).reduced (0, 2));
-        vTabs[2]->setBounds (vt.reduced (0, 2));
-    }
+    // KIT (top), LOOP, MORE: tall tabs down the left
+    auto vt = r.removeFromLeft (26);
+    r.removeFromLeft (6);
+    const int kh = (int) (vt.getHeight() * 0.42f), lh = (int) (vt.getHeight() * 0.38f);
+    vTabs[0]->setBounds (vt.removeFromTop (kh).reduced (0, 2));
+    vTabs[1]->setBounds (vt.removeFromTop (lh).reduced (0, 2));
+    vTabs[2]->setBounds (vt.reduced (0, 2));
     if (! kitView)
     {
         auto padRow = r.removeFromTop (36);
@@ -5909,33 +6206,29 @@ void DeckStrip::layoutOpen (juce::Rectangle<int> r)
         r.removeFromTop (8);
         seqStrip->setBounds (r.removeFromTop (52));
         r.removeFromTop (10);
-    }
-    // stems: KIT view = slide bars (click = mute, drag = volume); LOOP view = a knob over a mute key per stem
-    {
-        auto sRow = r.removeFromTop (kitView ? 28 : 74);
-        sRow.removeFromLeft (36);
-        if (! kitView)
-        {
-            // LOOP tab: DRAG LOOP on the right of the stem knobs, its length and effect under it
-            auto dr = sRow.removeFromRight (220).withTrimmedLeft (12).reduced (0, 6);
-            loopDrag.setBounds (dr.removeFromTop (28).reduced (1));
-            dr.removeFromTop (4);
-            loopBarsBox.setBounds (dr.removeFromLeft (dr.getWidth() * 2 / 5).reduced (1));
-            loopFxBox.setBounds (dr.reduced (1));
-        }
-        const int sw = sRow.getWidth() / Params::numStems;
+        // a knob over a mute key per stem; LOOP tab: DRAG LOOP on the right, its length and effect under it
+        auto sRow = r.removeFromTop (74);
+        auto dr = sRow.removeFromRight (220).withTrimmedLeft (12).reduced (0, 6);
+        loopDrag.setBounds (dr.removeFromTop (28).reduced (1));
+        dr.removeFromTop (4);
+        loopBarsBox.setBounds (dr.removeFromLeft (dr.getWidth() * 2 / 5).reduced (1));
+        loopFxBox.setBounds (dr.reduced (1));
+        const int sw = juce::jmin (150, sRow.getWidth() / Params::numStems);
         for (int st = 0; st < Params::numStems; ++st)
         {
             auto cell = sRow.removeFromLeft (sw);
-            stemSlides[st]->setBounds (cell.reduced (3, 0));
-            auto mk = cell.removeFromBottom (20).reduced (6, 1);
-            stemMutes[st]->setBounds (mk);
+            stemMutes[st]->setBounds (cell.removeFromBottom (20).reduced (6, 1));
             stemKnobs[st]->setBounds (cell.withSizeKeepingCentre (juce::jmin (cell.getWidth(), 60), cell.getHeight()));
         }
-        fxTabArea = {};
+        r.removeFromTop (8);
     }
-    r.removeFromTop (8);
+    layoutPage (r);
+}
 
+// the page of the KIT container: the kit grid, the LOOP controls or MORE
+void DeckStrip::layoutPage (juce::Rectangle<int> r)
+{
+    const bool kitView = focus == pgKit;
     pageArea = r;
     if (kitView)
         kitPage->setBounds (r);
@@ -6155,7 +6448,8 @@ void MacroPanel::Cell::resized()
     r.removeFromBottom (12);
     linkBtn.setBounds (getWidth() - 19, 3, 16, 16);
     const int side = juce::jmin (r.getWidth(), r.getHeight());
-    knob.setBounds (r.withSizeKeepingCentre (side, side));
+    const int ks = juce::jmin (side, getWidth() - 22);   // beside the + key, not under it
+    knob.setBounds (r.withSizeKeepingCentre (ks, ks).withX (juce::jmin (r.getCentreX() - ks / 2, getWidth() - 19 - ks)));
     toggle.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 8, 64), juce::jmin (24, r.getHeight())));
 }
 
@@ -6560,7 +6854,7 @@ void DeckStrip::refresh()
     const bool live = d.uiPlaying.load() || d.uiPending.load() || d.uiPeak.load() > 1.0e-4f
                       || proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f
                       || drawnSig != uiSig || pos != drawnPos || s.get() != drawnSample || stemP != drawnStem
-                      || (uiMouseMoved && isMouseOver (true));
+                      || (uiMouseMoved && hovered());
     quietTicks = live ? 0 : quietTicks + 1;
     drawnSig = uiSig; drawnPos = pos; drawnSample = s.get(); drawnStem = stemP;
     if (quietTicks < 15 || quietTicks % 15 == 0)   // keep drawing 0.5 s after the last change (fades, decays)
@@ -8066,16 +8360,32 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     skin.skin = proc.apvts.state.hasProperty ("skinArchive") ? juce::jlimit (0, (int) cockpit, (int) proc.apvts.state.getProperty ("skinArchive"))
                                                             : (int) cockpit;
     skin.tremor = (bool) proc.apvts.state.getProperty ("tremor", true);
+    // the user's look: layout, colours, rank order (app-wide, Profiles/Current.xml)
+    ui::UiPrefs::folder() = proc.getRecordingsFolder().getSiblingFile ("Profiles");
+    ui::prefs().load (ui::UiPrefs::folder().getChildFile ("Current.xml"));
+    std::copy (ui::prefs().deckC, ui::prefs().deckC + 4, ui::deckCol);
+    tree.set (ui::prefs().layout);
 
     addAndMakeVisible (board);
     board.setSize (designW, designH);
-    board.addAndMakeVisible (topPlate);
-    for (int i = 0; i < Params::numDecks; ++i)
+    for (int z = 0; z < ui::numZones; ++z)
     {
-        board.addAndMakeVisible (strips.add (new DeckStrip (p, i, skin)));
-        strips.getLast()->setLook (&skin.deck[i]);
-        strips.getLast()->onSelect = [this, i] { setStackFocus (i, true); };
+        if (z == ui::zDeck || z == ui::zWave || z == ui::zScreen || z == ui::zKit) deckZones[z] = std::make_unique<ui::DeckZone> (skin, z);
+        juce::Component& c = z == ui::zTop ? (juce::Component&) topPlate : z == ui::zCards ? cardsHost : z == ui::zRack ? (juce::Component&) rackHost : *deckZones[z];
+        boxes[z] = std::make_unique<ui::ZoneBox> (z, c);
+        auto& b = *boxes[z];
+        b.onLayout = [this] (int q) { layoutZoneContent (q); };
+        b.onMenu = [this] (int q) { zoneMenu (q); };
+        b.onToggleWindow = [this] (int q) { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MeltdeckEditor> (this), q] { if (safe != nullptr) { if (safe->isPoppedOut (q)) safe->dock (q); else safe->popOut (q); } }); };
+        b.onDrag = [this] (int q, juce::Point<int> sp, bool up) { dragZone (q, sp, up); };
+        b.openDeck = [this] { return strips[stackFocus]; };
+        b.boardScale = [this] { return juce::jmax (0.4f, juce::jmin (getWidth() / (float) designW, getHeight() / (float) designH)); };
+        board.addAndMakeVisible (b);
     }
+    layoutBtn.setTooltip ("LAYOUT: save and open your profiles, pick a template, lock the containers, own windows, colours and rank order");
+    layoutBtn.onClick = [this] { showLayoutMenu(); };
+    board.addAndMakeVisible (layoutBtn);
+    buildDecks();
     stackFocus = (int) proc.apvts.state.getProperty ("stackFocus", 0);
 
     int seed = 200;
@@ -8104,27 +8414,10 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     rackBtn.setClickingTogglesState (false);
     rackBtn.setColour (juce::TextButton::buttonOnColourId, ui::ck::lime);
     rackBtn.onClick = [this] { setRackOpen (! rackOpen); };
-    board.addAndMakeVisible (rackBtn);
+    rackHost.addAndMakeVisible (rackBtn);
     rackStrip = std::make_unique<ui::RackStrip> (p);
     rackStrip->onOpenBus = [this] (int b) { if (rackDrawer != nullptr) rackDrawer->setBus (b); setRackOpen (true); };
-    board.addAndMakeVisible (*rackStrip);
-    for (int i = 0; i < Params::numDecks; ++i)
-    {
-        auto* m = minis.add (new ui::MiniDeck (p, i, skin));
-        m->onOpen = [this] (int d) { setRackOpen (false); setStackFocus (d, true); };
-        board.addChildComponent (m);
-    }
-    rackDrawer = std::make_unique<ui::RackDrawer> (p, skin);
-    rackDrawer->onClose = [this] { setRackOpen (false); };
-    board.addChildComponent (*rackDrawer);
-
-    // pickwhip: deck OUT sockets route decks, FX sockets switch targets
-    for (int i = 0; i < strips.size(); ++i)
-    {
-        strips[i]->outJack.onWire = [this, i] (juce::Point<int> sp, bool up) { wire (false, i, sp, up); };
-        strips[i]->outJack.onClick = [this, i]
-        { if (auto* prm = proc.apvts.getParameter (Params::d (i, "route"))) prm->setValueNotifyingHost (0.f); board.repaint(); };
-    }
+    rackHost.addAndMakeVisible (*rackStrip);
     for (int u = 0; u < fxUnits.size(); ++u)
         fxUnits[u]->outJack.onWire = [this, u] (juce::Point<int> sp, bool up) { wire (true, u, sp, up); };
     board.overlay = [this] (juce::Graphics& g) { drawCables (g); };
@@ -8283,18 +8576,8 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     topPlate.addAndMakeVisible (recStatus);
     topPlate.setLook (&skin.top);
 
+    collectWatched();
     layoutBoard();
-    // every parameter control, with the plate it sits on, for the activity tracker
-    {
-        std::function<void (juce::Component&, Plate*)> collect = [&] (juce::Component& c, Plate* plate)
-        {
-            if (auto* p = dynamic_cast<Plate*> (&c)) plate = p;
-            if (auto* pc = dynamic_cast<ParamControl*> (&c); pc != nullptr && pc->param != nullptr)
-                watched.push_back ({ pc, plate, pc->param->getValue() });
-            for (auto* ch : c.getChildren()) collect (*ch, plate);
-        };
-        collect (board, nullptr);
-    }
     applySkin();
     addAndMakeVisible (rcGuard);
     addMouseListener (this, true); // MIDI learn catches clicks on any control; mouse position tilts the hologram
@@ -8313,6 +8596,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
 MeltdeckEditor::~MeltdeckEditor()
 {
     stopTimer();
+    for (int z = 0; z < ui::numZones; ++z) dock (z, false);   // (the saved profile still says they have their own windows)
     if (bankWin != nullptr) { bankWin->setLookAndFeel (nullptr); bankWin.reset(); }
     delete audioWin.getComponent();   // (it uses this editor's look)
     proc.autosave (true);   // the session is kept when the window closes
@@ -8320,6 +8604,50 @@ MeltdeckEditor::~MeltdeckEditor()
     removeMouseListener (this);
     if (titleWin != nullptr) titleWin->setLookAndFeel (nullptr);
     setLookAndFeel (nullptr);
+}
+
+void MeltdeckEditor::collectWatched()
+{
+    // every parameter control, with the plate it sits on, for the activity tracker (while the decks still hold their own controls)
+    watched.clear();
+    std::function<void (juce::Component&, Plate*)> collect = [&] (juce::Component& c, Plate* plate)
+    {
+        if (auto* p = dynamic_cast<Plate*> (&c)) plate = p;
+        if (auto* pc = dynamic_cast<ParamControl*> (&c); pc != nullptr && pc->param != nullptr)
+            watched.push_back ({ pc, plate, pc->param->getValue() });
+        for (auto* ch : c.getChildren()) collect (*ch, plate);
+    };
+    eachRoot ([&] (juce::Component& c) { collect (c, nullptr); });
+}
+
+// the decks, the MiniDecks and the FX RACK drawer (made again when the deck colours change)
+void MeltdeckEditor::buildDecks()
+{
+    for (auto& z : deckZones) if (z != nullptr) z->setStrip (nullptr);
+    watched.clear();
+    stackAnim.clear();
+    strips.clear(); minis.clear(); rackDrawer.reset();
+    for (int i = 0; i < Params::numDecks; ++i)
+    {
+        auto* st = strips.add (new DeckStrip (proc, i, skin));
+        cardsHost.addAndMakeVisible (st);
+        st->setLook (&skin.deck[i]);
+        st->zoneHost = [this] (int z) -> juce::Component* { return deckZones[z].get(); };
+        st->onSelect = [this, i] { setStackFocus (i, true); };
+        // pickwhip: deck OUT sockets route decks, FX sockets switch targets
+        st->outJack.onWire = [this, i] (juce::Point<int> sp, bool up) { wire (false, i, sp, up); };
+        st->outJack.onClick = [this, i]
+        { if (auto* prm = proc.apvts.getParameter (Params::d (i, "route"))) prm->setValueNotifyingHost (0.f); repaintAll(); };
+    }
+    for (int i = 0; i < Params::numDecks; ++i)
+    {
+        auto* m = minis.add (new ui::MiniDeck (proc, i, skin));
+        m->onOpen = [this] (int d) { setRackOpen (false); setStackFocus (d, true); };
+        board.addChildComponent (m);
+    }
+    rackDrawer = std::make_unique<ui::RackDrawer> (proc, skin);
+    rackDrawer->onClose = [this] { setRackOpen (false); };
+    board.addChildComponent (*rackDrawer);
 }
 
 void MeltdeckEditor::paint (juce::Graphics& g) { g.fillAll (ink); }
@@ -8343,10 +8671,10 @@ void MeltdeckEditor::updateTextBoost()
         if (auto* l = dynamic_cast<juce::Label*> (&c)) l->setFont (l->getFont().withHeight (l->getFont().getHeight() * ratio));
         for (auto* ch : c.getChildren()) walk (*ch);
     };
-    walk (board);
+    eachRoot (walk);
     if (getWidth() > 0) layoutBoard();
     std::function<void (juce::Component&)> rp = [&] (juce::Component& c) { c.repaint(); for (auto* ch : c.getChildren()) rp (*ch); };
-    rp (board);
+    eachRoot (rp);
 }
 
 void MeltdeckEditor::applyBoardTransform()
@@ -8436,36 +8764,64 @@ void MeltdeckEditor::layoutFxRow (bool snap)
 void MeltdeckEditor::layoutBoard()
 {
     auto r = juce::Rectangle<int> (0, 0, designW, designH).reduced (10);
-    status.setBounds (r.removeFromBottom (16).reduced (10, 0));
+    auto st = r.removeFromBottom (16);
+    layoutBtn.setBounds (st.removeFromRight (84));
+    status.setBounds (st.reduced (10, 0));
     r.removeFromBottom (4);
+    zoneArea = r;
+    fxRow = {};
+    drawersPlaced = true;
+    layoutZones();
+    for (auto& b : boxes) b->relayout();   // (also when no size changed: the text size did)
+    layoutRack();
+}
 
-    // ---- top plate ----
-    topPlate.setBounds (r.removeFromTop (100));
+void MeltdeckEditor::layoutTop()
+{
+    // groups, left to right: logo + tempo | PLAY | MASTER | RECORD / TAKE | LAPTOP KEYS | SETUP (each a labelled frame, two rows).
+    // Narrower: on two or three lines
     auto t = topPlate.body().toNearestInt().reduced (14, 7);
-    masterBpm.setBounds (t.getX() + 222, t.getY() + 2, 92, t.getHeight() - 4);
-    t.removeFromLeft (322); // title + master BPM
-    auto rowA = t.removeFromTop (44);
-    t.removeFromTop (2);
-    auto rowB = t;
+    masterBpm.setBounds (t.getX() + 222, t.getY() + 2, 92, 78);
+    const int W = t.getWidth(), lines = W >= 1400 ? 1 : W >= 890 ? 2 : 3, lineGap = 14;
+    const int gh = juce::jmin (86, (t.getHeight() - (lines - 1) * lineGap) / lines);
+    juce::Rectangle<int> places[5];
+    auto line = [&] (int l) { return t.withY (t.getY() + l * (gh + lineGap)).withHeight (gh); };
+    auto left = [] (juce::Rectangle<int>& a, int w) { auto c = a.removeFromLeft (w); a.removeFromLeft (16); return c; };
+    auto l0 = line (0).withTrimmedLeft (322);
+    places[0] = left (l0, 172);
+    if (lines == 1)
+    {
+        places[1] = left (l0, 152);
+        places[4] = l0.removeFromRight (204); l0.removeFromRight (16);
+        places[3] = l0.removeFromRight (134); l0.removeFromRight (16);
+        places[2] = l0;
+    }
+    else if (lines == 2)
+    {
+        places[1] = left (l0, 152);
+        auto l1 = line (1).withTrimmedLeft (6);
+        places[4] = l1.removeFromRight (204); l1.removeFromRight (16);
+        places[3] = l1.removeFromRight (134); l1.removeFromRight (16);
+        places[2] = l1;
+    }
+    else
+    {
+        auto l1 = line (1).withTrimmedLeft (6);
+        places[1] = left (l1, 152); places[3] = left (l1, 134); places[4] = l1.withWidth (juce::jmin (204, l1.getWidth()));
+        places[2] = line (2).withTrimmedLeft (6);
+    }
+    const int rowH = (gh - 2) * 44 / 82;
     auto place = [] (juce::Rectangle<int>& row, juce::Component& c, int w, bool toggle = false)
     {
         auto cell = row.removeFromLeft (w).reduced (3, 0);
         c.setBounds (toggle ? cell.withSizeKeepingCentre (cell.getWidth(), 26) : cell);
     };
-    // groups, left to right: PLAY | MASTER | RECORD / TAKE | LAPTOP KEYS | SETUP (each a labelled frame, two rows)
-    auto all = rowA.getUnion (rowB);
-    auto group = [&] (int gi, int w)
-    {
-        auto a = w > 0 ? all.removeFromLeft (w) : all;
-        all.removeFromLeft (16);
-        topGroups[gi].setBounds (a.expanded (6, 7));
-        return a;
-    };
-    auto rowsOf = [&] (juce::Rectangle<int> a, juce::Rectangle<int>& ra, juce::Rectangle<int>& rb) { ra = a.removeFromTop (rowA.getHeight()); a.removeFromTop (2); rb = a; };
+    auto group = [&] (int gi) { topGroups[gi].setBounds (places[gi].expanded (6, 7)); return places[gi]; };
+    auto rowsOf = [&] (juce::Rectangle<int> a, juce::Rectangle<int>& ra, juce::Rectangle<int>& rb) { ra = a.removeFromTop (rowH); a.removeFromTop (2); rb = a; };
     juce::Rectangle<int> ga, gb;
     // PLAY: the big master PLAY / PAUSE, then LAUNCH (when it starts) and TO START
     {
-        auto a = group (0, 172);
+        auto a = group (0);
         allPlayBtn.setBounds (a.removeFromLeft (88).reduced (2, 3));
         a.removeFromLeft (4);
         rowsOf (a, ga, gb);
@@ -8474,22 +8830,16 @@ void MeltdeckEditor::layoutBoard()
     }
     // MASTER: host tempo, tremor, volume
     {
-        auto a = group (1, 152);
+        auto a = group (1);
         topControls[1]->setBounds (a.removeFromRight (58));                                // volume (both rows)
         rowsOf (a, ga, gb);
         place (ga, *topControls[0], ga.getWidth(), true);                                  // host tempo
         place (gb, tremorBtn, gb.getWidth(), true);
     }
-    // the right-hand groups first, so RECORD / TAKE gets the room left in the middle
-    auto setupA = all.removeFromRight (204);
-    all.removeFromRight (16);
-    topGroups[4].setBounds (setupA.expanded (6, 7));
-    auto keysA = all.removeFromRight (134);
-    all.removeFromRight (16);
-    topGroups[3].setBounds (keysA.expanded (6, 7));
+    auto setupA = group (4), keysA = group (3);
     // RECORD / TAKE: row 1 = REC from an input; row 2 = TAKE of the mix (FORMAT and BAR SYNC apply to both)
     {
-        auto a = group (2, 0);
+        auto a = group (2);
         rowsOf (a, ga, gb);
         place (ga, *topControls[6], 56, true);      // REC
         place (ga, *topControls[3], 118);           // rec source
@@ -8527,32 +8877,14 @@ void MeltdeckEditor::layoutBoard()
         place (gb, setupBtn, 66, true);
         place (gb, magnetBtn, gb.getWidth(), true);
     }
-
-    r.removeFromTop (6);
-    // ---- fx row ----
-    // drawers: full height while one is open; only the fronts (a slim row) when all are tucked away
-    {
-        // the FX row is gone: a slim RACK strip (each bus's chain) and the FX RACK key
-        auto fr = r.removeFromBottom (30);
-        rackFull = juce::Rectangle<int> (r.getX(), r.getY(), r.getWidth(), fr.getBottom() - r.getY());   // (before the deck area is cut)
-        rackBtn.setBounds (fr.removeFromRight (110).reduced (0, 2));
-        fr.removeFromRight (6);
-        if (rackStrip != nullptr) rackStrip->setBounds (fr);
-        fxRow = {};
-    }
-    drawersPlaced = true;
-    r.removeFromBottom (4);
-
-    deckArea = r;
-    setStackFocus (stackFocus, false);
-    layoutRack();
 }
 
 // FX RACK open: the 4 MiniDecks in a row at the top, the drawer under them down to the bottom (over the FX row)
 void MeltdeckEditor::layoutRack()
 {
-    if (rackDrawer == nullptr || rackFull.isEmpty()) return;
-    auto a = rackFull;
+    if (rackDrawer == nullptr || zoneArea.isEmpty()) return;
+    auto a = zoneArea;   // the drawer takes the window under the top bar, whatever the layout is
+    if (! isPoppedOut (ui::zTop)) a.removeFromTop (106);
     miniRow = a.removeFromTop (112);
     a.removeFromTop (8);
     const int w = miniRow.getWidth() / juce::jmax (1, minis.size());
@@ -8572,7 +8904,6 @@ void MeltdeckEditor::setRackOpen (bool open)
     proc.apvts.state.setProperty ("rackOpen", open, nullptr);
     if (open)
     {
-        for (auto* st : strips) st->setVisible (false);
         for (auto* m : minis) { m->syncMode(); m->setVisible (true); m->toFront (false); }
         rackDrawer->setVisible (true);
         rackDrawer->toFront (false);
@@ -8582,10 +8913,11 @@ void MeltdeckEditor::setRackOpen (bool open)
     if (! isShowing())
     {
         rackT = open ? 1.f : 0.f;
-        if (! open) { rackDrawer->setVisible (false); for (auto* m : minis) m->setVisible (false); for (auto* st : strips) st->setVisible (true); }
+        if (! open) { rackDrawer->setVisible (false); for (auto* m : minis) m->setVisible (false); }
     }
+    layoutZones();
     layoutRack();
-    board.repaint();
+    repaintAll();
 }
 
 // The deck stack: the open deck gets the room, the others sit above / below it as slim cards, in deck order
@@ -8594,20 +8926,27 @@ void MeltdeckEditor::setStackFocus (int d, bool animate)
     stackFocus = juce::jlimit (0, (int) strips.size() - 1, d);
     proc.apvts.state.setProperty ("stackFocus", stackFocus, nullptr);
     proc.kitFocusDeck.store (stackFocus);   // MIDI kit pads play the open deck
-    const int cardH = 76, gap = 6;
-    const int openH = deckArea.getHeight() - (strips.size() - 1) * (cardH + gap);
-    auto r = deckArea;
+    // where each card was: the deck that closes starts from the place of the one that opens
+    std::vector<juce::Rectangle<int>> was;
+    juce::Rectangle<int> freed;
+    for (auto* st : strips) was.push_back (st->getBounds());
+    if (strips[stackFocus]->isCollapsed()) freed = strips[stackFocus]->getBounds();
+    for (int i = 0; i < strips.size(); ++i) if (i != stackFocus && ! strips[i]->isCollapsed()) { strips[i]->setCollapsed (true); was[(size_t) i] = freed; }
+    if (strips[stackFocus]->isCollapsed() || deckZones[ui::zKit]->getNumChildComponents() == 0) strips[stackFocus]->setCollapsed (false);
+    for (auto& z : deckZones) if (z != nullptr) z->setStrip (strips[stackFocus]);
+    const auto places = cardPlaces();
     std::vector<StackAnim> next;
+    size_t k = 0;
     for (int i = 0; i < strips.size(); ++i)
     {
         auto* st = strips[i];
-        const bool open = i == stackFocus;
-        auto b = r.removeFromTop (open ? openH : cardH);
-        r.removeFromTop (gap);
-        if (st->isCollapsed() == open) st->setCollapsed (! open);
-        next.push_back ({ st->getBounds(), b });
-        if (! animate) { st->setTransform ({}); st->setBounds (b); }
+        st->setVisible (i != stackFocus);
+        const auto b = i == stackFocus ? juce::Rectangle<int>() : places[k++];
+        next.push_back ({ was[(size_t) i].isEmpty() ? b : was[(size_t) i], b });
+        st->setTransform ({});
+        st->setBounds (b);
     }
+    strips[stackFocus]->resized();
     if (! animate || ! isShowing()) { stackAnim.clear(); return; }
     stackAnim = std::move (next);
     stackAnimT0 = stackAnimLast = juce::Time::getMillisecondCounterHiRes() * 0.001;
@@ -8627,23 +8966,374 @@ void MeltdeckEditor::stackAnimStep()
     const double p = spring (t), dt = juce::jmax (1.0e-3, now - stackAnimLast);
     const double vel = (p - spring (juce::jmax (0.0, t - dt))) / dt;   // progress per second
     stackAnimLast = now;
+    // + stretch (tall and thin) while it moves fast, - squash (short and wide) as it springs back
+    const float sq = (float) juce::jlimit (-0.06, 0.06, vel * 0.011);
     for (int i = 0; i < strips.size() && i < (int) stackAnim.size(); ++i)
     {
         auto* st = strips[i];
         const auto& a = stackAnim[(size_t) i];
+        if (a.to.isEmpty()) continue;
         if (done) { st->setTransform ({}); st->setBounds (a.to); continue; }
         const auto lerp = [p] (int x0, int x1) { return juce::roundToInt (x0 + (x1 - x0) * p); };
-        const int h = juce::jmax (juce::roundToInt (a.to.getHeight() * 0.7), lerp (a.from.getHeight(), a.to.getHeight()));
-        st->setBounds (a.to.getX(), lerp (a.from.getY(), a.to.getY()), a.to.getWidth(), h);
-        const bool grows = a.to.getHeight() > a.from.getHeight() + 4;
-        const bool moves = grows || a.to.getHeight() < a.from.getHeight() - 4 || std::abs (a.to.getY() - a.from.getY()) > 4;
-        if (! moves) { st->setTransform ({}); continue; }
-        // + stretch (tall and thin) while it moves fast, - squash (short and wide) as it springs back
-        const float s = (float) juce::jlimit (-0.06, 0.06, vel * 0.011) * (grows ? 1.f : 0.6f);
+        st->setBounds (a.to.withPosition (lerp (a.from.getX(), a.to.getX()), lerp (a.from.getY(), a.to.getY())));
         const auto c = st->getBounds().toFloat().getCentre();
-        st->setTransform (juce::AffineTransform::scale (1.f - s * 0.5f, 1.f + s, c.x, c.y));
+        st->setTransform (a.from == a.to ? juce::AffineTransform() : juce::AffineTransform::scale (1.f - sq * 0.3f, 1.f + sq * 0.6f, c.x, c.y));
     }
+    // the open deck's containers give one small squash too
+    for (int z : { (int) ui::zDeck, (int) ui::zWave, (int) ui::zScreen, (int) ui::zKit })
+        if (! isPoppedOut (z))
+        {
+            const auto c = boxes[z]->getBounds().toFloat().getCentre();
+            boxes[z]->setTransform (done ? juce::AffineTransform() : juce::AffineTransform::scale (1.f - sq * 0.12f, 1.f + sq * 0.25f, c.x, c.y));
+        }
     if (done) stackAnim.clear();
+}
+
+//==============================================================================
+// ---- containers ----
+MeltdeckEditor* MeltdeckEditor::of (juce::Component& c)
+{
+    for (auto* x = &c; x != nullptr; x = x->getParentComponent())
+    {
+        if (auto* e = dynamic_cast<MeltdeckEditor*> (x)) return e;
+        if (auto* r = dynamic_cast<ui::ZoneWindow::Root*> (x)) return &r->editor;
+    }
+    return nullptr;
+}
+
+void MeltdeckEditor::eachRoot (const std::function<void (juce::Component&)>& fn)
+{
+    fn (board);
+    for (auto& w : zoneWins) if (w != nullptr) fn (w->root.box);
+}
+
+void MeltdeckEditor::repaintAll()
+{
+    board.repaint();
+    for (auto& w : zoneWins) if (w != nullptr) w->root.repaint();
+}
+
+void MeltdeckEditor::layoutZones()
+{
+    const bool rack = rackOpen || rackT > 0.f;
+    bool hidden[ui::numZones];
+    for (int z = 0; z < ui::numZones; ++z) hidden[z] = isPoppedOut (z);
+    tree.place (zoneArea, hidden, zoneRects, borders);
+    for (int z = 0; z < ui::numZones; ++z)
+    {
+        auto& b = *boxes[z];
+        b.lockedNow = ui::prefs().locked;
+        if (hidden[z]) continue;
+        b.setVisible (! rack || z == ui::zTop);   // the FX RACK drawer takes the place of the decks
+        b.setBounds (rack && z == ui::zTop ? zoneArea.withHeight (100) : zoneRects[z]);
+    }
+    while (borderBars.size() < (int) borders.size())
+    {
+        const int i = borderBars.size();
+        auto* bar = borderBars.add (new ui::ZoneBorder());
+        bar->onDrag = [this, i] (int px, bool start)
+        {
+            if (i >= (int) borders.size()) return;
+            auto& bo = borders[(size_t) i];
+            bool hid[ui::numZones];
+            for (int z = 0; z < ui::numZones; ++z) hid[z] = isPoppedOut (z);
+            if (start)
+            {
+                tree.pin (*bo.a->parent, hid, zoneRects);
+                const auto ra = ui::LayoutTree::bounds (*bo.a, hid, zoneRects), rb = ui::LayoutTree::bounds (*bo.b, hid, zoneRects);
+                dragA = bo.row ? ra.getWidth() : ra.getHeight(); dragB = bo.row ? rb.getWidth() : rb.getHeight();
+                return;
+            }
+            ui::LayoutTree::resize (bo, dragA, dragB, px);
+            layoutZones();
+        };
+        bar->onDone = [this] { keepLayout(); };
+        board.addAndMakeVisible (bar);
+    }
+    for (int i = 0; i < borderBars.size(); ++i)
+    {
+        auto* bar = borderBars[i];
+        const bool on = i < (int) borders.size() && ! rack && ! ui::prefs().locked;
+        bar->setVisible (on);
+        if (on) { bar->setRow (borders[(size_t) i].row); bar->setBounds (borders[(size_t) i].r); }
+    }
+    board.repaint();
+}
+
+void MeltdeckEditor::layoutZoneContent (int z)
+{
+    if (z == ui::zTop) layoutTop();
+    else if (z == ui::zCards) setStackFocus (stackFocus, false);
+    else if (z == ui::zRack)
+    {
+        auto fr = rackHost.getLocalBounds();
+        fr = fr.withHeight (juce::jmin (36, fr.getHeight()));
+        rackBtn.setBounds (fr.removeFromRight (110).reduced (0, 1));
+        fr.removeFromRight (6);
+        if (rackStrip != nullptr) rackStrip->setBounds (fr);
+    }
+    else if (strips[stackFocus] != nullptr && ! strips[stackFocus]->isCollapsed()) strips[stackFocus]->layoutZone (z);
+}
+
+// the closed decks: side by side, or one under the other when the container is tall
+std::vector<juce::Rectangle<int>> MeltdeckEditor::cardPlaces()
+{
+    std::vector<juce::Rectangle<int>> v;
+    const auto r = cardsHost.getLocalBounds();
+    const int n = strips.size() - 1, gap = 6;
+    const bool stack = r.getWidth() < 1060 || r.getHeight() >= n * 66 + (n - 1) * gap;
+    for (int i = 0; i < n; ++i)
+    {
+        const int h = juce::jmin (132, (r.getHeight() - (n - 1) * gap) / n), w = (r.getWidth() - (n - 1) * gap) / n;
+        v.push_back (stack ? juce::Rectangle<int> (0, i * (h + gap), r.getWidth(), h) : juce::Rectangle<int> (i * (w + gap), 0, w, r.getHeight()));
+    }
+    return v;
+}
+
+void MeltdeckEditor::keepLayout()
+{
+    ui::prefs().layout = tree.text();
+    if (winsRestored || ! isShowing())
+    {
+        ui::prefs().windows.clear();
+        for (int z = 0; z < ui::numZones; ++z) if (zoneWins[z] != nullptr) ui::prefs().windows[z] = zoneWins[z]->getBounds();
+    }
+    ui::prefs().keep();
+}
+
+void MeltdeckEditor::dragZone (int zone, juce::Point<int> sp, bool released)
+{
+    int over = -1;
+    const auto p = board.getLocalPoint (nullptr, sp);
+    for (int z = 0; z < ui::numZones; ++z) if (! isPoppedOut (z) && boxes[z]->isVisible() && boxes[z]->getBounds().contains (p)) over = z;
+    for (int z = 0; z < ui::numZones; ++z) boxes[z]->setHot (! released && (z == over || z == zone));
+    const bool outside = ! getLocalBounds().contains (getLocalPoint (nullptr, sp));
+    status.setText (outside ? juce::String (ui::zoneNames[zone]) + ": let go to give it its own window"
+                    : over >= 0 && over != zone ? juce::String (ui::zoneNames[zone]) + " and " + ui::zoneNames[over] + " change places" : juce::String (ui::zoneNames[zone]) + ": drag it onto another container, or out of the window",
+                    juce::dontSendNotification);
+    if (! released) return;
+    juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MeltdeckEditor> (this), zone, over, outside, sp]
+    {
+        if (safe == nullptr) return;
+        if (outside)
+        {
+            const auto b = safe->localAreaToGlobal (safe->getLocalArea (safe->boxes[zone].get(), safe->boxes[zone]->getLocalBounds()));
+            safe->popOut (zone, b.withPosition (sp.translated (-40, -10)));
+        }
+        else if (over >= 0 && over != zone) safe->swapZones (zone, over);
+    });
+}
+
+void MeltdeckEditor::popOut (int z, juce::Rectangle<int> sb)
+{
+    if (z < 0 || z >= ui::numZones || isPoppedOut (z)) return;
+    if (rackOpen) setRackOpen (false);
+    if (sb.isEmpty())
+    {
+        sb = localAreaToGlobal (getLocalArea (boxes[z].get(), boxes[z]->getLocalBounds())).translated (30, 30);
+        // a second screen: there, as large as it fits
+        const auto& ds = juce::Desktop::getInstance().getDisplays();
+        const auto* mine = ds.getDisplayForRect (getScreenBounds());
+        for (auto& d : ds.displays) if (mine != nullptr && d.totalArea != mine->totalArea) { sb = d.userArea.reduced (40); if (ui::zoneIsBar (z)) sb.setHeight (juce::jmin (sb.getHeight(), 200)); break; }
+    }
+    sb.setSize (juce::jmax (260, sb.getWidth()), juce::jmax (80, sb.getHeight()));
+    // a screen that is gone: come back to one that is there
+    if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (sb))
+        if (! d->userArea.contains (sb.getPosition().translated (60, 5))) sb = sb.withSize (juce::jmin (sb.getWidth(), d->userArea.getWidth()), juce::jmin (sb.getHeight(), d->userArea.getHeight() - 30)).constrainedWithin (d->userArea.withTrimmedTop (30));
+    auto& b = *boxes[z];
+    b.setVisible (true);
+    b.setTransform ({});
+    b.setHot (false);
+    b.windowed = true;
+    auto w = std::make_unique<ui::ZoneWindow> (*this, b, lnf);
+    w->root.guard.onParamMenu = rcGuard.onParamMenu;
+    w->root.onKey = [this] (const juce::KeyPress& k) { return keyPressed (k); };
+    w->root.onKeyState = [this] (bool down) { return keyStateChanged (down); };
+    w->root.addMouseListener (this, true);   // MIDI learn
+    w->setBounds (sb);
+    w->onClose = [this, z] { juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<MeltdeckEditor> (this), z] { if (safe != nullptr) safe->dock (z); }); };
+    zoneWins[z] = std::move (w);
+    zoneWins[z]->onMoved = [this] { winsMoved = true; };
+    if (isShowing()) zoneWins[z]->setVisible (true);
+    layoutZones();
+    keepLayout();
+}
+
+void MeltdeckEditor::dock (int z, bool keep)
+{
+    if (! isPoppedOut (z)) return;
+    releaseAllKeys();
+    zoneWins[z]->root.removeMouseListener (this);
+    auto& b = *boxes[z];
+    b.windowed = false;
+    board.addAndMakeVisible (b);
+    zoneWins[z].reset();
+    if (! keep) return;
+    layoutZones();
+    b.relayout();
+    keepLayout();
+}
+
+int MeltdeckEditor::deckAt (juce::Point<int> sp)
+{
+    for (int i = 0; i < strips.size(); ++i)
+        if (i != stackFocus && strips[i]->getLocalBounds().contains (strips[i]->getLocalPoint (nullptr, sp))) return i;
+    for (auto& b : boxes) if (b->isDeckZone() && b->getLocalBounds().contains (b->getLocalPoint (nullptr, sp))) return stackFocus;
+    return -1;
+}
+
+bool MeltdeckEditor::setLayoutText (const juce::String& t)
+{
+    if (! tree.set (t)) return false;
+    for (int z = 0; z < ui::numZones; ++z) dock (z);
+    keepLayout();
+    layoutZones();
+    return true;
+}
+
+void MeltdeckEditor::prefsApplied()
+{
+    const auto wins = ui::prefs().windows;
+    for (int z = 0; z < ui::numZones; ++z) if (isPoppedOut (z)) { zoneWins[z]->onMoved = nullptr; dock (z, false); }
+    if (! tree.set (ui::prefs().layout)) tree.set (ui::LayoutTree::defaultText());
+    bool recolour = false;
+    for (int d = 0; d < 4; ++d) { recolour |= ui::deckCol[d] != ui::prefs().deckC[d]; ui::deckCol[d] = ui::prefs().deckC[d]; }
+    if (recolour)
+    {
+        if (rackOpen) setRackOpen (false);
+        rackT = 0.f;
+        buildDecks();
+        collectWatched();
+        setStackFocus (stackFocus, false);
+        applySkin();
+    }
+    layoutBoard();
+    for (auto& w : wins) popOut (w.first, w.second);
+    for (auto* st : strips) { st->setZoom (ui::prefs().zoomBars); st->kit()->prefsChanged(); }
+    repaintAll();
+}
+
+void MeltdeckEditor::applyProfile (const juce::File& f)
+{
+    const bool ok = ui::prefs().load (f);
+    if (ok) { prefsApplied(); ui::prefs().keep(); }
+    status.setText (ok ? "Profile: " + f.getFileNameWithoutExtension() : "Couldn't read the profile " + f.getFileName(), juce::dontSendNotification);
+}
+
+void MeltdeckEditor::askProfileName()
+{
+    auto* w = new juce::AlertWindow ("Save profile", "The layout, own windows, colours, rank order and zoom.", juce::MessageBoxIconType::NoIcon, this);
+    w->addTextEditor ("name", "My layout", {});
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<MeltdeckEditor> (this), w] (int r)
+    {
+        auto n = juce::File::createLegalFileName (w->getTextEditorContents ("name").trim()).substring (0, 60);
+        if (safe == nullptr || r != 1 || n.isEmpty()) return;
+        if (n.equalsIgnoreCase ("Current")) n << " 1";
+        safe->keepLayout();
+        const auto f = ui::UiPrefs::folder().getChildFile (n + ".xml");
+        auto save = [safe, f, n] { if (safe != nullptr) safe->status.setText (ui::prefs().save (f) ? "Profile saved: " + n : "Could not save the profile " + n, juce::dontSendNotification); };
+        if (! f.existsAsFile()) { save(); return; }
+        juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon, "Replace " + n + "?", "A profile with this name is there already.", "Replace", "Cancel", safe.getComponent(),
+                                            juce::ModalCallbackFunction::create ([save] (int ok) { if (ok == 1) save(); }));
+    }), true);
+}
+
+void MeltdeckEditor::zoneMenu (int z)
+{
+    juce::PopupMenu m;
+    auto safe = juce::Component::SafePointer<MeltdeckEditor> (this);
+    const bool free = ! ui::prefs().locked;
+    m.addSectionHeader (ui::zoneNames[z]);
+    m.addItem (isPoppedOut (z) ? "Back in the main window" : "Own window", free, false, [safe, z] { if (safe != nullptr) { if (safe->isPoppedOut (z)) safe->dock (z); else safe->popOut (z); } });
+    juce::PopupMenu sw;
+    for (int q = 0; q < ui::numZones; ++q) if (q != z && ! isPoppedOut (q)) sw.addItem (ui::zoneNames[q], [safe, z, q] { if (safe != nullptr) safe->swapZones (z, q); });
+    m.addSubMenu ("Change places with", sw, free && ! isPoppedOut (z));
+    m.addSeparator();
+    m.addItem ("Lock the layout", true, ! free, [safe] { if (safe != nullptr) { ui::prefs().locked = ! ui::prefs().locked; ui::prefs().keep(); safe->layoutZones(); } });
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+}
+
+namespace
+{
+struct DeckColourPicker : public juce::Component
+{
+    DeckColourPicker (juce::Colour c, std::function<void (juce::Colour)> done) : onDone (std::move (done))
+    {
+        sel.setCurrentColour (c);
+        addAndMakeVisible (sel); addAndMakeVisible (use);
+        use.onClick = [this] { auto fn = onDone; const auto c2 = sel.getCurrentColour().withAlpha (1.f); if (auto* b = findParentComponentOfClass<juce::CallOutBox>()) b->dismiss(); fn (c2); };
+        setSize (300, 350);
+    }
+    void resized() override { auto r = getLocalBounds(); use.setBounds (r.removeFromBottom (28).reduced (4, 1)); sel.setBounds (r); }
+    juce::ColourSelector sel { juce::ColourSelector::showColourAtTop | juce::ColourSelector::editableColour | juce::ColourSelector::showColourspace };
+    juce::TextButton use { "USE THIS COLOUR" };
+    std::function<void (juce::Colour)> onDone;
+};
+}
+
+void MeltdeckEditor::showLayoutMenu()
+{
+    auto safe = juce::Component::SafePointer<MeltdeckEditor> (this);
+    auto run = [safe] (std::function<void (MeltdeckEditor&)> fn) { return [safe, fn] { if (safe != nullptr) fn (*safe); }; };
+    juce::PopupMenu m, del, cols, rk2, win;
+    auto files = ui::UiPrefs::folder().findChildFiles (juce::File::findFiles, false, "*.xml");
+    files.sort();
+    m.addSectionHeader ("MY PROFILES");
+    int n = 0;
+    for (auto& f : files)
+        if (f.getFileNameWithoutExtension() != "Current")
+        {
+            ++n;
+            m.addItem (f.getFileNameWithoutExtension(), run ([f] (MeltdeckEditor& e) { e.applyProfile (f); }));
+            del.addItem (f.getFileNameWithoutExtension(), run ([f] (MeltdeckEditor& e) { e.status.setText (f.moveToTrash() ? "Profile moved to the Trash: " + f.getFileNameWithoutExtension() : juce::String ("Could not delete the profile"), juce::dontSendNotification); }));
+        }
+    if (n == 0) m.addItem (-1, "(none yet)", false);
+    m.addItem ("Save this as a profile...", run ([] (MeltdeckEditor& e) { e.askProfileName(); }));
+    m.addSubMenu ("Delete a profile", del, n > 0);
+    m.addItem ("Show the profiles folder", [] { ui::UiPrefs::folder().createDirectory(); ui::UiPrefs::folder().revealToUser(); });
+    m.addSectionHeader ("TEMPLATES");
+    const bool free = ! ui::prefs().locked;
+    const std::pair<const char*, const char*> ts[] { { "Wide grid (default)", ui::LayoutTree::defaultText() }, { "Kit on top", ui::LayoutTree::kitFirstText() }, { "Classic (screen on the right, decks stacked)", ui::LayoutTree::classicText() } };
+    for (auto& t : ts) m.addItem (t.first, free, tree.text() == t.second, run ([x = juce::String (t.second)] (MeltdeckEditor& e) { e.setLayoutText (x); }));
+    m.addSectionHeader ("CONTAINERS");
+    m.addItem ("Lock the layout", true, ui::prefs().locked, run ([] (MeltdeckEditor& e) { ui::prefs().locked = ! ui::prefs().locked; ui::prefs().keep(); e.layoutZones(); }));
+    for (int z = 0; z < ui::numZones; ++z) win.addItem (ui::zoneNames[z], free, isPoppedOut (z), run ([z] (MeltdeckEditor& e) { if (e.isPoppedOut (z)) e.dock (z); else e.popOut (z); }));
+    m.addSubMenu ("Own window", win);
+    m.addSectionHeader ("KIT RANKS AND COLOURS");
+    auto ranksChanged = [] (MeltdeckEditor& e) { ui::prefs().keep(); for (auto* st : e.strips) st->kit()->prefsChanged(); };
+    m.addItem ("Big ranks (scroll the list)", true, ui::prefs().bigRows, run ([ranksChanged] (MeltdeckEditor& e) { ui::prefs().bigRows = ! ui::prefs().bigRows; ranksChanged (e); }));
+    auto palette = [&] (const char* name, std::function<juce::Colour (int)> fn)
+    { cols.addItem (name, run ([fn, ranksChanged] (MeltdeckEditor& e) { for (int r = 0; r < bd::numRows; ++r) ui::prefs().rowCol[r] = fn (r); ++ui::prefs().gen; ranksChanged (e); })); };
+    cols.addSectionHeader ("EVERY RANK");
+    palette ("Default (low = red, high = yellow)", [] (int r) { return ui::UiPrefs::defaultColours()[r]; });
+    palette ("Rainbow", [] (int r) { return juce::Colour::fromHSV ((float) r / bd::numRows * 0.92f, 0.72f, 1.f, 1.f); });
+    palette ("Cool", [] (int r) { return juce::Colour::fromHSV (0.42f + (float) r / bd::numRows * 0.42f, 0.62f, 1.f, 1.f); });
+    palette ("By family (bass, drums, music, voice)", [] (int r)
+    {
+        const float h = r == bd::sub || r == bd::midb || r == bd::bass ? 0.78f : r == bd::notes || r == bd::uniq ? 0.56f : r == bd::vox || r == bd::adlib ? 0.38f : r == bd::fill || r == bd::brk ? 0.95f : 0.08f;
+        return juce::Colour::fromHSV (h, 0.45f + 0.12f * (r % 4), 1.f - 0.06f * (r % 3), 1.f);
+    });
+    cols.addSectionHeader ("DECKS");
+    for (int d = 0; d < 4; ++d)
+        cols.addColouredItem (5000 + d, "Deck " + juce::String (d + 1) + "...", ui::prefs().deckC[d]);
+    cols.addItem ("Default deck colours", run ([] (MeltdeckEditor& e) { const ui::UiPrefs def; std::copy (def.deckC, def.deckC + 4, ui::prefs().deckC); ui::prefs().keep(); e.keepLayout(); e.prefsApplied(); }));
+    m.addSubMenu ("Colours", cols);
+    m.addItem ("Default rank order", free, false, run ([ranksChanged] (MeltdeckEditor& e) { ui::prefs().resetOrder(); ranksChanged (e); }));
+    m.addItem (-2, "(drag a rank's grip to move it; right-click it for its colour)", false);
+    m.addSeparator();
+    m.addItem ("Everything back to default", run ([] (MeltdeckEditor& e) { const int g = ui::prefs().gen; ui::prefs() = ui::UiPrefs(); ui::prefs().gen = g + 1; e.prefsApplied(); ui::prefs().keep(); }));
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&layoutBtn), [safe] (int res)
+    {
+        if (safe == nullptr || res < 5000 || res > 5003) return;
+        const int d = res - 5000;
+        juce::CallOutBox::launchAsynchronously (std::make_unique<DeckColourPicker> (ui::prefs().deckC[d], [safe, d] (juce::Colour c)
+        {
+            // (the decks are made again in their new colours: not inside this click)
+            juce::MessageManager::callAsync ([safe, d, c] { if (safe != nullptr) { safe->keepLayout(); ui::prefs().deckC[d] = c; safe->prefsApplied(); ui::prefs().keep(); } });
+        }), safe->localAreaToGlobal (safe->getLocalArea (&safe->layoutBtn, safe->layoutBtn.getLocalBounds())), nullptr);
+    });
 }
 
 // A cable being dragged out of a socket: drop it on a deck (anywhere on its plate) or on the top bar (master)
@@ -8653,13 +9343,13 @@ void MeltdeckEditor::wire (bool fromFx, int index, juce::Point<int> screenPos, b
     if (! released)
     {
         wireLive = true; wireFx = fromFx; wireSrc = index; wireEnd = p;
-        board.repaint();
+        repaintAll();
         return;
     }
     wireLive = false;
     int dest = -1;
-    for (int i = 0; i < strips.size(); ++i) if (strips[i]->getBounds().toFloat().contains (p)) dest = i;
-    const bool master = topPlate.getBounds().toFloat().contains (p) || (! fromFx && dest == index);
+    dest = deckAt (screenPos);
+    const bool master = topPlate.getLocalBounds().contains (topPlate.getLocalPoint (nullptr, screenPos)) || (! fromFx && dest == index);
     auto setRoute = [this, index] (int v)
     { if (auto* prm = proc.apvts.getParameter (Params::d (index, "route"))) prm->setValueNotifyingHost (prm->convertTo0to1 ((float) v)); };
     if (fromFx)
@@ -8682,14 +9372,22 @@ void MeltdeckEditor::wire (bool fromFx, int index, juce::Point<int> screenPos, b
                                   juce::dontSendNotification);
         else setRoute (dest + 1);
     }
-    board.repaint();
+    repaintAll();
+}
+
+// the two control points of a cable. It hangs out to the right of the sockets, like a patch cable; between two cards that
+// are side by side it goes up through the gap over them, so it does not lie on their controls
+static void cableCurve (juce::Point<float> a, juce::Point<float> b, juce::Point<float>& c1, juce::Point<float>& c2)
+{
+    const float reach = juce::jlimit (40.f, 160.f, std::abs (b.y - a.y) * 0.45f + 30.f);
+    if (std::abs (b.y - a.y) < 40.f && std::abs (b.x - a.x) > 120.f) { const float in = (b.x - a.x) * 0.06f; c1 = { a.x + in, a.y - 36.f }; c2 = { b.x - in, b.y - 36.f }; return; }
+    c1 = { a.x + reach, a.y + 18.f }; c2 = { b.x + reach, b.y - 18.f };
 }
 
 juce::Path MeltdeckEditor::bentCable (juce::Point<float> a, juce::Point<float> b, float amount) const
 {
-    // hangs out to the right of the sockets, like a patch cable
-    const float reach = juce::jlimit (40.f, 160.f, std::abs (b.y - a.y) * 0.45f + 30.f);
-    const juce::Point<float> c1 (a.x + reach, a.y + 18.f), c2 (b.x + reach, b.y - 18.f);
+    juce::Point<float> c1, c2;
+    cableCurve (a, b, c1, c2);
     juce::Path p;
     if (amount < 0.002f)
     {
@@ -8776,9 +9474,12 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
         ui::ck::glowStroke (g, p, c, live ? 1.8f : 2.4f, live ? 0.7f : 1.f);
     };
     auto cable = [&] (juce::Point<float> a, juce::Point<float> b, juce::Colour c, bool live) { stroke (bentCable (a, b, 0.f), c, live); };
+    auto onBoard = [this] (ui::RouteJack& j) { return board.isParentOf (&j) && j.isShowing() == board.isShowing(); };
     for (int i = 0; i < strips.size(); ++i)
         if (const int d = proc.routeOf (i); d >= 0)
         {
+            if (! onBoard (strips[i]->outJack) || ! onBoard (strips[d]->outJack))   // an end is in its own window: no cable (the OUT label still names the deck)
+            { cablePath[i].clear(); cableRest[i].clear(); duckTagRect[i] = {}; continue; }
             const auto a = socket (strips[i]->outJack), b = socket (strips[d]->outJack);
             cableRest[i] = bentCable (a, b, 0.f);
             cablePath[i] = bentCable (a, b, cableRepel[i]);
@@ -8795,22 +9496,23 @@ void MeltdeckEditor::drawCables (juce::Graphics& g)
                 {
                     // rest the tag on a seam between two racks (the gap between deck plates) where the cable crosses it,
                     // so it never covers a title or a control
-                    const juce::Point<float> c1 (a.x + reach, a.y + 18.f), c2 (b.x + reach, b.y - 18.f);
+                    juce::Point<float> c1, c2;
+                    cableCurve (a, b, c1, c2);
                     auto bez = [&] (float t)
                     {
                         const float u = 1.f - t;
                         return a * (u * u * u) + c1 * (3.f * u * u * t) + c2 * (3.f * u * t * t) + b * (t * t * t);
                     };
                     float bestY = -1.f, bestD = 1.0e9f;
-                    for (int k = 0; k + 1 < strips.size(); ++k)
+                    for (auto& bo : borders)
                     {
-                        const auto r1 = board.getLocalArea (strips[k], strips[k]->getLocalBounds()).toFloat();
-                        const auto r2 = board.getLocalArea (strips[k + 1], strips[k + 1]->getLocalBounds()).toFloat();
-                        const float sy = (r1.getBottom() + r2.getY()) * 0.5f;
+                        if (bo.row) continue;
+                        const float sy = bo.r.toFloat().getCentreY();
                         if (sy < juce::jmin (a.y, b.y) || sy > juce::jmax (a.y, b.y)) continue;
                         if (const float dd = std::abs (sy - mid.y); dd < bestD) { bestD = dd; bestY = sy; }
                     }
-                    if (bestY >= 0.f)
+                    if (std::abs (b.y - a.y) < 40.f && std::abs (b.x - a.x) > 120.f) mid = bez (0.5f).translated (-37.f, 0.f);
+                    else if (bestY >= 0.f)
                     {
                         juce::Point<float> hit = bez (0.5f);
                         float hd = 1.0e9f;
@@ -8884,7 +9586,7 @@ void MeltdeckEditor::duckRowsMenu (int i)
         else if (res == 3) mm = (1u << bd::sub) | (1u << bd::kick) | (1u << bd::midb) | (1u << bd::bass);
         else if (res >= 100) mm ^= 1u << (res - 100);
         proc.setDuckRows (i, mm);
-        board.repaint();
+        repaintAll();
     });
 }
 
@@ -8902,7 +9604,7 @@ void MeltdeckEditor::mouseDown (const juce::MouseEvent& e)
         if (c->getProperties().contains ("lt"))
         {
             const int t = (int) c->getProperties()["lt"];
-            if (t >= 0) { proc.setLearnTarget (t); board.repaint(); }
+            if (t >= 0) { proc.setLearnTarget (t); repaintAll(); }
             return;
         }
     }
@@ -8941,7 +9643,7 @@ void MeltdeckEditor::doUndo (bool isRedo)
 {
     const bool ok = isRedo ? proc.redo() : proc.undo();
     status.setText (ok ? (isRedo ? "Redo" : "Undo") : (isRedo ? "Nothing to redo" : "Nothing to undo"), juce::dontSendNotification);
-    for (auto* st : strips) st->repaint();
+    repaintAll();
 }
 
 void MeltdeckEditor::offerCrashRestore()
@@ -9449,8 +10151,9 @@ void MeltdeckEditor::updateMeltdown (float dt, double now)
             // every glitch / chop / stutter hit drops a ping on the waveform where it landed
             if (L.eventAge == 0.f && playing)
             {
-                const auto wb = strips[d]->getWaveBoundsInParent().toFloat();
-                const auto pos = board.getLocalPoint (strips[d], juce::Point<float> (wb.getX() + L.eventPos * wb.getWidth(), wb.getCentreY()));
+                auto& wc = strips[d]->waveComp();
+                const auto wb = wc.getLocalBounds().toFloat();
+                const auto pos = board.getLocalPoint (&wc, juce::Point<float> (L.eventPos * wb.getWidth(), wb.getCentreY()));
                 Ping p; p.pos = pos; p.amt = 0.5f + 0.5f * juce::jmin (1.f, L.drive); p.radius = 26.f; p.seed = 9000 + d;
                 if (skin.pings.size() < 48) skin.pings.push_back (p);
             }
@@ -9458,8 +10161,8 @@ void MeltdeckEditor::updateMeltdown (float dt, double now)
             const long long bt = (long long) std::floor (beat);
             if (bt != lastPulseBeat[d] && L.drive > 0.25f && playing)
             {
-                const auto pb = strips[d]->getPageBoundsInParent().toFloat();
-                Ping p; p.pos = board.getLocalPoint (strips[d], pb.getCentre()); p.amt = juce::jmin (1.2f, L.drive);
+                juce::Component& pc = d == stackFocus ? *boxes[ui::zKit] : (juce::Component&) *strips[d];
+                Ping p; p.pos = board.getLocalPoint (&pc, pc.getLocalBounds().toFloat().getCentre()); p.amt = juce::jmin (1.2f, L.drive);
                 p.radius = 40.f; p.seed = 9100 + d;
                 if (skin.pings.size() < 48) skin.pings.push_back (p);
             }
@@ -9472,7 +10175,8 @@ void MeltdeckEditor::updateMeltdown (float dt, double now)
         const float sag = 1.8f * L.v[vMelt] * (L.reverse ? -1.f : 1.f);
         const float rot = 0.0025f * L.v[vTime] * std::sin (L.warpPhase * 0.5f);
         const float bounce = 2.f * L.v[vPing] * (float) std::sin (beat / juce::jmax (0.0625f, L.pingBeats) * juce::MathConstants<double>::pi);
-        auto* st = strips[d];
+        juce::Component* st = strips[d];
+        if (d == stackFocus && ! isPoppedOut (ui::zKit)) st = boxes[ui::zKit].get();
         const auto c = st->getBounds().getCentre().toFloat();
         if (skin.skin == forest)
             st->setTransform (juce::AffineTransform::rotation (rot, c.x, c.y).translated (jolt + bounce, sag));
@@ -9484,7 +10188,7 @@ void MeltdeckEditor::updateMeltdown (float dt, double now)
             st->setTransform (juce::AffineTransform::rotation ((rnd.nextFloat() - 0.5f) * 0.003f * a, c.x, c.y)
                                   .translated ((rnd.nextFloat() - 0.5f) * 3.f * a, (rnd.nextFloat() - 0.5f) * 2.f * a));
         }
-        else if (! st->getTransform().isIdentity())
+        else if (stackAnim.empty() && ! st->getTransform().isIdentity())
             st->setTransform ({});
     }
     float gd = 0.f;
@@ -9551,10 +10255,12 @@ void MeltdeckEditor::applySkin()
         }
         for (auto* ch : c.getChildren()) walk (*ch);
     };
-    walk (board);
+    eachRoot (walk);
     for (auto* st : strips) st->setTransform ({});
+    for (int z = 0; z < ui::numZones; ++z) if (! isPoppedOut (z)) boxes[z]->setTransform ({});
     sendLookAndFeelChange();
-    board.repaint();
+    for (auto& w : zoneWins) if (w != nullptr) w->sendLookAndFeelChange();
+    repaintAll();
 }
 
 void MeltdeckEditor::timerCallback()
@@ -9585,8 +10291,8 @@ void MeltdeckEditor::timerCallback()
             {
                 rackDrawer->setVisible (false);
                 for (auto* m : minis) m->setVisible (false);
-                for (auto* st : strips) st->setVisible (true);
-                board.repaint();
+                layoutZones();
+                repaintAll();
             }
         }
         if (rackOpen)
@@ -9642,7 +10348,7 @@ void MeltdeckEditor::timerCallback()
         {
             if (auto* prm = proc.apvts.getParameter (Params::d (i, "route"))) prm->setValueNotifyingHost (prm->convertTo0to1 (0.f));
             status.setText ("Deck " + juce::String (i + 1) + " unplugged: it goes to the master again", juce::dontSendNotification);
-            board.repaint();
+            repaintAll();
         };
         board.addAndMakeVisible (cableHit);
         ui::rclick::flag (cableHit);
@@ -9664,6 +10370,12 @@ void MeltdeckEditor::timerCallback()
         if (tooltips.isVisible()) { if (tipShownAt < 0.0) tipShownAt = tnow; else if (tnow - tipShownAt > 7.0) tooltips.hideTip(); }
         else tipShownAt = -1.0;
     }
+    if (! winsRestored && isShowing())
+    {
+        winsRestored = true;   // containers that had their own window the last time
+        for (auto& w : std::map<int, juce::Rectangle<int>> (ui::prefs().windows)) popOut (w.first, w.second);
+    }
+    if (winsMoved && ! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) { winsMoved = false; keepLayout(); }
     proc.updateComputerCapture();   // the COMPUTER AUDIO tap runs only while that record source is picked
     const double now = juce::Time::getMillisecondCounterHiRes() * 0.001;
     const float dt = lastTime > 0 ? (float) juce::jlimit (0.0, 0.1, now - lastTime) : 0.033f;
@@ -9786,16 +10498,16 @@ void MeltdeckEditor::timerCallback()
             key << proc.routeOf (i) << ":" << board.getLocalPoint (&strips[i]->outJack, strips[i]->outJack.socketCentre()).toString() << ";";
             if (proc.routeOf (i) >= 0) key << juce::roundToInt (proc.uiDuckDb[i].load() * 2.f) << ";";   // duck flare moves with the gain reduction
         }
-        if (key != cableKey) { cableKey = key; board.repaint(); }
+        if (key != cableKey) { cableKey = key; repaintAll(); }
     }
     if (drawMaster) masterScope.repaint();
     // skin animation repaints the whole board: at 15 Hz while only the skin moves, 30 Hz during a sub-hit shake
     // cockpit: only the plates' lamps blink, so repaint just those (plus a full pass every 2 s for the slow background drift)
     ++shimmerTick;
-    if (skin.shake > 0.f) board.repaint();
+    if (skin.shake > 0.f) repaintAll();
     else if (skin.skin == cockpit)
     {
-        if (shimmerTick % 60 == 0) board.repaint();
+        if (shimmerTick % 60 == 0) repaintAll();
         else
         {
             std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
@@ -9807,11 +10519,11 @@ void MeltdeckEditor::timerCallback()
                     walk (*ch);
                 }
             };
-            walk (board);
+            eachRoot (walk);
             if (drawMaster) topPlate.repaint (0, 0, 330, 100);
         }
     }
-    else if (skin.shimmer() && (shimmerTick & 1) == 0) board.repaint();
+    else if (skin.shimmer() && (shimmerTick & 1) == 0) repaintAll();
     else topPlate.repaint (0, 0, 330, 100);
     {
         const juce::uint64 k = (uiSig * 31 + (juce::uint64) juce::roundToInt (proc.uiBpm.load() * 100.0)) * 2 + (proc.learnMode.load() ? 1u : 0u);
@@ -9851,7 +10563,7 @@ void MeltdeckEditor::timerCallback()
                    : "MIDI LEARN: waiting for MIDI for  " + proc.describeTarget (t)
                          + (proc.describeMappingFor (t).isNotEmpty() ? "   (now: " + proc.describeMappingFor (t) + ")" : "");
         const int ll = proc.lastLearnedTarget.load();
-        if (ll != lastLearned) { lastLearned = ll; board.repaint(); }
+        if (ll != lastLearned) { lastLearned = ll; repaintAll(); }
     }
     else if (valueTipMode == 0 && knobReadout.isNotEmpty() && juce::Time::getMillisecondCounter() < knobReadoutUntil)
     {

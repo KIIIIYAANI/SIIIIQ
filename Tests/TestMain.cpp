@@ -2617,10 +2617,8 @@ int main (int argc, char** argv)
                 auto* rd = me->getRackDrawer();
                 int minisShown = 0, stripsShown = 0;
                 for (auto* c : rd->getParentComponent()->getChildren())
-                {
                     if (dynamic_cast<ui::MiniDeck*> (c) != nullptr && c->isVisible()) ++minisShown;
-                    if (dynamic_cast<ui::DeckStrip*> (c) != nullptr && c->isVisible()) ++stripsShown;
-                }
+                for (int z = ui::zDeck; z < ui::numZones; ++z) if (me->box (z).isVisible()) ++stripsShown;   // every container under the top bar
                 rd->setBus (2);
                 rd->addDevice (rk::chorus);
                 for (int i = 0; i < 3; ++i) pump (40);
@@ -2640,11 +2638,11 @@ int main (int argc, char** argv)
                 me->setRackOpen (false);
                 for (int i = 0; i < 12; ++i) pump (40);
                 int stripsBack = 0;
-                for (auto* c : rd->getParentComponent()->getChildren()) if (dynamic_cast<ui::DeckStrip*> (c) != nullptr && c->isVisible()) ++stripsBack;
+                for (int z = ui::zDeck; z < ui::numZones; ++z) if (me->box (z).isVisible()) ++stripsBack;
                 juce::String types2;
                 for (int q = 0; q < rk::numSlots; ++q) types2 << proc.rack.typeAt (2, q) << " ";
-                check (minisShown == 4 && stripsShown == 0 && rows == 4 && inPlace && ! rd->isVisible() && stripsBack == 4,
-                       "FX RACK drawer: " + juce::String (minisShown) + " MiniDecks, " + juce::String (rows) + " device rows on DECK 2 after + FX, closes back to " + juce::String (stripsBack) + " decks (" + types2 + ")");
+                check (minisShown == 4 && stripsShown == 0 && rows == 4 && inPlace && ! rd->isVisible() && stripsBack == 6,
+                       "FX RACK drawer: " + juce::String (minisShown) + " MiniDecks, " + juce::String (rows) + " device rows on DECK 2 after + FX, closes back to " + juce::String (stripsBack) + " containers (" + types2 + ")");
                 for (int b = 0; b < rk::numBuses; ++b) proc.rackClear (b);
                 // the drawer's KIT sub-tabs: a kit bus shows its deck tab lit and its KIT letter lit
                 rd->setBus (rk::kitBus (1, 2));
@@ -2747,7 +2745,8 @@ int main (int argc, char** argv)
                 const auto plain = juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier);
                 std::vector<int> before;
                 for (int r = 0; r < 4; ++r) for (int st = 0; st < 32; ++st) before.push_back (kt.hitAt (ep, r, st));
-                // 2 bars on screen (= zooms in from the 4-bar default; the view moves 1 bar per < >): go to bars 1-2 first
+                // 2 bars on screen (= zooms in from 4; the view moves 1 bar per < >): go to bars 1-2 first
+                kp->setZoomSteps (64);
                 kp->keyPressed (juce::KeyPress ('=', 0, '='));
                 for (int k = 0; k < 4; ++k) if (auto* pb = btn ("<")) pb->onClick();
                 pump (50);
@@ -2780,9 +2779,9 @@ int main (int argc, char** argv)
                 check (wrapped, "a paste after the last bar wraps round to bar 1");
                 // view hotkeys: = zooms in, - zooms out, Shift+F turns FOLLOW off and on
                 kp->keyPressed (juce::KeyPress ('=', 0, '='));
-                const int z1 = (int) proc.apvts.state.getProperty ("kitZoom4_0", 0);
+                const int z1 = (int) proc.apvts.state.getProperty ("kitZoom5_0", 0);
                 kp->keyPressed (juce::KeyPress ('-', 0, '-')); kp->keyPressed (juce::KeyPress ('-', 0, '-'));
-                const int z2 = (int) proc.apvts.state.getProperty ("kitZoom4_0", 0);
+                const int z2 = (int) proc.apvts.state.getProperty ("kitZoom5_0", 0);
                 kp->keyPressed (juce::KeyPress ('F', juce::ModifierKeys::shiftModifier, 'F'));
                 const bool f1 = (bool) proc.apvts.state.getProperty ("kitFollow0", true);
                 kp->keyPressed (juce::KeyPress ('F', juce::ModifierKeys::shiftModifier, 'F'));
@@ -2800,6 +2799,9 @@ int main (int argc, char** argv)
                 check (cut, "Cmd+X from the editor cuts the kit selection");
                 // ONE rank list: 9 ranks on screen, a notch scrolls one rank, a long swipe reaches BREAK; steps move by 2 of 4 bars
                 {
+                    const bool allFit = kp->rowsVis() == bd::numRows;   // the default layout shows all 15 ranks
+                    check (allFit, "kit: the default layout shows " + juce::String (kp->rowsVis()) + " of 15 ranks");
+                    ui::prefs().bigRows = true; kp->prefsChanged();     // LAYOUT > Big ranks: fewer, and the list scrolls
                     kp->setRowPage (0);
                     const int y0 = (int) kp->cellRect (0, 0).getCentreY();
                     const float h0 = kp->cellRect (1, 0).getY() - kp->cellRect (0, 0).getY();
@@ -2809,8 +2811,8 @@ int main (int argc, char** argv)
                     const bool one = kp->rowTopNow() == 1 && kp->rowAt ((float) ui::KitPage::headH + 2.f) == 1;
                     w.deltaY = -2.f;
                     kp->mouseWheelMove (ev (nameAt, nameAt, juce::ModifierKeys(), false), w);
-                    const bool end = kp->rowTopNow() == bd::numRows - ui::KitPage::rowsVis
-                                     && kp->rowAt ((float) ui::KitPage::headH + (ui::KitPage::rowsVis - 1) * h0 + 2.f) == bd::numRows - 1;
+                    const bool end = kp->rowTopNow() == bd::numRows - kp->rowsVis()
+                                     && kp->rowAt ((float) ui::KitPage::headH + (kp->rowsVis() - 1) * h0 + 2.f) == bd::numRows - 1;
                     kp->setRowPage (0);
                     const bool back = kp->rowTopNow() == 0 && kp->rowAt ((float) ui::KitPage::headH + 2.f) == bd::sub;
                     // steps: an 8-bar pattern, 4 bars on screen, the view moves 2 bars at a time
@@ -2818,7 +2820,7 @@ int main (int argc, char** argv)
                     kt.lenIdx[ep2].store (3);   // 8 bars
                     const bool fol = (bool) proc.apvts.state.getProperty ("kitFollow0", true);
                     juce::ignoreUnused (fol);
-                    kp->setZoomSteps (64);   // the default: 4 bars
+                    kp->setZoomSteps (64);   // 4 bars
                     const int f0 = kp->viewFirst();
                     kp->stepScroll (1);
                     const int f1 = kp->viewFirst();
@@ -2826,10 +2828,11 @@ int main (int argc, char** argv)
                     const int f2 = kp->viewFirst();
                     kp->stepScroll (-10);
                     kt.lenIdx[ep2].store (li);
-                    check (one && end && back && h0 >= 30.f && f1 - f0 == 32 && f2 == 64,
+                    check (one && end && back && h0 >= 20.f && f1 - f0 == 32 && f2 == 64,
                            "kit: one rank list (a notch = 1 rank, the end shows BREAK, back to SUB BASS; rows " + juce::String (h0, 0)
                            + " px); steps move 2 bars at a time with 4 on screen (" + juce::String (f0) + " > " + juce::String (f1) + " > " + juce::String (f2) + ")");
                 }
+                ui::prefs().bigRows = false; kp->prefsChanged();
                 bool startedForSplit = false;
                 {
                     // DRUMS and MUSIC cue apart: MUSIC plays B while DRUMS stays on its pattern
@@ -3039,6 +3042,131 @@ int main (int argc, char** argv)
         proc.apvts.state.setProperty ("textSize", 0, nullptr);
         proc.apvts.state.setProperty ("fxDrawer", -1, nullptr);
         shot ("_kit_cream_eq.png", 8, 0, true);
+        // ---- the layout: containers, own windows, rank order, colours, profiles ----
+        {
+            proc.apvts.state.setProperty ("focus0", 8, nullptr); proc.apvts.state.setProperty ("stackFocus", 0, nullptr);
+            auto& kt = proc.getKit (0);
+            const int ep = kt.editPat.load(), li = kt.lenIdx[ep].load();
+            kt.lenIdx[ep].store (4);   // 16 bars
+            const int total = kt.patSteps (ep);
+            for (int r = 0; r < bd::numRows; ++r) for (int q = 0; q < total; ++q) if ((q * 7 + r * 5) % (r < 3 ? 8 : 11) == 0) kt.setStep (ep, r, q, 1);
+            proc.apvts.state.removeProperty ("kitZoom5_0", nullptr);
+            std::unique_ptr<juce::AudioProcessorEditor> e4 (proc.createEditor());
+            e4->setSize (MeltdeckEditor::designW, MeltdeckEditor::designH);
+            auto* me = dynamic_cast<MeltdeckEditor*> (e4.get());
+            auto save = [&] (juce::Component& c, const char* suffix)
+            {
+                for (int i = 0; i < 4; ++i) { rms (proc, 4); pump (33); }
+                auto im = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
+                auto of = png.getSiblingFile (png.getFileNameWithoutExtension() + suffix);
+                of.deleteFile();
+                juce::FileOutputStream o3 (of); juce::PNGImageFormat().writeImageToStream (im, o3);
+            };
+            auto findKit = [&] (juce::Component& root)
+            {
+                ui::KitPage* f = nullptr;
+                std::function<void (juce::Component&)> w = [&] (juce::Component& c) { if (auto* k = dynamic_cast<ui::KitPage*> (&c); k != nullptr && k->isVisible() && k->getWidth() > 0) f = k; for (auto* ch : c.getChildren()) if (ch->isVisible()) w (*ch); };
+                w (root);
+                return f;
+            };
+            auto* kp = findKit (me->box (ui::zKit));
+            save (*e4, "_16bars.png");
+            check (total == 256 && kp != nullptr && kp->cellRect (0, 255).getRight() <= kp->getWidth() && kp->cellRect (0, 255).getX() > kp->getWidth() - 12
+                   && kp->cellRect (0, 0).getWidth() >= 2.5f, "kit: 16 bars on screen, " + juce::String ((kp->cellRect (0, 255).getX() - kp->cellRect (0, 0).getX()) / 255.f, 2) + " px a step");
+
+            {
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                for (int i = 0; i < 10; ++i) kp->createComponentSnapshot (kp->getLocalBounds(), true, 1.f);
+                const double ms = (juce::Time::getMillisecondCounterHiRes() - t0) / 10.0;
+                check (ms < 60.0, "kit: 15 ranks x 256 steps draw in " + juce::String (ms, 1) + " ms");
+            }
+            // rank order: drag HAT's grip to the top; the steps stay with their rank, copy / paste uses what you see
+            auto src = juce::Desktop::getInstance().getMainMouseSource();
+            auto ev = [&] (juce::Point<float> p, juce::Point<float> down, int mods, bool dragged)
+            { return juce::MouseEvent (src, p, juce::ModifierKeys (mods), 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), 1, dragged); };
+            const int lb = juce::ModifierKeys::leftButtonModifier, sh = lb | juce::ModifierKeys::shiftModifier;
+            const auto from = juce::Point<float> (12.f, kp->cellRect (bd::hat, 0).getCentreY()), to = juce::Point<float> (12.f, (float) ui::KitPage::headH + 1.f);
+            kp->mouseDown (ev (from, from, lb, false)); kp->mouseDrag (ev (to, from, lb, true)); kp->mouseUp (ev (to, from, lb, true));
+            const bool moved = ui::prefs().order[0] == bd::hat && ui::prefs().order[1] == bd::sub && kp->rowAt ((float) ui::KitPage::headH + 3.f) == bd::hat && kp->cellRect (bd::hat, 0).getY() < kp->cellRect (bd::sub, 0).getY();
+            kp->setZoomSteps (64);
+            for (int q = 0; q < 32; ++q) { kt.setStep (ep, bd::hat, q, q < 16 && q % 3 == 0 ? 1 : 0); kt.setStep (ep, bd::sub, q, q < 16 && q % 5 == 0 ? 1 : 0); }
+            const int kickWas = kt.hitAt (ep, bd::kick, 16);
+            const auto a = kp->cellRect (bd::hat, 0).getCentre(), b = kp->cellRect (bd::sub, 15).getCentre(), c = kp->cellRect (bd::hat, 16).getCentre();
+            kp->mouseDown (ev (a, a, sh, false)); kp->mouseDrag (ev (b, a, sh, true)); kp->mouseUp (ev (b, a, sh, true));
+            kp->keyPressed (juce::KeyPress ('c', juce::ModifierKeys::commandModifier, 0));
+            kp->mouseDown (ev (c, c, sh, false)); kp->mouseUp (ev (c, c, sh, false));
+            kp->keyPressed (juce::KeyPress ('v', juce::ModifierKeys::commandModifier, 0));
+            bool pasted = kt.hitAt (ep, bd::kick, 16) == kickWas;
+            for (int q = 0; q < 16; ++q) pasted &= (kt.hitAt (ep, bd::hat, 16 + q) > 0) == (q % 3 == 0) && (kt.hitAt (ep, bd::sub, 16 + q) > 0) == (q % 5 == 0);
+            check (moved && pasted, juce::String ("kit: a rank's grip moves it in the list ") + (moved ? "ok" : "NO") + ", copy / paste of a box follows your order " + (pasted ? "ok" : "NO"));
+
+            // any layout: nothing covers anything, nothing leaves the board, every container shows its content
+            auto sound = [&]
+            {
+                for (int z = 0; z < ui::numZones; ++z)
+                {
+                    if (me->isPoppedOut (z)) continue;
+                    const auto r = me->box (z).getBounds();
+                    if (r.getWidth() < 20 || r.getHeight() < 14 || ! me->box (z).getParentComponent()->getLocalBounds().contains (r) || me->box (z).content.getWidth() < 10) { std::cout << "  LAYOUT " << ui::zoneNames[z] << " " << r.toString() << "\n"; return false; }
+                    for (int y = z + 1; y < ui::numZones; ++y) if (! me->isPoppedOut (y) && r.intersects (me->box (y).getBounds())) return false;
+                }
+                return true;
+            };
+            juce::Random rnd (5);
+            bool good = sound();
+            for (int i = 0; i < 60 && good; ++i)
+            {
+                me->swapZones (rnd.nextInt (ui::numZones), rnd.nextInt (ui::numZones));
+                if (auto* bar = me->borderBar (rnd.nextInt (5)); bar != nullptr && bar->isVisible()) { bar->onDrag (0, true); bar->onDrag (rnd.nextInt (1200) - 600, false); bar->onDone(); }
+                good = sound() && ui::LayoutTree().set (ui::prefs().layout);
+            }
+            check (good, "layout: 60 random swaps and border drags, no container covers another or is lost");
+            check (! ui::LayoutTree().set ("1:C(100:top)") && ! ui::LayoutTree().set ("") && ! ui::LayoutTree().set ("1:C(1:top,1:top,1:deck,1:wave,1:screen,1:kit,1:cards,1:rack)"), "layout: a broken layout text is refused");
+            me->setLayoutText (ui::LayoutTree::classicText());
+            save (*e4, "_classic.png");
+            check (sound() && me->box (ui::zKit).scale == 1.f && me->box (ui::zScreen).scale == 1.f && me->box (ui::zDeck).scale == 1.f, "layout: the Classic template fits without shrinking");
+            me->setLayoutText (ui::LayoutTree::defaultText());
+            bool full = true;
+            for (int z = 0; z < ui::numZones; ++z) full &= me->box (z).scale == 1.f;
+            check (full, "layout: the default fits without shrinking");
+            me->swapZones (ui::zTop, ui::zScreen);
+            save (*e4, "_swap.png");
+            me->swapZones (ui::zTop, ui::zScreen);
+
+            // own window: the kit goes, works there (keys too), and comes back
+            me->popOut (ui::zKit, { 100, 100, 1500, 800 });
+            auto& kb = me->box (ui::zKit);
+            kp = findKit (kb);
+            const bool out = me->isPoppedOut (ui::zKit) && ! e4->isParentOf (&kb) && kp != nullptr && MeltdeckEditor::of (*kp) == me && sound() && ui::prefs().windows.count (ui::zKit) == 1;
+            save (*kb.getParentComponent(), "_window.png");
+            save (*e4, "_without_kit.png");
+            me->setRackOpen (true); me->setRackOpen (false);
+            me->dock (ui::zKit);
+            const bool in = ! me->isPoppedOut (ui::zKit) && e4->isParentOf (&kb) && kb.scale == 1.f && findKit (kb) != nullptr && ui::prefs().windows.empty() && sound();
+            check (out && in, juce::String ("own window: the KIT goes out ") + (out ? "ok" : "NO") + " and comes back " + (in ? "ok" : "NO"));
+
+            // a profile keeps all of it
+            ui::prefs().rowCol[bd::kick] = juce::Colour (0xff12ab34); ui::prefs().deckC[0] = juce::Colour (0xffaa22ee);
+            me->setLayoutText (ui::LayoutTree::kitFirstText());
+            const auto pf = ui::UiPrefs::folder().getChildFile ("test look.xml");
+            const bool saved = ui::prefs().save (pf);
+            { const int g = ui::prefs().gen; ui::prefs() = ui::UiPrefs(); ui::prefs().gen = g + 1; me->prefsApplied(); }
+            const bool reset = ui::prefs().order[0] == bd::sub && ui::deckCol[0] == juce::Colour (0xffff3b30);
+            me->applyProfile (pf);
+            for (int i = 0; i < 3; ++i) { rms (proc, 4); pump (33); }
+            kp = findKit (me->box (ui::zKit));
+            const bool back = ui::prefs().order[0] == bd::hat && ui::prefs().rowCol[bd::kick] == juce::Colour (0xff12ab34) && ui::deckCol[0] == juce::Colour (0xffaa22ee)
+                              && ui::prefs().layout == ui::LayoutTree::kitFirstText() && me->box (ui::zKit).getY() < me->box (ui::zWave).getY() && kp != nullptr && sound();
+            save (*e4, "_profile.png");
+            check (saved && reset && back, juce::String ("profile: saved ") + (saved ? "ok" : "NO") + ", default " + (reset ? "ok" : "NO") + ", opened again ok " + (back ? "ok" : "NO"));
+            e4.reset();
+            std::unique_ptr<juce::AudioProcessorEditor> e5 (proc.createEditor());   // the next start: the same look
+            auto* m5 = dynamic_cast<MeltdeckEditor*> (e5.get());
+            check (m5->box (ui::zKit).getY() < m5->box (ui::zWave).getY() && ui::deckCol[0] == juce::Colour (0xffaa22ee), "the next start keeps the look");
+            { const int g = ui::prefs().gen; ui::prefs() = ui::UiPrefs(); ui::prefs().gen = g + 1; m5->prefsApplied(); ui::prefs().keep(); }
+            e5.reset();
+            kt.lenIdx[ep].store (li);
+        }
         proc.apvts.state.setProperty ("focus0", 8, nullptr);
         proc.apvts.state.setProperty ("scr0", 0, nullptr);
     }

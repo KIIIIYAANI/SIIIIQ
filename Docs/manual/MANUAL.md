@@ -25,6 +25,7 @@ The pictures in this manual come from the app's own test snapshots.
 15. [Skins](#15-skins)
 16. [Keys and MIDI](#16-keys-and-midi)
 17. [Sessions and files](#17-sessions-and-files)
+18. [Your layout: containers, own windows, colours, profiles](#18-your-layout)
 
 ---
 
@@ -35,10 +36,12 @@ The pictures in this manual come from the app's own test snapshots.
 From top to bottom:
 
 - **Top bar**: master tempo, global switches, recording, MIDI and the launch grid.
-- **Open deck**: one deck at full size. This is where you do most of the work.
-- **Compact decks**: the other three decks as slim cards. Click a card to open that deck.
+- **Open deck**: one deck at full size, in four containers: **DECK**, **WAVEFORM**, **SCREEN** and **KIT**. This is where you do most of the work.
+- **Compact decks**: the other three decks as cards, side by side. Click a card to open that deck.
 - **RACK strip**: one slim line at the bottom. It shows the FX RACK chain of MAIN and of each deck. Click a bus to open it in the FX RACK. The **FX RACK** key at the right opens and closes the rack.
-- **Status line**: tips and the MIDI map in short form.
+- **Status line**: tips and the MIDI map in short form. The **LAYOUT** key is at its right end.
+
+This is the default. You can move every container, change its size, or give it its own window. See [section 18](#18-your-layout).
 
 **Right-click = menus only.** A right-click (or Ctrl-click) never presses a button, turns a knob, plays a pad or changes a step. It opens a menu with more features and settings for that part:
 
@@ -95,7 +98,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 - **Precise jumps**: Shift-click jumps to exactly that point (no jump-grid snap). Zoomed in, drag the waveform left / right to move the track under the playhead, like moving a record.
 
-**LOOP CLOCK**: shows where the deck is in its loop, so you can time the next sequence on this deck or on another deck. It is on the open deck (right end of the waveform row), on each card, and on each small deck when the FX RACK is open.
+**LOOP CLOCK**: shows where the deck is in its loop, so you can time the next sequence on this deck or on another deck. It is on the open deck (right end of the waveform row), on each full-width card, and on each small deck when the FX RACK is open.
 - One loop wide: the kit pattern (the group most of the rank list shows) when KIT ON, else the LOOP when LOOP ON is on, else 1 bar of the master clock.
 - Each bar is a block with its number; thin ticks are the beats. The beat now is lit, the part played so far is filled, and the white line is the playhead.
 - Top line: the playing pattern and the bar (for example **A  BAR 2/4**). Bottom: the time to the end (**1.5 BARS LEFT**, then **BEATS LEFT** in the last bar).
@@ -114,7 +117,9 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 ## 4. Left column
 
-![Left column](img/04-left-column.png)
+These controls are in the **DECK** container.
+
+![DECK container](img/04-left-column.png)
 
 - **Artwork**: the cover from the file's tags. The small scope over it is the deck's output.
 - **Tempo tile**: with SYNC on, it shows (and drags) the master tempo, with the track's own tempo under it. Click **SYNC** to lock the deck to the master. With SYNC off it shows the track's BPM.
@@ -128,7 +133,7 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 ## 5. The three side tabs: KIT, LOOP, MORE
 
-The tall tabs on the left of the deck pick what the lower half of the deck shows.
+The tall tabs on the left of the deck pick what the KIT container shows.
 
 | Tab | What it is for |
 |---|---|
@@ -136,7 +141,7 @@ The tall tabs on the left of the deck pick what the lower half of the deck shows
 | **LOOP** | The track itself: the 8 cue pads, the step sequencer, the stem knobs, the loop controls, the mixer knobs and **DRAG LOOP**. |
 | **MORE** | Settings for the cue pads and for slice finger-drumming (how the track is cut into slices, how a hit plays). |
 
-The effects (Repeat, Stutter, Chop, Glitch, Time) are not under these tabs. They are on the **MACROS** in the screen section on the right, under **VIS + MACROS**. See [section 10](#10-the-screen-section).
+The effects (Repeat, Stutter, Chop, Glitch, Time) are not under these tabs. They are on the **MACROS** in the SCREEN container, under **VIS + MACROS**. See [section 10](#10-the-screen-section).
 
 ---
 
@@ -148,10 +153,18 @@ The kit has 15 **ranks** (rows). Each rank holds one kind of sound from the trac
 
 SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yellow) · MELODY, UNIQUE (blue) · VOX, ADLIB (green) · FILL, BREAK (grey).
 
-**One rank list that scrolls.** All 15 ranks are in one list. 9 ranks show at a time, so each row stays tall and easy to read.
+**All 15 ranks and 16 bars at one time.** The grid uses the full width of the window. When the container is too small for all ranks, the list scrolls. For taller ranks, use **LAYOUT > Big ranks**, make the container taller, or give it its own window.
 
-- Swipe up or down on the trackpad (or turn the mouse wheel) over the rank names, the gap left of the grid, or the knobs. Each notch moves the list one rank. Over the steps and the hit names, the wheel still changes hits.
-- Or drag the slim **scroll bar** at the left edge of the ranks. Small arrows show when more ranks are above or below.
+**On each rank** (left to right): the **grip** (three lines), the name, `<` slice `>`, **M**, **S** and **DK** (duck).
+
+**The strip under the ranks** shows the other controls of **one** rank: `<` slice `>`, **?** (dice), **x** (clear), **SW** (swing), reverse, and the **TONE** or **FX** knobs. Click a rank to show its controls there. **BANDS** and the swing amount at the right are for the whole kit.
+
+**Your own order.** Drag a rank's grip up or down. An orange line shows where it goes. Only the order on the screen changes: the sound, the MIDI notes and the patterns stay the same. Copy and paste of a box of steps follow the order that you see.
+
+**Your own colours.** Right-click a rank > **Colour**: 15 colours, or **Any colour...**.
+
+- Swipe up or down on the trackpad (or turn the mouse wheel) over the rank names or the gap left of the grid. Each notch moves the list one rank. Over the steps and the hit names, the wheel still changes hits.
+- Or drag the slim **scroll bar** at the left edge of the ranks (it shows only when some ranks are hidden). Small arrows show when more ranks are above or below.
 - The ranks are still in two groups: **DRUMS** (SUB BASS to CYMBAL) and **MUSIC** (MELODY to BREAK). Each group can play its own pattern.
 
 The app remembers the scroll place for each deck. A DUCK link to a rank that is off screen goes to the top or bottom edge, with that rank's name there.
@@ -161,7 +174,9 @@ The app remembers the scroll place for each deck. A DUCK link to a rank that is 
 - Or click the DK dot: **Duck under** lists every rank, in DRUMS and MUSIC groups.
 - The same menu has **Every MUSIC rank ducks under** (pick a drum rank) and **Every DRUMS rank ducks under** (pick a music rank): one click for a whole group. **Off for every rank** removes all duck links.
 
-**Steps scroll by 2 bars.** The grid shows **4 bars** at a time (the zoom key can show 1, 2, 8 or 16). `<` and `>`, the `[` and `]` keys, or a side-to-side swipe (or Shift + wheel) over the steps move the view by **half** of it: 2 bars at a time, so you always see where you came from. With **FOLLOW** on, the view moves the same way with the playhead: 2 bars at a time, with the next 2 bars ahead in view.
+**Zoom.** The grid shows **16 bars** at a time (the zoom key can show 1, 2, 4 or 8). A shorter pattern fills the width. With 16 bars, a step is about 5 pixels wide and shows as a plain bar: zoom in to see the slice numbers.
+
+**Steps scroll by half a view.** `<` and `>`, the `[` and `]` keys, or a side-to-side swipe (or Shift + wheel) over the steps move the view by **half** of it: with 4 bars on screen, 2 bars at a time, so you always see where you came from. With **FOLLOW** on, the view moves the same way with the playhead: 2 bars at a time, with the next 2 bars ahead in view.
 
 **Header row**
 
@@ -416,7 +431,7 @@ Each macro glows while what it moves is working (for example a DISTORT in the ra
 
 ![Compact decks with a routing cable](img/13-compact-decks.png)
 
-- Each card has **PLAY** and **STOP** on the far left, in the same column as the open deck's PLAY / STOP, so every transport is in one line down the window. Then **M**, **S**, **OPEN**, the art and tempo, the waveform, 8 pads, volume and a small screen.
+- Each card has the volume, **PLAY** and **STOP** on the left, then **M**, **S**, the title, **OUT**, **OPEN**, the art, the waveform, the tempo and 8 pads. When the container is tall, the cards are one under the other at full width, and also show the LOOP CLOCK.
 - **CUES / SEQ** (left of the pads on a card): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence (KIT ON goes on if it was off). While the kit plays, it takes over at the kit's CUE timing. **Right-click a tab** to set the CUE timing: END, next BAR, 1/2, beat, 1/8, 1/16, or **NOW**. Lit = playing, blinking = cued, dim = empty.
 - **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). Cables bend away from the mouse, so you can see and use the controls under them. The DUCK tag leans toward the mouse when you come near it. **To unplug:** hold **Shift** (the cable comes back) and right-click it, or right-click the DUCK tag > Unplug.
 - Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip for its menu (Unhook this duck cable).
@@ -602,6 +617,37 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 - **MENU > Session**: New, Save, Save as, Open, Recent, Restore a backup.
 - Stems are written to `~/Music/SIIIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**). A split made before the full-range bass existed is made again once, when you load the track.
 - Recordings and takes: `~/Music/SIIIIQ/Recordings/`.
+
+## 18. Your layout
+
+The window has 7 containers: **TOP BAR**, **DECK**, **WAVEFORM**, **SCREEN**, **KIT**, **OTHER DECKS** and **FX BUSES**.
+
+![The KIT in its own window](img/17-kit-window.png)
+
+- **Move:** drag a container by its title (or by the dots at its left end) onto another one. The two change places.
+- **Resize:** drag the border between two containers.
+- **Own window:** drag the title out of the window, or double-click it. With a second screen, a double-click puts it there. The keys, the tips and file drop work there too. Close the window to put the container back.
+- When a place is too small for a container, all of its content becomes smaller. Nothing is cut off and nothing overlaps.
+- While the FX RACK is open, it uses the main window under the top bar.
+- A routing cable shows only when both of its ends are in the main window.
+
+**LAYOUT** (bottom right):
+
+| Item | What it does |
+|---|---|
+| **My profiles** | Open a profile that you saved. |
+| **Save this as a profile...** | Saves the layout, own windows, rank order, rank and deck colours, big ranks, lock and zoom. |
+| **Delete a profile** | Moves it to the Trash. |
+| **Templates** | **Wide grid** (the default), **Kit on top**, **Classic** (screen on the right, decks stacked). |
+| **Lock the layout** | Containers and ranks do not move by accident. |
+| **Own window** | Puts a container in its own window, or back. |
+| **Big ranks** | Taller ranks in the kit; the list scrolls. |
+| **Colours** | A colour set for every rank, and a colour for each deck. |
+| **Default rank order**, **Everything back to default** | Go back to the start. |
+
+The app keeps your look when you close it. Profiles are small files in `~/Music/SIIIIQ/Profiles/`. They hold no audio and no session, and each one works with any session.
+
+---
 
 ## Small notes
 

@@ -11,7 +11,7 @@ namespace ui
 {
 const juce::Colour bg { 0xff0d0e12 }, plate1 { 0xff2c3039 }, plate2 { 0xff16181e }, panel2 { 0xff2a2e37 },
     text { 0xffeef0f6 }, dim { 0xff9096a4 }, ink { 0xff000000 };
-const juce::Colour deckCol[] { juce::Colour (0xffff3b30), juce::Colour (0xff3d8bff), juce::Colour (0xff3fd16b), juce::Colour (0xffffcc29) };   // red, blue, green, yellow
+inline juce::Colour deckCol[4] { juce::Colour (0xffff3b30), juce::Colour (0xff3d8bff), juce::Colour (0xff3fd16b), juce::Colour (0xffffcc29) };   // red, blue, green, yellow
 const juce::Colour learn { 0xffffd84a }, rec { 0xffff3b3b }, fxCol { 0xffff9a3c };
 // Stem colours follow the frequency scale: bass red -> drums amber -> vocals GREEN -> music blue
 const juce::Colour stemCol[] { juce::Colour (0xff39ff7a), juce::Colour (0xffffcc29), juce::Colour (0xffff3d4d), juce::Colour (0xff4a8dff) };
@@ -303,6 +303,7 @@ public:
     void setLook (const FxLook* l) { look = l; }
     const FxLook* getLook() const { return look; }
     juce::Colour getAccent() const { return accent; }
+    void setAccent (juce::Colour c) { if (c != accent) { accent = c; cache = {}; repaint(); } }
     int getSeed() const { return seed; }
 
     // the parts of the plate that move on their own (cockpit: the beat / level lamps at the bottom right)

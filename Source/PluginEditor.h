@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "Skin.h"
+#include "UiProfile.h"
 
 namespace ui
 {
@@ -722,11 +723,15 @@ public:
     void itemDropped (const SourceDetails& d) override;
     void itemDragEnter (const SourceDetails&) override { dropHover = true; repaint(); }
     void itemDragExit (const SourceDetails&) override { dropHover = false; repaint(); }
-    static constexpr int headH = 64, bodyH = 300;   // the rows' area
+    static constexpr int headH = 64, inspH = 58;   // head, the picked rank's strip (bottom)
+    static int minRowH() { return ui::prefs().bigRows ? 30 : 20; }   // LAYOUT > Big ranks
     // ONE rank list (no DRUMS / MUSIC pages): rowsVis ranks on screen, scroll up / down (wheel, trackpad, the scroll bar)
-    static constexpr int pageSplit = 9, rowsVis = 9;
-    int rowPage() const { return bd::groupOf (rowTop + rowsVis / 2); }   // the group most of the view shows (status, follow)
-    void setRowPage (int pg) { scrollRowsTo (pg == 0 ? 0 : bd::numRows - rowsVis); }   // (shows that group's ranks)
+    // as many as fit in the height; the order is the user's own (ui::prefs().order)
+    int rowsVis() const { return nVis; }
+    static int posOf (int rank) { return ui::prefs().posOf (rank); }                                     // rank -> its place in the list
+    static int rankAt (int pos) { return ui::prefs().order[juce::jlimit (0, bd::numRows - 1, pos)]; }   // place -> rank
+    int rowPage() const { return bd::groupOf (rankAt (rowTop + nVis / 2)); }   // the group most of the view shows (status, follow)
+    void setRowPage (int pg) { scrollRowsTo (pg == 0 ? 0 : bd::numRows - nVis); }   // (shows that group's ranks)
     void scrollRowsTo (int top);
     int rowTopNow() const { return rowTop; }
     int viewFirst() const { return pageFirst(); }   // (tests) the first step on screen
@@ -734,13 +739,24 @@ public:
     void setZoomSteps (int steps) { setZoom (steps); }   // (tests)
     int visSteps() const { return vis(); }   // (tests)
     int pageR0() const { return rowTop; }
-    int pageR1() const { return rowTop + rowsVis; }
-    bool onPage (int r) const { return r >= pageR0() && r < pageR1(); }
+    int pageR1() const { return rowTop + nVis; }   // (places in the list)
+    bool onPage (int r) const { const int q = posOf (r); return q >= pageR0() && q < pageR1(); }
+    void setInsp (int rank);          // the rank whose controls the strip shows
+    int inspRank() const { return insp; }
+    void prefsChanged();
     int rowAt (float y) const;   // the rank under y on this page (-1 = none)
     // set by the editor: true while the laptop KEYS play the decks (then plain letter hotkeys need Shift)
     static inline std::function<bool()> laptopKeysOn;
 private:
-    int vis() const { return zoomBars * juce::jmax (4, proc.getKit (deck).barSteps.load()); }   // steps on screen: 1 .. 16 bars (of the time signature)
+    int nVis = 9, insp = bd::kick, prefsGen = -1, orderTo = -1;
+    juce::uint64 gridSig = 0;
+    juce::Rectangle<int> inspKnobs;
+    juce::TextButton inspPrev { "<" }, inspNext { ">" };
+    bool inSel (int rank) const { const int q = posOf (rank); return q >= selR0 && q <= selR1; }
+    void rankMenu (int rank);
+    void addLookItems (juce::PopupMenu&, int rank);
+    // steps on screen: 1 .. 16 bars (of the time signature); a shorter pattern fills the width
+    int vis() const { const int bs = juce::jmax (4, proc.getKit (deck).barSteps.load()); return juce::jmax (bs, juce::jmin (zoomBars * bs, totalSteps())); }
     void setZoom (int steps);
     void setFollow (bool on);
     void pageBy (int delta);
@@ -748,14 +764,14 @@ private:
     void playRow (int r);
     int zoomBars = 2;
     bool follow = true;
-    struct Cols { float play, name, hitL, hitName, hitR, dice, clr, grid, gridW, knobs, rv, sw, dk, m, s, drag; };
+    struct Cols { float play, grip, name, hitL, hitName, hitR, grid, gridW, dk, m, s; };
     Cols cols() const;
     int rowTop = 0, rowH = 20;   // rowTop: the first rank on screen; rowH: set in resized() (evenly spaced)
     float swipeAcc = 0.f, stepAcc = 0.f; juce::uint32 swipeAt = 0, swipeLast = 0, edgeScrollAt = 0;
     juce::Rectangle<float> rowBar() const;   // the ranks' scroll bar (left edge)
     bool rowBarDrag = false;
     juce::Rectangle<float> rowRect (int r) const
-    { return onPage (r) ? juce::Rectangle<float> { 0.f, (float) headH + (r - pageR0()) * rowH, (float) getWidth(), (float) rowH } : juce::Rectangle<float> { 0.f, -10000.f, (float) getWidth(), (float) rowH }; }
+    { return onPage (r) ? juce::Rectangle<float> { 0.f, (float) headH + (posOf (r) - pageR0()) * rowH, (float) getWidth(), (float) rowH } : juce::Rectangle<float> { 0.f, -10000.f, (float) getWidth(), (float) rowH }; }
     juce::Rectangle<float> patRect (int p) const { return { patX + p * 28.f, 1.f, 26.f, 22.f }; }
     juce::Rectangle<float> padRect (int pad) const;
 public:
@@ -810,7 +826,7 @@ private:
     int page = 0;
     juce::uint32 manualUntil = 0;
     // mouse
-    enum class Drag { none, paint, cell, marquee, pad, slice, whip, rankName };
+    enum class Drag { none, paint, cell, marquee, pad, slice, whip, rankName, order };
     juce::Point<float> whipPos;
     juce::Point<float> whipEnd (int r) const;   // a rank's DUCK whip handle
     static juce::Path whipPath (juce::Point<float> from, juce::Point<float> to);
@@ -1030,8 +1046,13 @@ public:
     // Effect pages: the tab row toggles an effect and shows its controls below
     enum Page { pgLoop = 0, pgRepeat, pgStutter, pgChop, pgGlitch, pgTime, pgSeq, pgPads, pgKit, pgMore, numPages };
     int getFocus() const { return focus; }
-    juce::Rectangle<int> getWaveBoundsInParent() const { return wave.getBounds(); }
-    juce::Rectangle<int> getPageBoundsInParent() const { return pageArea; }
+    juce::Component& waveComp() { return wave; }
+    // the open deck's controls live in the window's containers (Zones.h); a card keeps its own
+    std::function<juce::Component* (int zone)> zoneHost;
+    void layoutZone (int zone);
+    void paintZone (juce::Graphics&, int zone);
+    void setZoom (int bars) { kitPage->setZoomSteps (bars * bd::stepsPerBar); }
+    KitPage* kit() const { return kitPage.get(); }
     KitPage* getKitPage() const { return focus == pgKit && ! collapsed ? kitPage.get() : nullptr; }
 private:
     int focus = pgChop;
@@ -1116,8 +1137,17 @@ public:
     juce::ComboBox loopBarsBox, loopFxBox;
 private:
     void layoutCard (juce::Rectangle<int>);
-    void layoutOpen (juce::Rectangle<int>);
+    void layoutSmallCard (juce::Rectangle<int>);
+    void layoutPage (juce::Rectangle<int>);
+    int zoneOf (juce::Component*) const;
+    void moveToHosts();
+    bool hovered();
 };
+} // namespace ui
+class MeltdeckEditor;
+#include "Zones.h"
+namespace ui
+{
 
 // XY PAD (over an FX unit's screen): click and hold to play the effect. X = its 1st knob, Y = its 2nd knob,
 // pressure (Force Touch trackpad) = its 3rd knob. While held the effect is on; let go and everything goes back
@@ -1367,6 +1397,7 @@ private:
     void applySkin();
     struct Watched { ui::ParamControl* pc; ui::Plate* plate; float last; };
     std::vector<Watched> watched;
+    void collectWatched();
     void layoutBoard();
     void setStackFocus (int deck, bool animate);
     int stackFocus = 0;
@@ -1376,7 +1407,6 @@ private:
     double stackAnimT0 = 0.0, stackAnimLast = 0.0;
     std::unique_ptr<juce::VBlankAttachment> stackVb;
     void stackAnimStep();
-    juce::Rectangle<int> deckArea;
     // FX RACK drawer: slides up over the decks (they shrink to MiniDecks across the top) and the FX row
     std::unique_ptr<ui::RackDrawer> rackDrawer;
     juce::OwnedArray<ui::MiniDeck> minis;
@@ -1392,6 +1422,44 @@ public:
     ui::RackDrawer* getRackDrawer() { return rackDrawer.get(); }
 private:
     void applyBoardTransform();
+    // ---- containers (Zones.h) ----
+    ui::LayoutTree tree;
+    struct Host : public juce::Component { Host() { setInterceptsMouseClicks (false, true); } };
+    Host cardsHost, rackHost;
+    std::unique_ptr<ui::DeckZone> deckZones[ui::numZones];
+    std::unique_ptr<ui::ZoneBox> boxes[ui::numZones];
+    std::unique_ptr<ui::ZoneWindow> zoneWins[ui::numZones];
+    juce::OwnedArray<ui::ZoneBorder> borderBars;
+    std::vector<ui::LayoutTree::Border> borders;
+    juce::Rectangle<int> zoneRects[ui::numZones], zoneArea;
+    int dragA = 0, dragB = 0;
+    bool winsRestored = false, winsMoved = false;
+    juce::TextButton layoutBtn { "LAYOUT" };
+    void layoutZoneContent (int zone);
+    void layoutTop();
+    std::vector<juce::Rectangle<int>> cardPlaces();
+    void dragZone (int zone, juce::Point<int> screen, bool released);
+    void zoneMenu (int zone);
+    void keepLayout();
+    void askProfileName();
+    void repaintAll();
+    void eachRoot (const std::function<void (juce::Component&)>&);
+    void buildDecks();
+    int deckAt (juce::Point<int> screen);
+public:
+    void layoutZones();
+    void popOut (int zone, juce::Rectangle<int> screenBounds = {});
+    void dock (int zone, bool keep = true);
+    void showLayoutMenu();
+    void applyProfile (const juce::File&);
+    void prefsApplied();          // prefs() changed as a whole: layout, windows, colours, zoom
+    bool setLayoutText (const juce::String&);
+    void swapZones (int a, int b) { tree.swap (a, b); keepLayout(); layoutZones(); }
+    ui::ZoneBox& box (int z) { return *boxes[z]; }
+    bool isPoppedOut (int z) const { return zoneWins[z] != nullptr; }
+    ui::ZoneBorder* borderBar (int i) { return borderBars[i]; }
+    static MeltdeckEditor* of (juce::Component&);   // the editor of any part, also one in its own window
+private:
     std::unique_ptr<juce::DocumentWindow> bankWin;
 public:
     void showBankBrowser();
