@@ -6057,7 +6057,7 @@ void DeckStrip::setFocus (int pg)
     wave.kitTab = focus == pgKit && ! collapsed;
     wave.repaint();
     seqStrip->setVisible (focus != pgKit && ! collapsed);
-    for (auto* pd : pads) pd->setVisible (collapsed || focus != pgKit);
+    for (auto* pd : pads) pd->setVisible (true);   // open deck: above the waveform on every tab
     // stem volume: slide bars with the KIT in view, knobs (and mute keys) under the LOOP / MORE tabs
     for (auto* ss : stemSlides) ss->setVisible (! collapsed && focus == pgKit);
     for (auto* k : stemKnobs) k->setVisible (! collapsed && focus != pgKit);
@@ -6303,16 +6303,21 @@ void DeckStrip::layoutCard (juce::Rectangle<int> r)
     r.removeFromRight (6);
     outJack.setBounds (r.removeFromRight (46).withSizeKeepingCentre (46, 24));
     r.removeFromRight (6);
-    auto padRow = r.removeFromRight (Params::numCues * 40).withSizeKeepingCentre (Params::numCues * 40, juce::jmin (32, h));
+    // the cues (or SEQ tabs) in a row above the waveform, the CUES / SEQ key at its left
+    auto padRow = r.removeFromTop (juce::jlimit (18, 30, h * 2 / 5));
+    cardModeBtn.setBounds (padRow.removeFromLeft (44).reduced (0, 1));
+    padRow.removeFromLeft (4);
     {
         auto sr = padRow;
-        for (auto& b : seqTabs) b.setBounds (sr.removeFromLeft (Params::numCues * 40 / bd::numPats).reduced (3, 2));
+        const int tw = sr.getWidth() / bd::numPats;
+        for (auto& b : seqTabs) b.setBounds (sr.removeFromLeft (tw).reduced (3, 1));
     }
-    for (auto* p : pads) p->setBounds (padRow.removeFromLeft (40));
-    r.removeFromRight (4);
-    cardModeBtn.setBounds (r.removeFromRight (44).withSizeKeepingCentre (44, juce::jmin (24, h)));
-    r.removeFromRight (10);
-    wave.setBounds (r.reduced (2, 3));
+    {
+        const int pw = padRow.getWidth() / Params::numCues;
+        for (auto* p : pads) p->setBounds (padRow.removeFromLeft (pw).reduced (1, 1));
+    }
+    r.removeFromTop (2);
+    wave.setBounds (r.reduced (2, 1));
 }
 
 // a card in a third of the window's width: volume | play / stop | the track, its wave, and the cues or sequence tabs
@@ -6335,7 +6340,7 @@ void DeckStrip::layoutSmallCard (juce::Rectangle<int> r)
     expandBtn.setBounds (top.removeFromRight (58).reduced (1));
     outJack.setBounds (top.removeFromRight (46).withSizeKeepingCentre (46, 22));
     trackTitle.setBounds (top.withTrimmedRight (4));
-    auto bot = r.removeFromBottom (lh + 2).withTrimmedTop (2);
+    auto bot = r.removeFromTop (lh + 2).withTrimmedBottom (2);   // the cues (or SEQ tabs): above the waveform
     cardModeBtn.setBounds (bot.removeFromLeft (44).reduced (1, 0));
     bot.removeFromLeft (4);
     for (int q = 0; q < bd::numPats; ++q) { auto b2 = bot; seqTabs[q].setBounds (b2.withX (bot.getX() + q * bot.getWidth() / bd::numPats).withWidth (bot.getWidth() / bd::numPats).reduced (2, 0)); }
@@ -6354,10 +6359,11 @@ int DeckStrip::zoneOf (juce::Component* c) const
     auto in = [c] (const auto& arr) { for (auto* x : arr) if (static_cast<const juce::Component*> (x) == c) return true; return false; };
     for (const juce::Component* x : std::initializer_list<const juce::Component*> { &art, &scope, &bpm, &zoomKnob, &zoomLabel, &playBtn, &stopBtn, muteBtn.get(), soloBtn.get(), mixKnobs[0], trimKnob.get() })
         if (x == c) return zDeck;
-    for (const juce::Component* x : std::initializer_list<const juce::Component*> { &wave, &spec, &info, stretchBox.get(), &outJack, &takeDrag, armBtn.get(), &gridBtn, &stemsBtn, &loadBtn, &deckMenuBtn,
+    for (const juce::Component* x : std::initializer_list<const juce::Component*> { &wave, &spec, &info, stretchBox.get(), &takeDrag, armBtn.get(), &gridBtn, &stemsBtn, &loadBtn, &deckMenuBtn,
                                                                                      &trackTitle, &trackArtist, &title, &expandBtn, &cardModeBtn })
         if (x == c) return zWave;
-    if (in (sideToggles) || in (stemSlides)) return zWave;
+    if (in (sideToggles) || in (stemSlides) || in (pads)) return zWave;   // the hot cues sit above the waveform
+    if (c == &outJack) return zScreen;   // the pickwhip socket: on the SCREEN (EQ) container, on every tab
     for (const juce::Component* x : std::initializer_list<const juce::Component*> { &vis, &eq, &scrTabs[0], &scrTabs[1], &scrTabs[2], &fxGroupTabs[0], &fxGroupTabs[1], &smpWav, &duckShapeBtn, &stemStatus, macros.get(), mixKnobs[3] })
         if (x == c) return zScreen;
     if (in (eqCtrls) || in (msCtrls) || in (eqBandBtns) || in (smpCtrls)) return zScreen;
@@ -6471,7 +6477,6 @@ void DeckStrip::layoutZone (int z)
         stretchBox->setBounds (side.removeFromLeft (64).reduced (1, 0));
         for (auto* t : sideToggles) t->setBounds (side.removeFromLeft (54).reduced (1, 0));
         row1.removeFromRight (8);
-        outJack.setBounds (row1.removeFromRight (48).reduced (0, 1));
         takeDrag.setBounds (row1.removeFromRight (60).reduced (1));
         armBtn->setBounds (row1.removeFromRight (50).reduced (1));
         gridBtn.setBounds (row1.removeFromRight (54).reduced (1));
@@ -6481,6 +6486,13 @@ void DeckStrip::layoutZone (int z)
         trackTitle.setBounds (nm.removeFromLeft (nm.getWidth() * 2 / 3));
         trackArtist.setBounds (nm);
         r.removeFromTop (9);
+        {
+            // the 8 HOT CUES: a row above the waveform (on the KIT and LOOP tabs alike)
+            auto padRow = r.removeFromTop (30);
+            const int pw = padRow.getWidth() / Params::numCues;
+            for (auto* p : pads) p->setBounds (padRow.removeFromLeft (pw).reduced (2, 0));
+            r.removeFromTop (6);
+        }
         if (kitView)
         {
             // stems with the KIT in view: slide bars (click = mute, drag = volume)
@@ -6498,6 +6510,9 @@ void DeckStrip::layoutZone (int z)
     {
         // tabs (EQ / SAMPLER / VIS + MACROS), the screen, and its controls: beside it when wide, under it when tall
         auto st = r.removeFromTop (24);
+        // OUT: the pickwhip socket. Here on the screen's tab row it is in view on EQ, SAMPLER and VIS alike
+        outJack.setBounds (st.removeFromRight (52).reduced (0, 1));
+        st.removeFromRight (6);
         const int tw = st.getWidth() / 3;
         for (int k = 0; k < 3; ++k) scrTabs[k].setBounds (st.removeFromLeft (tw).reduced (2, 0));
         r.removeFromTop (8);
@@ -6529,10 +6544,6 @@ void DeckStrip::layoutZone (int z)
     vTabs[2]->setBounds (vt.reduced (0, 2));
     if (! kitView)
     {
-        auto padRow = r.removeFromTop (36);
-        const int pw = padRow.getWidth() / Params::numCues;
-        for (auto* p : pads) p->setBounds (padRow.removeFromLeft (pw));
-        r.removeFromTop (8);
         seqStrip->setBounds (r.removeFromTop (52));
         r.removeFromTop (10);
         // a knob over a mute key per stem; LOOP tab: DRAG LOOP on the right, its length and effect under it

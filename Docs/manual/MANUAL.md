@@ -88,6 +88,10 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 ![Deck header, waveform and live scope](img/03-deck-header-waveform.png)
 
+**Hot cues**: the 8 hot cue pads sit in a row **above the waveform**, on the KIT, LOOP and MORE tabs alike. Click a pad to set or play its cue; right-click it for its menu.
+
+**OUT socket (pickwhip)**: on the open deck it sits at the right end of the **SCREEN** container's tab row (EQ / SAMPLER / VIS). You can reach it on every tab: it does not hide when the EQ is not on screen. Drag a cable from it onto another deck to route this deck there.
+
 **Header** (left to right): a stripe in the deck colour (hover the title to see the deck number), track title, the deck menu (**▾**: load a track, fresh deck, export), **STEMS** (shows only when a split needs you: to start it by hand or to retry; stems split on their own when a track loads, and the stem controls stay grey with the reason until they are ready), **GRID** (set the downbeat at the playhead), **ARM** (record this deck in a TAKE), **EXP** (drag the last TAKE of this deck), **OUT** (the routing socket), stretch (**1x**), **KEY** (keylock: tempo changes keep the pitch; off = tempo changes bend the pitch), **REV** (reverse), **QUANT** (jumps and cues snap to the grid).
 
 **Waveform**: the whole track, coloured by frequency (red = bass, green = mids, blue = highs).
@@ -450,8 +454,8 @@ Each macro glows while what it moves is working (for example a DISTORT in the ra
 
 ![Compact decks with a routing cable](img/13-compact-decks.png)
 
-- Each card has the volume, **PLAY** and **STOP** on the left, then **M**, **S**, the title, **OUT**, **OPEN**, the art, the waveform, the tempo and 8 pads. When the container is tall, the cards are one under the other at full width, and also show the LOOP CLOCK.
-- **CUES / SEQ** (left of the pads on a card): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence (KIT ON goes on if it was off). While the kit plays, it takes over at the kit's CUE timing. **Right-click a tab** to set the CUE timing: END, next BAR, 1/2, beat, 1/8, 1/16, or **NOW**. Lit = playing, blinking = cued, dim = empty.
+- Each card has the volume, **PLAY** and **STOP** on the left, then **M**, **S**, the title, **OUT**, **OPEN**, then the 8 pads (above the waveform), the art, the waveform and the tempo. When the container is tall, the cards are one under the other at full width, and also show the LOOP CLOCK.
+- **CUES / SEQ** (left of the pads on a card, above the waveform): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence (KIT ON goes on if it was off). While the kit plays, it takes over at the kit's CUE timing. **Right-click a tab** to set the CUE timing: END, next BAR, 1/2, beat, 1/8, 1/16, or **NOW**. Lit = playing, blinking = cued, dim = empty.
 - **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). Cables bend away from the mouse, so you can see and use the controls under them. The DUCK tag leans toward the mouse when you come near it. **To unplug:** hold **Shift** (the cable comes back) and right-click it, or right-click the DUCK tag > Unplug.
 - Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip for its menu (Unhook this duck cable).
 - Drop a track on a card to load it. Click a card to open it.
