@@ -167,7 +167,7 @@ SUB BASS, KICK, MID BASS, BASSLINE, SNARE, CLAP, PERC, HAT, CYMBAL (red to yello
 
 **Your own colours.** Right-click a rank > **Colour**: 15 colours, or **Any colour...**.
 
-- Swipe up or down on the trackpad (or turn the mouse wheel) over the rank names or the gap left of the grid. Each notch moves the list one rank. Over the steps and the hit names, the wheel still changes hits.
+- Swipe up or down on the trackpad (or turn the mouse wheel) over the rank names or the gap left of the grid. Each notch moves the list one rank. Over the hit names, the wheel changes the rank's slice. Over the steps, see **Swipes on the steps** below.
 - Or drag the slim **scroll bar** at the left edge of the ranks (it shows only when some ranks are hidden). Small arrows show when more ranks are above or below.
 - The ranks are still in two groups: **DRUMS** (SUB BASS to CYMBAL) and **MUSIC** (MELODY to BREAK). Each group can play its own pattern.
 
@@ -182,7 +182,15 @@ The app remembers the scroll place for each deck. A DUCK link to a rank that is 
 
 **Pinch to zoom.** On a trackpad, pinch over the steps. Move your fingers apart to zoom in (fewer bars, wider steps). Move them together to zoom out (more bars). Each pinch moves one step: 16, 8, 4, 2 or 1 bar. The step under your fingers stays on screen. With a mouse, hold **Cmd** and turn the wheel over the steps.
 
-**Steps scroll by half a view.** `<` and `>`, the `[` and `]` keys, or a side-to-side swipe (or Shift + wheel) over the steps move the view by **half** of it: with 4 bars on screen, 2 bars at a time, so you always see where you came from. With **FOLLOW** on, the view moves the same way with the playhead: 2 bars at a time, with the next 2 bars ahead in view.
+**Steps scroll by half a view.** `<` and `>`, the `[` and `]` keys, a side-to-side swipe (or Shift + wheel) over the steps, or any swipe over the **bar strip** move the view by **half** of it: with 4 bars on screen, 2 bars at a time, so you always see where you came from. With **FOLLOW** on, the view moves the same way with the playhead: 2 bars at a time, with the next 2 bars ahead in view.
+
+**The bar strip** (the bar over the steps, with the bar numbers): the whole pattern, with the part on screen lit. It lights up under the mouse. Swipe or scroll over it (any direction) to move the view, or click or drag in it to go to that place. A swipe there never changes a note.
+
+**Swipes on the steps.** A trackpad gesture keeps the direction it starts with:
+
+- **Side to side**: the view moves. No note changes, even if your fingers drift up or down.
+- **Up / down on a lit note**: its pitch, one semitone at a time (every note in the box, if it is in one). The slice never changes. The glide after you lift your fingers does nothing.
+- To change a note's slice, use **HIT** mode (drag up / down) or the right-click menu.
 
 **Header row**
 
@@ -212,13 +220,13 @@ Each step can have its own pitch, from -24 to +24 semitones. The length of the s
 
 ![Step pitch and the knob pop-up](img/18-step-pitch.png)
 
-- Click **PITCH** in the header row. Then drag a lit step up or down (or scroll on it). You see the pitch while you drag, and the note on the bass and melody ranks. With AUDITION on and the kit stopped, you also hear it.
+- Swipe up or down on a lit step (in any mode), or click **PITCH** in the header row and drag a lit step up or down. You see the pitch while you drag, and the note on the bass and melody ranks. With AUDITION on and the kit stopped, you also hear it.
 - In PITCH mode, the number on each step is its pitch, not its slice.
 - **NOTE PITCH and ROW PITCH are separate.** In the rank strip at the bottom, the orange **NOTE PITCH** knob moves **one note only**. An orange ring shows that note. The **ROW PITCH** knob moves **every note** of the rank. The two add up.
 - The ring goes on the last note that you placed, clicked or pitched. A click on a lit step picks it (it does not clear it). A **double-click** on a lit step clears it.
 - **To write a melody with one slice:** click **PITCH**. Place a note and turn NOTE PITCH. Place the next note: it starts at the same pitch, so you only turn it to the next note. Each note keeps its own pitch.
 - **More than one step**: draw a box with SELECT (or Shift-drag). Then drag a step in the box: all its steps move together.
-- **In any mode**: Alt-scroll on a step, or put the mouse on it and press the up / down arrow keys. With Shift, the arrow keys move it an octave.
+- **In any mode**: swipe up / down on a step, or put the mouse on it and press the up / down arrow keys. With Shift, the arrow keys move it an octave.
 - **Right-click a step**: pick a pitch from the list, give every step that plays this slice the same pitch, or set the whole rank back to 0.
 - In the other modes, a small arrow on a step shows that it is pitched up or down. With 8 or 16 bars on screen, it is a white line above or below the middle.
 - Copy, paste, undo, the session file and the drag-outs keep the pitch. In the kit MIDI file, the notes of the bass and melody ranks follow it.

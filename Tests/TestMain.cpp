@@ -2962,6 +2962,41 @@ int main (int argc, char** argv)
                     for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, keep[(size_t) st], keepV[(size_t) st]);
                     check (ok, "kit: drag a note sideways: it moves with its velocity and pitch; a note it passes over comes back");
                 }
+                {
+                    // SWIPES: over a note, up / down = its pitch (the slice stays); side to side = the view only;
+                    // a gesture keeps its first direction; over the bar strip any swipe moves the view
+                    auto wh = [&] (juce::Point<float> p, float dx, float dy, bool inertial = false)
+                    {
+                        juce::MouseWheelDetails w; w.deltaX = dx; w.deltaY = dy; w.isReversed = false; w.isSmooth = true; w.isInertial = inertial;
+                        kp->mouseWheelMove (juce::MouseEvent (src, p, juce::ModifierKeys(), 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), 0, false), w);
+                    };
+                    kp->setZoomSteps (16);   // 1 bar on screen, so the view can move
+                    for (int k = 0; k < 8; ++k) if (auto* pb = btn ("<")) pb->onClick();   // back to the start
+                    pump (50);
+                    const int f0 = kp->firstStep();
+                    const int S = f0 + 2;
+                    const int keepH = kt.hitAt (ep, 0, S), keepR = kt.rawAt (ep, 0, S), keepS = kt.semisAt (ep, 0, S);
+                    kt.setStep (ep, 0, S, 1, 100); kt.setSemis (ep, 0, S, 0);
+                    pump (300);
+                    wh (at (0, 2), 0.f, 0.1f);                                  // up: +1 st
+                    const bool up = kt.semisAt (ep, 0, S) == 1 && kt.hitAt (ep, 0, S) == 1;
+                    pump (300);
+                    wh (at (0, 2), 0.f, 0.1f, true);                            // the glide after the fingers lift: nothing
+                    const bool glide = kt.semisAt (ep, 0, S) == 1;
+                    pump (300);
+                    wh (at (0, 2), 0.3f, 0.02f);                                // a sideways gesture ...
+                    wh (at (0, 2), 0.f, 0.2f);                                  // ... that drifts up / down: still sideways
+                    const int f1 = kp->firstStep();
+                    const bool side = f1 > f0 && kt.semisAt (ep, 0, S) == 1 && kt.hitAt (ep, 0, S) == 1;
+                    pump (300);
+                    const auto sp = kp->posStrip().getCentre();
+                    wh (sp, 0.f, 0.3f);                                         // over the strip: up / down moves the view back
+                    const int f2 = kp->firstStep();
+                    kt.setStep (ep, 0, S, keepH, keepR); kt.setSemis (ep, 0, S, keepS);
+                    check (up && glide && side && f2 < f1 && kp->posStrip().getHeight() >= 10.f,
+                           "kit swipes: up = note pitch (" + juce::String (up ? "ok" : "NO") + "), glide ignored (" + (glide ? "ok" : "NO")
+                               + "), sideways only moves the view (" + juce::String (f0) + " -> " + juce::String (f1) + "), the bar strip scrolls (" + juce::String (f2) + ")");
+                }
                 kp->keyPressed (juce::KeyPress ('=', 0, '='));
                 // the editor sends Cmd keys to the open kit grid, also when the grid has no keyboard focus
                 kp->mouseDown (ev (at (0, 0), at (0, 0), shift, false));

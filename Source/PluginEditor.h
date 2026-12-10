@@ -883,6 +883,23 @@ private:
     int dragRow = -1, dragVal = 0, lastStep = -1;
     std::vector<int> startSemis;   // PITCH drag: what the box's steps had
     float semisAcc = 0.f; juce::uint32 semisAt = 0;
+    // a trackpad gesture over the steps keeps the direction it started with: side to side = the view moves,
+    // up / down = the pitch of the note under the mouse (never both, never the slice)
+    int wheelAxis = 0; juce::uint32 wheelAt = 0;
+    bool stripDrag = false;   // dragging in the bar strip: the view follows
+    bool stripHot = false;    // the mouse is over the bar strip (it lights up)
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        const bool h = ! padView && posStrip().expanded (0.f, 3.f).contains (e.position);
+        if (h != stripHot) { stripHot = h; repaint (posStrip().expanded (2.f, 6.f).getSmallestIntegerContainer()); }
+        setMouseCursor (h ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    }
+    void mouseExit (const juce::MouseEvent&) override { if (stripHot) { stripHot = false; repaint (posStrip().expanded (2.f, 6.f).getSmallestIntegerContainer()); } setMouseCursor (juce::MouseCursor::NormalCursor); }
+    void stripJump (float x);
+public:
+    juce::Rectangle<float> posStrip() const;   // the bar strip over the steps (wheel / swipe / click: move the view) (public for the tests)
+    int firstStep() const { return pageFirst(); }   // (tests)
+private:
     juce::uint64 stripSig = 0;
     int cellR = -1, cellSt = -1, startVel = 0, startHit = 0, axis = 0;
     int placedR = -1, placedSt = -1; juce::uint32 placedAt = 0;   // the note the last click placed (its double-click must not clear it)

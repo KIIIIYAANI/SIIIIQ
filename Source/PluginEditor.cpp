@@ -2576,6 +2576,24 @@ void KitPage::setFollow (bool on)
     repaint();
 }
 
+juce::Rectangle<float> KitPage::posStrip() const
+{
+    auto c = cols();
+    return { c.grid, 49.f, c.gridW, 12.f };
+}
+
+void KitPage::stripJump (float x)
+{
+    // the place clicked in the strip goes to the middle of the view
+    auto s = posStrip();
+    const int total = totalSteps(), vs = vis(), half = juce::jmax (1, vs / 2);
+    const int at = (int) (juce::jlimit (0.f, 1.f, (x - s.getX()) / juce::jmax (1.f, s.getWidth())) * total);
+    const int maxFirst = juce::jmax (0, ((total - vs + half - 1) / half) * half);
+    page = juce::jlimit (0, maxFirst / half, (int) std::round ((at - vs * 0.5) / half));
+    manualUntil = juce::Time::getMillisecondCounter() + 4000;
+    repaint();
+}
+
 void KitPage::pageBy (int delta)
 {
     // delta = halves of the view (2 bars when 4 are on screen)
@@ -4403,19 +4421,25 @@ void KitPage::paint (juce::Graphics& g)
         juce::String rd = (b1 > b0 ? "BARS " + juce::String (b0) + "-" + juce::String (b1) : "BAR " + juce::String (b0)) + " / " + juce::String (bars)
                         + (follow ? "" : "  HOLD");
         juce::ignoreUnused (rd);   // the bar readout is in the status line (left of the grid)
-        auto strip = juce::Rectangle<float> (c.grid, ly, c.gridW, 6.f);
-        g.setColour (ck::inkC); g.fillRect (strip);
-        g.setColour (col.withAlpha (0.5f));
-        g.fillRect (strip.getX() + strip.getWidth() * first / (float) total, strip.getY(), strip.getWidth() * count / (float) total, strip.getHeight());
+        // the bar strip: the whole pattern, the part on screen lit. Swipe or scroll over it, click or drag in it: the view moves
+        auto strip = posStrip();
+        const bool hot = stripHot || stripDrag;
+        g.setColour (ck::inkC); g.fillRoundedRectangle (strip, 3.f);
+        g.setColour (col.withAlpha (hot ? 0.75f : 0.55f));
+        g.fillRoundedRectangle (strip.getX() + strip.getWidth() * first / (float) total, strip.getY(), strip.getWidth() * count / (float) total, strip.getHeight(), 3.f);
+        g.setColour (hot ? ck::paper.withAlpha (0.8f) : ck::slateHi.withAlpha (0.7f)); g.drawRoundedRectangle (strip.reduced (0.5f), 3.f, 1.f);
+        // a tick at every bar of the pattern
+        g.setColour (ck::paper.withAlpha (0.18f));
+        for (int st = bsP; st < total; st += bsP) g.fillRect (strip.getX() + strip.getWidth() * st / (float) total, strip.getY() + 2.f, 1.f, strip.getHeight() - 4.f);
         // bar numbers over the bars on screen
-        g.setFont (ck::mono (8.5f));
+        g.setFont (ck::mono (9.5f));
         for (int st = first; st < first + count; st += bsP)
         {
             const float x = c.grid + c.gridW * (st - first) / (float) vs;
-            g.setColour (ck::inkC); g.fillRect (x, strip.getY() - 3.f, 15.f, 10.f);
-            g.setColour (juce::Colours::white.withAlpha (0.85f)); g.drawText (juce::String (st / bsP + 1), juce::Rectangle<float> (x, strip.getY() - 3.f, 15.f, 10.f), juce::Justification::centred, false);
+            auto nb = juce::Rectangle<float> (x, strip.getY(), 17.f, strip.getHeight());
+            g.setColour (ck::inkC); g.fillRect (nb);
+            g.setColour (juce::Colours::white.withAlpha (0.9f)); g.drawText (juce::String (st / bsP + 1), nb, juce::Justification::centred, false);
         }
-        g.setFont (ck::mono (9.5f));
         if (playing >= 0) { g.setColour (ck::paper); g.fillRect (strip.getX() + strip.getWidth() * playing / (float) total, strip.getY() - 1.f, 2.f, strip.getHeight() + 2.f); }
     }
     g.setColour (ck::stencil);
@@ -4874,6 +4898,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
             repaint();
             return;
         }
+    if (! padView && ! e.mods.isPopupMenu() && posStrip().expanded (0.f, 3.f).contains (p)) { stripDrag = true; stripJump (p.x); return; }
     if (p.y < headH) { if (e.mods.isPopupMenu()) RightClickGuard::toParent (*this, e); return; }
     if (e.mods.isPopupMenu())
         if (const int wr = whipAt (p); wr >= 0)
@@ -5041,6 +5066,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
 void KitPage::mouseDrag (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this) return;
+    if (stripDrag) { stripJump (e.position.x); return; }
     if (rowBarDrag)
     {
         auto bar = rowBar();
@@ -5212,6 +5238,7 @@ void KitPage::mouseUp (const juce::MouseEvent& e)
 {
     if (e.eventComponent != this) return;
     if (rowBarDrag) { rowBarDrag = false; repaint(); return; }
+    if (stripDrag) { stripDrag = false; manualUntil = juce::Time::getMillisecondCounter() + 4000; return; }
     auto& kit = proc.getKit (deck);
     if (drag == Drag::pad && padDownIdx >= 0) proc.sendCommand (MeltdeckProcessor::CmdType::KitPadUp, deck, padDownIdx);
     if (drag == Drag::order && dragRow >= 0 && orderTo >= 0)
@@ -5258,6 +5285,16 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
     for (int q = 0; q < bd::numPats; ++q)
         if (patRect (q).contains (e.position)) { kit.reps[q].store (juce::jlimit (0, 16, kit.reps[q].load() + (w.deltaY > 0 ? 1 : -1))); repaint(); return; }
     auto c = cols();
+    // over the bar strip: either direction moves the view (the notes are never touched here)
+    if (! padView && posStrip().expanded (0.f, 4.f).contains (e.position))
+    {
+        const float d = std::abs (w.deltaX) > std::abs (w.deltaY) ? -w.deltaX : w.deltaY;
+        if (const auto now = juce::Time::getMillisecondCounter(); now - swipeLast > 300) stepAcc = 0.f;
+        swipeLast = juce::Time::getMillisecondCounter();
+        stepAcc += d;
+        if (std::abs (stepAcc) > 0.15f) { pageBy (stepAcc < 0 ? 1 : -1); stepAcc = 0.f; }
+        return;
+    }
     if (e.position.y < headH) return;
     // Cmd + wheel over the steps: zoom (like a pinch), for a mouse without a trackpad
     if (! padView && e.mods.isCommandDown() && e.position.x >= c.grid - 4.f && std::abs (w.deltaY) > 0.001f)
@@ -5266,10 +5303,21 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
         if (now - pinchAt > 250) { zoomAround (w.deltaY > 0 ? zoomBars / 2 : zoomBars * 2, e.position.x); pinchAt = now; }
         return;
     }
-    // side to side (trackpad, or Shift + wheel) over the steps: the view moves by half of itself (2 of 4 bars)
-    if (! padView && (std::abs (w.deltaX) > std::abs (w.deltaY) || e.mods.isShiftDown()) && e.position.x >= c.grid - 4.f)
+    // one gesture, one direction: the first move of a gesture over the steps decides (side to side, or up / down)
+    const bool overSteps = ! padView && e.position.x >= c.grid - 4.f;
+    if (overSteps)
     {
-        const float d = std::abs (w.deltaX) > 0.f ? -w.deltaX : w.deltaY;
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - wheelAt > 250 || wheelAxis == 0)
+            wheelAxis = (e.mods.isShiftDown() || std::abs (w.deltaX) > std::abs (w.deltaY)) ? 1 : (std::abs (w.deltaY) > 0.0001f ? 2 : 0);
+        wheelAt = now;
+    }
+    // side to side (trackpad, or Shift + wheel) over the steps: the view moves by half of itself (2 of 4 bars)
+    if (overSteps && wheelAxis == 1)
+    {
+        // only the side-to-side part (an up / down drift in the same gesture does not move the view back);
+        // Shift + a plain mouse wheel has no side part: its up / down moves the view
+        const float d = std::abs (w.deltaX) > 0.f ? -w.deltaX : (e.mods.isShiftDown() ? w.deltaY : 0.f);
         if (const auto now = juce::Time::getMillisecondCounter(); now - swipeLast > 300) stepAcc = 0.f;
         swipeLast = juce::Time::getMillisecondCounter();
         stepAcc += d;
@@ -5297,34 +5345,22 @@ void KitPage::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelD
     const int r = rowAt (e.position.y);
     if (r < 0) return;
     const int delta = w.deltaY > 0 ? 1 : -1;
-    // over a step: a lit step (or every lit step of the box on this row) plays the next / previous hit
+    juce::ignoreUnused (delta);
+    // over a step: up / down changes the pitch of the note under the mouse (or of every note in the box), one
+    // semitone a notch. It never changes the slice; the glide after you lift the fingers does nothing here.
     if (! padView && e.position.x >= c.grid && e.position.x < c.grid + c.gridW)
     {
         const int st = stepAt (e.position.x);
-        if (pitchBtn.getToggleState() || e.mods.isAltDown())
+        if (wheelAxis != 2 || w.isInertial || st < 0 || st >= totalSteps()) return;
+        const auto now = juce::Time::getMillisecondCounter();
+        if (now - semisAt > 300) semisAcc = 0.f;
+        semisAt = now;
+        semisAcc += w.deltaY;
+        if (std::abs (semisAcc) >= 0.06f)
         {
-            // PITCH (or Alt-scroll in any mode): one semitone a notch
-            const auto now = juce::Time::getMillisecondCounter();
-            if (st < 0 || st >= totalSteps()) return;
-            if (now - semisAt > 300) semisAcc = 0.f;
-            semisAt = now;
-            semisAcc += w.deltaY;
-            if (std::abs (semisAcc) >= 0.06f) { nudgeSemis (r, st, semisAcc > 0 ? 1 : -1); semisAcc = 0.f; }
-            return;
+            if (kit.hitAt (kit.editPat.load(), r, st) > 0 || inBox (r, st)) { nudgeSemis (r, st, semisAcc > 0 ? 1 : -1); setNote (r, st); }
+            semisAcc = 0.f;
         }
-        if (hasSel && inSel (r) && st >= selS0 && st <= selS1) { nudgeHits (r, delta); return; }
-        auto k = kit.getKitForGui();
-        const int p = kit.editPat.load();
-        if (k != nullptr && st >= 0 && st < totalSteps() && ! k->rows[r].empty())
-            if (const int h = kit.hitAt (p, r, st); h > 0)
-            {
-                const int nh = (int) k->rows[r].size(), nhit = (((h - 1 + delta) % nh) + nh) % nh;
-                kit.setStep (p, r, st, nhit + 1, kit.rawAt (p, r, st));
-                audition (r, nhit, kit.semisAt (p, r, st));
-                cellR = r; cellSt = st;
-                dragInfo = "HIT " + juce::String (nhit + 1) + " " + k->rows[r][(size_t) nhit].name;
-                repaint();
-            }
         return;
     }
     // over a hit name: flip through the row's hits (for new steps)
