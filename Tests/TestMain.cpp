@@ -2240,6 +2240,8 @@ int main (int argc, char** argv)
                     check (std::abs (k5->rows[r0][0].len / sr * 1000.0 - 120.0) < 1.0 && std::abs (k5->rows[r0][0].bandC - 1000.f) < 1.f
                                && se.centreKnob().getValueFromText ("1.2k") > 1199.0,
                            "slice edit window: LENGTH and CENTRE wheels change the slice; \"1.2k\" types as 1200 Hz");
+                    check (std::abs (se.lengthKnob().getValueFromText ("2.5 s") - 2500.0) < 1.0 && std::abs (se.radiusKnob().getValueFromText ("1.5") - 1.5) < 0.01,
+                           "slice edit window: values type in (\"2.5 s\" = 2500 ms LENGTH, \"1.5\" = 1.5 oct RADIUS)");
                     auto img2 = se.createComponentSnapshot (se.getLocalBounds(), true, 2.f);
                     juce::File epng (png.getSiblingFile ("slice_edit.png"));
                     epng.deleteFile();
@@ -2928,6 +2930,37 @@ int main (int argc, char** argv)
                     const bool cleared = S >= 0 && lit() < 0;
                     for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, keep[(size_t) st]);
                     check (S >= 0 && picked && cleared, "kit: a click picks a note (it stays), a double-click clears it (step " + juce::String (S) + ")");
+                }
+                {
+                    // MOVE: drag a lit note sideways: it goes with the mouse (its velocity and pitch too); a note it passes comes back
+                    auto evN = [&] (juce::Point<float> p, int clicks)
+                    { return juce::MouseEvent (src, p, plain, 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), clicks, false); };
+                    const int n = kt.patSteps (ep);
+                    std::vector<int> keep; for (int st = 0; st < n; ++st) keep.push_back (kt.hitAt (ep, 0, st));
+                    std::vector<int> keepV; for (int st = 0; st < n; ++st) keepV.push_back (kt.rawAt (ep, 0, st));
+                    for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, 0);
+                    auto lit = [&] { int f = -1; for (int st = 0; st < n; ++st) if (kt.hitAt (ep, 0, st) != 0) f = st; return f; };
+                    // put a note at view step 2 (find its step), and another 1 step to the right
+                    auto c2 = evN (at (0, 2), 1); kp->mouseDown (c2); kp->mouseUp (c2);
+                    const int A = lit();
+                    bool ok = A >= 0;
+                    if (ok)
+                    {
+                        kt.vel[ep][0][A].store ((uint8_t) 40); kt.setSemis (ep, 0, A, 5);
+                        kt.setStep (ep, 0, A + 1, 2, 90);
+                        pump (900);
+                        auto d0 = evN (at (0, 2), 1);
+                        kp->mouseDown (d0);
+                        auto dr = [&] (int k) { auto p = at (0, k); return juce::MouseEvent (src, p, plain, 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), at (0, 2), juce::Time::getCurrentTime(), 1, true); };
+                        kp->mouseDrag (dr (3));   // over the other note
+                        const bool overIt = kt.hitAt (ep, 0, A + 1) != 0 && kt.velAt (ep, 0, A + 1) == 40;
+                        kp->mouseDrag (dr (5));   // on past it: it comes back
+                        kp->mouseUp (dr (5));
+                        ok = overIt && kt.hitAt (ep, 0, A) == 0 && kt.hitAt (ep, 0, A + 1) == 2 && kt.velAt (ep, 0, A + 1) == 90
+                             && kt.hitAt (ep, 0, A + 3) != 0 && kt.velAt (ep, 0, A + 3) == 40 && kt.semisAt (ep, 0, A + 3) == 5;
+                    }
+                    for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, keep[(size_t) st], keepV[(size_t) st]);
+                    check (ok, "kit: drag a note sideways: it moves with its velocity and pitch; a note it passes over comes back");
                 }
                 kp->keyPressed (juce::KeyPress ('=', 0, '='));
                 // the editor sends Cmd keys to the open kit grid, also when the grid has no keyboard focus

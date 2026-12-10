@@ -371,6 +371,7 @@ public:
 private:
     const bd::Hit* hitNow() const;
     juce::Rectangle<float> titleArea() const { return { 108.f, 4.f, 430.f, 20.f }; }   // click: a menu of every slice
+    juce::Rectangle<float> labelOf (const Knob&) const;   // a wheel's name and value (click: type a value)
     void sliceMenu();
     juce::TextButton prevSliceBtn, nextSliceBtn, prevRankBtn, nextRankBtn;
     juce::Rectangle<float> overview() const { return { 10.f, 28.f, (float) getWidth() - 20.f, 34.f }; }
@@ -866,7 +867,12 @@ private:
     int page = 0;
     juce::uint32 manualUntil = 0;
     // mouse
-    enum class Drag { none, paint, cell, marquee, pad, slice, whip, rankName, order };
+    enum class Drag { none, paint, cell, marquee, pad, slice, whip, rankName, order, move };
+    // MOVE: a lit note dragged sideways goes along with the mouse (its hit, velocity, reverse, pitch and split go too).
+    // A note it passes over comes back when it moves on; the one under it when you let go is replaced.
+    struct StepData { int hit = 0, raw = 0, semis = 0; bool split = false; };
+    StepData moving, under;
+    int moveAt = -1;
     juce::Point<float> whipPos;
     juce::Point<float> whipEnd (int r) const;   // a rank's DUCK whip handle
     static juce::Path whipPath (juce::Point<float> from, juce::Point<float> to);

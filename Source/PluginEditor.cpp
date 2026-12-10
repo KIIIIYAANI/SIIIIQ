@@ -3067,6 +3067,13 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     setup (zoomK, "ZOOM", "ZOOM: how much of the track the view shows (10 ms .. the whole track). The mouse wheel over the view zooms too");
     zoomK.setRange (0.0, 1.0);
     zoomK.textFromValueFunction = [sr, this] (double v) { auto* x = hitNow(); juce::ignoreUnused (x); const double s = 0.01 * std::pow (3000.0, v); return s < 1.0 ? juce::String (juce::roundToInt (s * 1000.0)) + " ms" : juce::String (s, 1) + " s"; };
+    zoomK.valueFromTextFunction = [] (const juce::String& t)   // "250 ms", "4.5 s", "4.5" (seconds)
+    {
+        const auto u = t.toUpperCase();
+        double s = u.retainCharacters ("0123456789.").getDoubleValue();
+        if (u.contains ("MS")) s *= 0.001;
+        return std::log (juce::jlimit (0.01, 30.0, s) / 0.01) / std::log (3000.0);
+    };
     zoomK.onValueChange = [this, sr]
     {
         if (syncing) return;
@@ -3086,6 +3093,7 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     radiusK.setRange (0.1, 6.0);
     radiusK.setSkewFactorFromMidPoint (1.5);
     radiusK.textFromValueFunction = [] (double v) { return juce::String (juce::CharPointer_UTF8 ("\xc2\xb1")) + juce::String (v, 2) + " oct"; };
+    radiusK.valueFromTextFunction = [] (const juce::String& t) { return t.retainCharacters ("0123456789.").getDoubleValue(); };
     radiusK.onValueChange = [this] { if (! syncing) applyBand(); };
     setup (lenK, "LENGTH", "LENGTH: how long the slice is (the start stays). Drag the orange end line in the view too");
     lenK.setRange (5.0, 8000.0);
@@ -3447,14 +3455,22 @@ void SliceStartPanel::paint (juce::Graphics& g)
     g.setFont (ck::mono (9.f));
     for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK })
     {
-        auto lr = juce::Rectangle<float> ((float) kn->getRight() + 6.f, (float) kn->getY() + 8.f, 120.f, 36.f);
+        auto lr = labelOf (*kn);
         g.setColour (ck::stencil); g.drawText (kn->popupName, lr.removeFromTop (14.f), juce::Justification::left);
         g.setColour (ck::paper); g.drawText (kn->getTextFromValue (kn->getValue()), lr, juce::Justification::topLeft);
     }
 }
 
+juce::Rectangle<float> SliceStartPanel::labelOf (const Knob& kn) const
+{
+    return { (float) kn.getRight() + 6.f, (float) kn.getY() + 8.f, 120.f, 36.f };
+}
+
 void SliceStartPanel::mouseDown (const juce::MouseEvent& e)
 {
+    // a click on a wheel's name or value: type a value (as a click on the wheel does)
+    for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK })
+        if (labelOf (*kn).contains (e.position)) { kn->startTyping(); return; }
     auto k = proc.getKit (deck).getKitForGui();
     auto* x = hitNow();
     if (k == nullptr || x == nullptr) return;
@@ -4999,7 +5015,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     }
     if (cur != 0)
     {
-        // a lit step: drag up / down for velocity or hit, a click (no drag) picks it, a sideways drag clears along
+        // a lit step: drag up / down for velocity or hit, a click (no drag) picks it, a sideways drag moves it
         drag = Drag::cell;
         cellR = r; cellSt = st; startVel = kit.velAt (ep, r, st); startHit = cur; axis = 0;
         if (startSemis.empty()) startSemis.push_back (kit.semisAt (ep, r, st));
@@ -5113,11 +5129,13 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
             if (std::abs (dy) > 4.f && std::abs (dy) >= std::abs (dx)) axis = 1;
             else if (std::abs (dx) > 6.f && ! hasSel)
             {
-                // sideways: becomes a clearing drag
+                // sideways: the note moves with the mouse
                 axis = 2;
-                drag = Drag::paint; dragRow = cellR; dragVal = 0;
+                drag = Drag::move;
+                moving = { kit.hitAt (ep, cellR, cellSt), kit.rawAt (ep, cellR, cellSt), kit.semisAt (ep, cellR, cellSt), kit.splitAt (ep, cellR, cellSt) };
+                under = {};
+                moveAt = cellSt;
                 kit.setStep (ep, cellR, cellSt, 0);
-                lastStep = cellSt;
             }
         }
         if (axis == 1)
@@ -5158,7 +5176,27 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
             }
             repaint();
         }
-        if (drag != Drag::paint) return;
+        if (drag != Drag::paint && drag != Drag::move) return;
+    }
+    if (drag == Drag::move)
+    {
+        const int st = juce::jlimit (0, total - 1, stepAt (juce::jlimit (c.grid, c.grid + c.gridW - 1.f, e.position.x)));
+        if (st < 0 || st == moveAt) return;
+        auto put = [&] (int s2, const StepData& d)
+        {
+            kit.setStep (ep, cellR, s2, d.hit, d.hit > 0 ? d.raw : bd::defVel);
+            if (d.hit > 0) { kit.setSemis (ep, cellR, s2, d.semis); kit.setSplit (ep, cellR, s2, d.split); }
+        };
+        put (moveAt, under);   // the note it was on comes back
+        under = { kit.hitAt (ep, cellR, st), kit.rawAt (ep, cellR, st), kit.semisAt (ep, cellR, st), kit.splitAt (ep, cellR, st) };
+        put (st, moving);
+        moveAt = st;
+        cursorSt = st;
+        setNote (cellR, st);
+        dragInfo = "MOVE TO STEP " + juce::String (st + 1);
+        manualUntil = juce::Time::getMillisecondCounter() + 2500;
+        repaint();
+        return;
     }
     if (drag != Drag::paint || dragRow < 0) return;
     const int st = stepAt (e.position.x);

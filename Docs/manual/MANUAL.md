@@ -233,6 +233,7 @@ Right-click a rank name or its slice name and pick **Edit slice ... (start, leng
 - **SET START** (green) and **SET END** (orange): click one to light it. While it is lit, a click in the view puts that marker there, and the **< 10ms** ... **10ms >** buttons move that marker. Click it again to turn it off. Only one is lit at a time. With both off, a click or drag moves the nearer marker. The markers have flags: **START** and **END**. The start can not go past the end.
 - **Playhead**: a white line shows where the slice plays now, in the close view and on the strip above. It moves when you click **HEAR**, hit the pad, or the kit plays this slice. It goes away when the sound stops.
 - **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel over the view zooms too.
+- **Type a value:** click a wheel, or its name or value (ZOOM, CENTRE, RADIUS, LENGTH). Type, then press Return. Esc cancels. Examples: "250 ms" or "4.5 s" (ZOOM, LENGTH), "1.2k" or "700" (CENTRE, Hz), "1.5" (RADIUS, octaves).
 - **CENTRE**: the middle of the frequencies that the slice plays (like a wavetable position). Type "1.2k" for 1200 Hz.
 - **RADIUS**: how far above and below the centre the slice reaches, in octaves. Wider = more of the sound.
 - **LENGTH**: how long the slice is. The start stays.
@@ -263,6 +264,8 @@ Right-click a rank name or its slice name to open the slice bank menu.
 **The grid**
 
 - Click an empty step to place a hit. Click a lit step to pick it (to edit it or set its pitch). **Double-click** a lit step to clear it.
+- **Move a note:** drag a lit step left or right. It takes its slice, velocity, reverse, pitch and split with it. A note that it passes over comes back when it moves on. The note under it when you let go is replaced. (Up / down still changes VEL, HIT or PITCH.)
+- **Velocity of one note:** click **VEL** in the header row, then drag a lit step up or down (1 to 127). The bar under the step shows it.
 - The number on a step is the slice it plays. The bar under it is its velocity.
 - A thin line marks each beat (4 steps). A heavier line marks each bar. In Skinny Cream every other beat is also a lighter band, so the beats are easy to count.
 
