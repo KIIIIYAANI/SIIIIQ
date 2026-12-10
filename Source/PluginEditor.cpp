@@ -2999,7 +2999,24 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     : proc (p), deck (d), row (r), hit (h), col (c), hear (std::move (hr))
 {
     setSize (860, 330);
+    // HEAR plays the slice shown now (the editor can move to other slices)
+    hear = [this] { proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit); };
     for (auto* b : { &b10L, &b1L, &b1R, &b10R, &snapBtn, &hearBtn, &resetBtn, &bandOffBtn, &setStartBtn, &setEndBtn }) addAndMakeVisible (b);
+    // the title's arrows: the slice before / after in this rank, the rank above / below (ranks with slices only)
+    prevSliceBtn.setButtonText (juce::CharPointer_UTF8 ("\xe2\x97\x80"));
+    nextSliceBtn.setButtonText (juce::CharPointer_UTF8 ("\xe2\x96\xb6"));
+    prevRankBtn.setButtonText (juce::CharPointer_UTF8 ("\xe2\x96\xb2"));
+    nextRankBtn.setButtonText (juce::CharPointer_UTF8 ("\xe2\x96\xbc"));
+    prevSliceBtn.setTooltip ("The slice before, in this rank (left arrow key)");
+    nextSliceBtn.setTooltip ("The slice after, in this rank (right arrow key)");
+    prevRankBtn.setTooltip ("The rank above (up arrow key)");
+    nextRankBtn.setTooltip ("The rank below (down arrow key)");
+    prevSliceBtn.onClick = [this] { stepSlice (-1); };
+    nextSliceBtn.onClick = [this] { stepSlice (1); };
+    prevRankBtn.onClick = [this] { stepRank (-1); };
+    nextRankBtn.onClick = [this] { stepRank (1); };
+    for (auto* b : { &prevSliceBtn, &nextSliceBtn, &prevRankBtn, &nextRankBtn }) { b->setWantsKeyboardFocus (false); addAndMakeVisible (b); }
+    setWantsKeyboardFocus (true);
     auto sr = [this] { auto k = proc.getKit (deck).getKitForGui(); return k != nullptr ? k->src->sampleRate : 44100.0; };
     // the nudges move the START (the end stays), or the END with SET END lit
     auto ms = [this, sr] (double m)
@@ -3211,8 +3228,84 @@ void SliceStartPanel::refilter()
     }
 }
 
+void SliceStartPanel::goTo (int r, int h)
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    if (k == nullptr || r < 0 || r >= bd::numRows || h < 0 || h >= (int) k->rows[r].size()) return;
+    row = r; hit = h;
+    setMode = 0;
+    setStartBtn.setToggleState (false, juce::dontSendNotification);
+    setEndBtn.setToggleState (false, juce::dontSendNotification);
+    dragging = 0;
+    shownPlay = -2.0;
+    filtKeyHp = filtKeyLp = -9.f;   // the band may differ: filter the view again
+    syncKnobs();
+    centre();
+    refilter();
+    if (hear) hear();
+    repaint();
+}
+
+void SliceStartPanel::stepSlice (int dir)
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    if (k == nullptr) return;
+    const int n = (int) k->rows[row].size();
+    if (n > 0) goTo (row, ((hit + dir) % n + n) % n);
+}
+
+void SliceStartPanel::stepRank (int dir)
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    if (k == nullptr) return;
+    for (int i = 1; i < bd::numRows; ++i)
+    {
+        const int r = ((row + dir * i) % bd::numRows + bd::numRows) % bd::numRows;
+        if (! k->rows[r].empty())
+        {
+            // the rank's chosen slice, if it has one
+            const int sel = proc.getKit (deck).rs[r].sel.load();
+            goTo (r, sel >= 0 && sel < (int) k->rows[r].size() ? sel : 0);
+            return;
+        }
+    }
+}
+
+void SliceStartPanel::sliceMenu()
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    if (k == nullptr) return;
+    juce::PopupMenu m;
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        if (k->rows[r].empty()) continue;
+        juce::PopupMenu sub;
+        for (int h = 0; h < (int) k->rows[r].size(); ++h)
+            sub.addItem (1 + r * 256 + h, juce::String (h + 1) + "  " + k->rows[r][(size_t) h].name, true, r == row && h == hit);
+        m.addSubMenu (bd::rowNames[r], sub, true, nullptr, r == row);
+    }
+    juce::Component::SafePointer<SliceStartPanel> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (titleArea().toNearestInt())), [safe] (int res)
+    {
+        if (safe != nullptr && res > 0) safe->goTo ((res - 1) / 256, (res - 1) % 256);
+    });
+}
+
+bool SliceStartPanel::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::leftKey)  { stepSlice (-1); return true; }
+    if (key == juce::KeyPress::rightKey) { stepSlice (1); return true; }
+    if (key == juce::KeyPress::upKey)    { stepRank (-1); return true; }
+    if (key == juce::KeyPress::downKey)  { stepRank (1); return true; }
+    return false;
+}
+
 void SliceStartPanel::resized()
 {
+    {
+        int x = 8;
+        for (auto* b : { &prevSliceBtn, &nextSliceBtn, &prevRankBtn, &nextRankBtn }) { b->setBounds (x, 4, 23, 20); x += b == &nextSliceBtn ? 29 : 24; }
+    }
     auto r = getLocalBounds().reduced (10);
     auto btns = r.removeFromBottom (26);
     for (auto* b : { &b10L, &b1L, &b1R, &b10R }) b->setBounds (btns.removeFromLeft (60).reduced (2, 0));
@@ -3245,7 +3338,15 @@ void SliceStartPanel::paint (juce::Graphics& g)
     const juce::String bandTxt = band.hp <= 0.f && band.lp <= 0.f ? juce::String ("ALL FREQUENCIES")
                                : (band.hp > 0.f ? hzT (band.hp) : juce::String ("0")) + " - " + (band.lp > 0.f ? hzT (band.lp) : juce::String ("20k")) + " Hz"
                                  + (x->bandC > 0.f ? "  (ITS OWN)" : "  (RANK BAND)");
-    g.drawText (juce::String ("SLICE EDIT  ") + bd::rowNames[row] + " / " + x->name + "   " + bandTxt, 10, 6, 520, 16, juce::Justification::centredLeft);
+    {
+        // the title (click it: every slice in a menu)
+        const auto ta = titleArea();
+        g.setColour (ck::paper.withAlpha (0.06f)); g.fillRoundedRectangle (ta, 3.f);
+        g.setColour (ck::paper);
+        const juce::String nOf = " (" + juce::String (hit + 1) + "/" + juce::String ((int) k->rows[row].size()) + ")";
+        fitText (g, juce::String (bd::rowNames[row]) + " / " + x->name + nOf + "  " + juce::String (juce::CharPointer_UTF8 ("\xe2\x96\xbe")) + "   " + bandTxt,
+                 ta.reduced (6.f, 0.f), juce::Justification::centredLeft);
+    }
     g.setColour (std::abs (dms) < 0.05 && x->cutLen < 0.0 ? ck::stencil : ck::phos);
     g.drawText (std::abs (dms) < 0.05 && x->cutLen < 0.0 ? juce::String ("AS CUT") : (dms >= 0 ? "+" : "") + juce::String (dms, 1) + " ms  " + juce::String (x->len / sr * 1000.0, 0) + " ms LONG",
                 getWidth() - 230, 6, 220, 16, juce::Justification::centredRight);
@@ -3357,6 +3458,8 @@ void SliceStartPanel::mouseDown (const juce::MouseEvent& e)
     auto k = proc.getKit (deck).getKitForGui();
     auto* x = hitNow();
     if (k == nullptr || x == nullptr) return;
+    if (titleArea().contains (e.position)) { sliceMenu(); return; }
+    grabKeyboardFocus();   // the arrow keys step through the slices
     if (overview().contains (e.position))
     {
         // the strip: look at that part of the track
@@ -11440,6 +11543,81 @@ void RackDrawer::Row::resized()
         if ((int) pc->getProperties()["k"] < 0) { pc->setBounds (mix.withTrimmedBottom (12)); continue; }
         pc->setBounds (r.removeFromLeft (kw).withTrimmedBottom (12).reduced (4, 0));
     }
+    // LIVE VIEW: the space between the knobs and MIX
+    scopeArea = r.getWidth() >= 90 ? r.reduced (10, 2).toFloat() : juce::Rectangle<float>();
+}
+
+void RackDrawer::Row::paintScope (juce::Graphics& g)
+{
+    if (scopeArea.isEmpty()) return;
+    auto& sc = proc.rack.scopes[slot];
+    const auto c = juce::Colour (rk::types[type].colour).interpolatedWith (crt::phos, 0.15f);
+    const auto grey = crt::phosDim.brighter (0.5f).withAlpha (0.55f);
+    auto area = scopeArea;
+    g.setColour (juce::Colours::black.withAlpha (0.35f)); g.fillRoundedRectangle (area, 6.f);
+    g.setColour (c.withAlpha (0.18f)); g.drawRoundedRectangle (area, 6.f, 1.f);
+    area = area.reduced (6.f, 4.f);
+    auto label = area.removeFromTop (11.f);
+    g.setFont (ck::mono (8.5f));
+    g.setColour (grey); g.drawText ("IN", label.removeFromLeft (18.f), juce::Justification::centredLeft);
+    g.setColour (c); g.drawText ("OUT", label.removeFromLeft (26.f), juce::Justification::centredLeft);
+    g.setColour (crt::phosDim.brighter (0.3f));
+    auto wideR = area.withWidth (area.getWidth() * 0.64f), closeR = area.withTrimmedLeft (wideR.getWidth() + 8.f);
+    g.drawText ("~1 S", label.withX (wideR.getRight() - 40.f).withWidth (40.f), juce::Justification::centredRight);
+    g.drawText ("WAVE SHAPE", label.withX (closeR.getX()).withWidth (closeR.getWidth()), juce::Justification::centredRight);
+    for (auto rr : { wideR, closeR })
+    {
+        g.setColour (c.withAlpha (0.10f)); g.drawHorizontalLine ((int) rr.getCentreY(), rr.getX(), rr.getRight());
+    }
+    // the wide view: min / max per block, oldest at the left
+    {
+        constexpr int N = rk::Rack::Scope::envN;
+        const int w0 = sc.envW.load (std::memory_order_acquire);
+        float pk = 0.05f;
+        for (int i = 0; i < N; ++i)
+            pk = juce::jmax (pk, juce::jmax (std::abs (sc.inLo[i].load (std::memory_order_relaxed)), std::abs (sc.inHi[i].load (std::memory_order_relaxed)),
+                                             std::abs (sc.outLo[i].load (std::memory_order_relaxed)), std::abs (sc.outHi[i].load (std::memory_order_relaxed))));
+        const float half = wideR.getHeight() * 0.5f * 0.92f / pk, cy = wideR.getCentreY(), dx = wideR.getWidth() / (float) N;
+        juce::Path pin, pout;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            auto& path = pass == 0 ? pin : pout;
+            auto& lo = pass == 0 ? sc.inLo : sc.outLo;
+            auto& hi = pass == 0 ? sc.inHi : sc.outHi;
+            for (int i = 0; i < N; ++i)
+            {
+                const float v = hi[(w0 + i) % N].load (std::memory_order_relaxed), x = wideR.getX() + i * dx;
+                if (i == 0) path.startNewSubPath (x, cy - v * half); else path.lineTo (x, cy - v * half);
+            }
+            for (int i = N - 1; i >= 0; --i) path.lineTo (wideR.getX() + i * dx, cy - lo[(w0 + i) % N].load (std::memory_order_relaxed) * half);
+            path.closeSubPath();
+        }
+        g.setColour (grey.withAlpha (0.30f)); g.fillPath (pin);
+        g.setColour (c.withAlpha (0.45f)); g.fillPath (pout);
+        g.setColour (c.withAlpha (0.9f)); g.strokePath (pout, juce::PathStrokeType (0.8f));
+        g.setColour (grey.withAlpha (0.7f)); g.strokePath (pin, juce::PathStrokeType (0.7f));   // the input stays readable under a loud output
+    }
+    // the close view: the raw samples from a rising zero crossing of the input (so the shape stands still)
+    {
+        constexpr int N = rk::Rack::Scope::rawN, M = 400;
+        const int w0 = sc.rawW.load (std::memory_order_acquire);
+        auto in = [&] (int i) { return sc.rawIn[((i % N) + N) % N].load (std::memory_order_relaxed); };
+        auto out = [&] (int i) { return sc.rawOut[((i % N) + N) % N].load (std::memory_order_relaxed); };
+        int start = w0 - M - 1;
+        for (int j = start; j > w0 - N + 2; --j) if (in (j - 1) <= 0.f && in (j) > 0.f) { start = j; break; }
+        float pk = 0.05f;
+        for (int i = 0; i < M; ++i) pk = juce::jmax (pk, std::abs (in (start + i)), std::abs (out (start + i)));
+        const float half = closeR.getHeight() * 0.5f * 0.92f / pk, cy = closeR.getCentreY(), dx = closeR.getWidth() / (float) (M - 1);
+        juce::Path pin, pout;
+        for (int i = 0; i < M; ++i)
+        {
+            const float x = closeR.getX() + i * dx;
+            if (i == 0) { pin.startNewSubPath (x, cy - in (start) * half); pout.startNewSubPath (x, cy - out (start) * half); }
+            else { pin.lineTo (x, cy - in (start + i) * half); pout.lineTo (x, cy - out (start + i) * half); }
+        }
+        g.setColour (grey); g.strokePath (pin, juce::PathStrokeType (1.f));
+        g.setColour (c); g.strokePath (pout, juce::PathStrokeType (1.4f));
+    }
 }
 
 void RackDrawer::Row::paint (juce::Graphics& g)
@@ -11463,6 +11641,7 @@ void RackDrawer::Row::paint (juce::Graphics& g)
     auto lamp = juce::Rectangle<float> (9.f, 9.f).withCentre ({ nb.getRight() - 14.f, nb.getBottom() - 18.f });
     if (lvl > 0.02f) ck::glowRect (g, lamp, c, juce::jlimit (0.2f, 1.f, lvl));
     g.setColour (lvl > 0.02f ? c : ck::slateHi); g.fillEllipse (lamp);
+    paintScope (g);
 }
 
 void RackDrawer::Row::paintOverChildren (juce::Graphics& g)
@@ -11540,7 +11719,7 @@ RackDrawer::RackDrawer (MeltdeckProcessor& p, const SkinState& s) : proc (p), sk
     setBus ((int) proc.apvts.state.getProperty ("rackBus", 0));
 }
 
-RackDrawer::~RackDrawer() { setLookAndFeel (nullptr); }
+RackDrawer::~RackDrawer() { proc.rack.scopeBus.store (-1); setLookAndFeel (nullptr); }
 
 void RackDrawer::setBus (int b)
 {
@@ -11730,8 +11909,10 @@ void RackDrawer::mouseUp (const juce::MouseEvent&)
 void RackDrawer::tick()
 {
     rebuild();   // a change from elsewhere (undo, a session, the tests)
+    proc.rack.scopeBus.store (isVisible() ? bus : -1);   // LIVE VIEW: only the bus on screen keeps its sound
     for (auto* r : rows)
     {
+        if (! r->scopeArea.isEmpty()) r->repaint (r->scopeArea.getSmallestIntegerContainer().expanded (1));
         const float l = proc.rack.uiLevel[bus][r->slot].load();
         if (std::abs (l - r->lvl) > 0.02f) { r->lvl = l; r->repaint (0, 0, 170, r->getHeight()); }
     }

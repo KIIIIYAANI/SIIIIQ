@@ -227,6 +227,7 @@ Each step can have its own pitch, from -24 to +24 semitones. The length of the s
 
 Right-click a rank name or its slice name and pick **Edit slice ... (start, length, frequencies)**. A window opens.
 
+- **Go to another slice** without closing the window: **◀ ▶** (top left) step to the slice before / after in this rank, **▲ ▼** to the rank above / below (only ranks with slices). Click the title (rank / slice name, with "▾") for a menu of every slice, by rank. The arrow keys do the same (click in the window first). Each new slice plays once.
 - **The strip at the top** shows the whole track through the slice's band. This is everything on those frequencies, from start to end. The lime mark is the slice. The light box is the part that the big view shows. Click the strip to look at that part.
 - **The big view** shows the sound through the band. The lit part is the slice. Drag the green line (START) or the orange line (END). The dim dashed lines are where the analysis cut it.
 - **SET START** (green) and **SET END** (orange): click one to light it. While it is lit, a click in the view puts that marker there, and the **< 10ms** ... **10ms >** buttons move that marker. Click it again to turn it off. Only one is lit at a time. With both off, a click or drag moves the nearer marker. The markers have flags: **START** and **END**. The start can not go past the end.
@@ -513,6 +514,7 @@ A rank on a KIT bus shows the bus letter at the right of its name. The letter gl
 - **COPY TO** copies the whole chain, with its settings, to another bus (any of the 21). The chain on that bus is replaced.
 - **CLEAR** takes all the devices out of this bus.
 - **CLOSE** (or the FX RACK key) closes the drawer. The decks come back.
+- **Live view:** each device shows what it does to the sound, in the space between its knobs and MIX. Grey = the sound before the device, colour = after it. The left view shows about the last second (louder, quieter, chopped, echoes). The right view (**WAVE SHAPE**) shows a few milliseconds of the wave itself, so you see a DISTORT square off or fold the wave. Both views scale to the loudest part, and the grey and the colour use the same scale.
 
 ### Devices
 

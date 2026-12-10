@@ -356,6 +356,13 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    bool keyPressed (const juce::KeyPress&) override;   // left / right: the slice before / after; up / down: the rank
+    // go to another slice without closing the editor (the title's arrows, its menu, the arrow keys)
+    void goTo (int row, int hit);
+    void stepSlice (int dir);
+    void stepRank (int dir);
+    int currentRow() const { return row; }
+    int currentHit() const { return hit; }
     // (tests)
     Knob& centreKnob() { return centreK; }
     Knob& radiusKnob() { return radiusK; }
@@ -363,6 +370,9 @@ public:
     int filteredFor() const { return (int) filtKeyHp; }
 private:
     const bd::Hit* hitNow() const;
+    juce::Rectangle<float> titleArea() const { return { 108.f, 4.f, 430.f, 20.f }; }   // click: a menu of every slice
+    void sliceMenu();
+    juce::TextButton prevSliceBtn, nextSliceBtn, prevRankBtn, nextRankBtn;
     juce::Rectangle<float> overview() const { return { 10.f, 28.f, (float) getWidth() - 20.f, 34.f }; }
     juce::Rectangle<float> view() const { return { 10.f, 68.f, (float) getWidth() - 20.f, 150.f }; }
     double xToPos (float x) const;
@@ -1320,6 +1330,7 @@ public:
     void tick();
     void setBus (int b);
     int getBus() const { return bus; }
+    void visibilityChanged() override { if (! isVisible()) proc.rack.scopeBus.store (-1); }
     std::function<void()> onClose;
     void addDevice (int type);   // (public for the tests)
     // one device: name block, on key, its 4 knobs (named for the device) and MIX
@@ -1335,6 +1346,8 @@ public:
         std::unique_ptr<ParamControl> onBtn;
         juce::TextButton removeBtn { "x" };
         float lvl = 0.f;
+        juce::Rectangle<float> scopeArea;   // LIVE VIEW: the sound before (grey) and after (colour) this device
+        void paintScope (juce::Graphics&);
     };
 private:
     void rebuild();

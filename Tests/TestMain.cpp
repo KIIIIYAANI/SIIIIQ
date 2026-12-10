@@ -743,6 +743,49 @@ int main (int argc, char** argv)
             if (prev < 0.0 || std::abs (v - prev) > prev * 0.02) ++distinct;
             prev = v;
         }
+        {
+            // LIVE VIEW: the bus on screen keeps its sound before and after each device; DRIVE changes the after
+            proc.setRackParam (0, 0, "k3", 0.5f / rk::numDistTypes);
+            proc.setRackParam (0, 0, "k1", 1.f);
+            proc.rack.scopeBus.store (0);
+            proc.rackSet (0, 1, rk::gate);
+            rms (proc, 40);
+            {
+                // a picture of the two rows with their live views
+                ui::RackDrawer::Row r1 (proc, 0, 0, rk::distort), r2 (proc, 0, 1, rk::gate);
+                juce::Image im (juce::Image::ARGB, 1300, 184, true);
+                {
+                    juce::Graphics g (im);
+                    g.fillAll (juce::Colour (0xff0c1712));
+                    for (auto* rw : { &r1, &r2 })
+                    {
+                        rw->setSize (1300, 92); rw->resized();
+                        auto snap = rw->createComponentSnapshot (rw->getLocalBounds(), true, 1.f);
+                        g.drawImageAt (snap, 0, rw == &r1 ? 0 : 92);
+                    }
+                }
+                juce::File f (png.getSiblingFile ("rack_liveview.png"));
+                f.deleteFile();
+                if (auto os = f.createOutputStream()) juce::PNGImageFormat().writeImageToStream (im, *os);
+            }
+            proc.rackSet (0, 1, -1);
+            auto& sc = proc.rack.scopes[0];
+            double inE = 0.0, diff = 0.0; bool finite = true;
+            for (int i = 0; i < rk::Rack::Scope::envN; ++i)
+            {
+                const float a = sc.inHi[i].load(), b = sc.outHi[i].load();
+                finite = finite && std::isfinite (a) && std::isfinite (b);
+                inE += std::abs (a); diff += std::abs (b - a);
+            }
+            double rawDiff = 0.0;
+            for (int i = 0; i < rk::Rack::Scope::rawN; ++i) rawDiff += std::abs (sc.rawOut[i].load() - sc.rawIn[i].load());
+            proc.rack.scopeBus.store (-1);
+            const int w = sc.envW.load();
+            rms (proc, 10);
+            check (finite && inE > 0.5 && diff > inE * 0.05 && rawDiff > 1.0 && sc.envW.load() == w,
+                   "FX live view: the in and out of DISTORT are kept, and they differ (in " + juce::String (inE, 1) + ", change " + juce::String (diff, 1)
+                       + "); it stops when the rack is closed");
+        }
         proc.rackSet (0, 0, rk::saturate); proc.setRackParam (0, 0, "k1", 0.9f);
         rms (proc, 20);
         const double sat = rms (proc, 60);
@@ -2172,6 +2215,25 @@ int main (int argc, char** argv)
                     check (std::abs (fresh2.rows[r0][0].len - h4.len) < 1.0 && std::abs (fresh2.rows[r0][0].bandC - 200.f) < 0.1f, "slice edit comes back with the session");
                     ui::SliceStartPanel se (proc, 0, r0, 0, juce::Colours::orange, nullptr);
                     se.resized();
+                    {
+                        // the title's arrows: the next slice in the rank, the next rank with slices, and back
+                        ui::SliceStartPanel nav (proc, 0, r0, 0, juce::Colours::orange, nullptr);
+                        nav.resized();
+                        auto kn = kit.getKitForGui();
+                        const int nIn = (int) kn->rows[r0].size();
+                        nav.stepSlice (1);
+                        const bool sliceOk = nav.currentRow() == r0 && nav.currentHit() == (nIn > 1 ? 1 : 0);
+                        nav.stepSlice (-1);
+                        const bool backOk = nav.currentHit() == 0;
+                        nav.stepRank (1);
+                        const int r2 = nav.currentRow();
+                        const bool rankOk = r2 == r0 || ! kn->rows[r2].empty();
+                        nav.keyPressed (juce::KeyPress (juce::KeyPress::upKey));
+                        const bool keyOk = nav.currentRow() == r0;
+                        nav.goTo (r0, 0);
+                        check (sliceOk && backOk && rankOk && keyOk && nav.currentHit() == 0,
+                               "slice edit: the arrows step to the next slice (" + juce::String (nIn) + " in the rank) and the next rank (" + juce::String (r0) + " -> " + juce::String (r2) + ") and back");
+                    }
                     se.lengthKnob().setValue (120.0, juce::sendNotificationSync);
                     se.centreKnob().setValue (1000.0, juce::sendNotificationSync);
                     auto k5 = kit.getKitForGui();
@@ -2683,13 +2745,17 @@ int main (int argc, char** argv)
                 const bool inPlace = rd->isVisible() && rd->getBottom() <= rd->getParentComponent()->getHeight() && rd->getY() > 100;
                 {
                     rd->addDevice (rk::filter); rd->addDevice (rk::reverb);
-                    for (int i = 0; i < 6; ++i) { rms (proc, 4); pump (40); }
+                    // the picture: MAIN (it has the test track) with DISTORT and GATE, so the live views move
+                    rd->setBus (0);
+                    if (proc.rack.used[0].load() == 0) { rd->addDevice (rk::distort); rd->addDevice (rk::gate); proc.setRackParam (0, 0, "k1", 0.9f); }
+                    for (int i = 0; i < 12; ++i) { rms (proc, 4); pump (40); }
                     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
                     juce::File out (png.getSiblingFile (png.getFileNameWithoutExtension() + "_rack.png"));
                     out.deleteFile();
                     juce::FileOutputStream os (out);
                     juce::PNGImageFormat().writeImageToStream (img, os);
                 }
+                rd->setBus (2);
                 me->setRackOpen (false);
                 for (int i = 0; i < 12; ++i) pump (40);
                 int stripsBack = 0;

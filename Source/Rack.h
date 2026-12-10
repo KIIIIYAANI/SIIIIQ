@@ -493,6 +493,37 @@ struct Rack
     double sr = 44100.0; int maxBlock = 512;
     std::vector<float> dryL, dryR;
 
+    // LIVE VIEW: the bus the FX RACK shows (set by the UI; -1 = none) keeps, for each of its slots, the sound before
+    // (in) and after (out) the device: a wide view (min / max per block, ~1 s) and a close view (the raw samples)
+    struct Scope
+    {
+        static constexpr int envN = 256, envDec = 192, rawN = 2048;
+        std::atomic<float> inLo[envN] {}, inHi[envN] {}, outLo[envN] {}, outHi[envN] {}, rawIn[rawN] {}, rawOut[rawN] {};
+        std::atomic<int> envW { 0 }, rawW { 0 };
+        float aInLo = 0.f, aInHi = 0.f, aOutLo = 0.f, aOutHi = 0.f; int cnt = 0;   // (audio thread only)
+        void push (const float* dl, const float* dr, const float* wl, const float* wr, int n)
+        {
+            int ew = envW.load (std::memory_order_relaxed), rw = rawW.load (std::memory_order_relaxed);
+            for (int i = 0; i < n; ++i)
+            {
+                const float a = 0.5f * (dl[i] + dr[i]), b = 0.5f * (wl[i] + wr[i]);
+                rawIn[rw].store (a, std::memory_order_relaxed); rawOut[rw].store (b, std::memory_order_relaxed);
+                rw = (rw + 1) % rawN;
+                if (cnt == 0) { aInLo = aInHi = a; aOutLo = aOutHi = b; }
+                else { aInLo = std::min (aInLo, a); aInHi = std::max (aInHi, a); aOutLo = std::min (aOutLo, b); aOutHi = std::max (aOutHi, b); }
+                if (++cnt >= envDec)
+                {
+                    inLo[ew].store (aInLo, std::memory_order_relaxed); inHi[ew].store (aInHi, std::memory_order_relaxed);
+                    outLo[ew].store (aOutLo, std::memory_order_relaxed); outHi[ew].store (aOutHi, std::memory_order_relaxed);
+                    ew = (ew + 1) % envN; cnt = 0;
+                }
+            }
+            envW.store (ew, std::memory_order_release); rawW.store (rw, std::memory_order_release);
+        }
+    };
+    Scope scopes[numSlots];
+    std::atomic<int> scopeBus { -1 };
+
     void bind (juce::AudioProcessorValueTreeState& s)
     {
         for (int b = 0; b < numBuses; ++b)
@@ -551,6 +582,7 @@ struct Rack
             for (int i = 0; i < numKnobs; ++i) k[i] = pK[b][q][i]->load();
             std::copy (L, L + n, dryL.data()); std::copy (R, R + n, dryR.data());
             s.dev->process (L, R, n, pOn[b][q]->load() > 0.5f, k, pMix[b][q]->load(), ctx);
+            if (b == scopeBus.load (std::memory_order_relaxed)) scopes[q].push (dryL.data(), dryR.data(), L, R, n);
             double dIn = 0.0, dDiff = 0.0;
             for (int i = 0; i < n; i += 4)
             {
