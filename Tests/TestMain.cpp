@@ -2842,6 +2842,27 @@ int main (int argc, char** argv)
                 kp->keyPressed (juce::KeyPress ('F', juce::ModifierKeys::shiftModifier, 'F'));
                 const bool f2 = (bool) proc.apvts.state.getProperty ("kitFollow0", false);
                 check (z1 == 16 && z2 == 64 && ! f1 && f2, "kit hotkeys: zoom in / out (" + juce::String (z1) + ", " + juce::String (z2) + "), FOLLOW off / on");
+                {
+                    // a click on a lit note picks it (it stays); a double-click clears it; a double-click on an empty step
+                    // places a note and keeps it (the 2nd click does not clear the note that the 1st click placed)
+                    auto evN = [&] (juce::Point<float> p, int clicks)
+                    { return juce::MouseEvent (src, p, plain, 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), p, juce::Time::getCurrentTime(), clicks, false); };
+                    auto click = [&] (int clicks) { auto e2 = evN (at (0, 2), clicks); kp->mouseDown (e2); kp->mouseUp (e2); };
+                    const int n = kt.patSteps (ep);
+                    std::vector<int> keep; for (int st = 0; st < n; ++st) keep.push_back (kt.hitAt (ep, 0, st));
+                    for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, 0);
+                    auto lit = [&] { int f = -1; for (int st = 0; st < n; ++st) if (kt.hitAt (ep, 0, st) != 0) f = st; return f; };
+                    click (1); click (2);                    // a quick double-click on an empty step: places it, keeps it
+                    const int S = lit();
+                    pump (900);
+                    click (1);                               // a click on the lit note: picks it
+                    const bool picked = S >= 0 && kt.hitAt (ep, 0, S) != 0;
+                    pump (900);
+                    click (1); click (2);                    // a double-click on the lit note: clears it
+                    const bool cleared = S >= 0 && lit() < 0;
+                    for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, keep[(size_t) st]);
+                    check (S >= 0 && picked && cleared, "kit: a click picks a note (it stays), a double-click clears it (step " + juce::String (S) + ")");
+                }
                 kp->keyPressed (juce::KeyPress ('=', 0, '='));
                 // the editor sends Cmd keys to the open kit grid, also when the grid has no keyboard focus
                 kp->mouseDown (ev (at (0, 0), at (0, 0), shift, false));

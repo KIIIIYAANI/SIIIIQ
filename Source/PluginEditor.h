@@ -869,6 +869,7 @@ private:
     float semisAcc = 0.f; juce::uint32 semisAt = 0;
     juce::uint64 stripSig = 0;
     int cellR = -1, cellSt = -1, startVel = 0, startHit = 0, axis = 0;
+    int placedR = -1, placedSt = -1; juce::uint32 placedAt = 0;   // the note the last click placed (its double-click must not clear it)
     float downX = 0.f, downY = 0.f;
     juce::String dragInfo;
     // selection (rows / steps, inclusive) and the cursor (paste point)

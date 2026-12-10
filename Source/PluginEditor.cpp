@@ -4884,9 +4884,19 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         repaint();
         return;
     }
+    if (cur != 0 && e.getNumberOfClicks() >= 2
+        && ! (r == placedR && st == placedSt && juce::Time::getMillisecondCounter() - placedAt < 800))
+    {
+        // a double-click on a lit step clears it (a single click only picks the note)
+        kit.setStep (ep, r, st, 0);
+        if (r == noteR && st == noteSt) setNote (-1, -1);
+        hasSel = false;
+        repaint();
+        return;
+    }
     if (cur != 0)
     {
-        // a lit step: drag up / down for velocity or hit, a click (no drag) clears it, a sideways drag clears along
+        // a lit step: drag up / down for velocity or hit, a click (no drag) picks it, a sideways drag clears along
         drag = Drag::cell;
         cellR = r; cellSt = st; startVel = kit.velAt (ep, r, st); startHit = cur; axis = 0;
         if (startSemis.empty()) startSemis.push_back (kit.semisAt (ep, r, st));
@@ -4899,6 +4909,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     drag = Drag::paint;
     dragRow = r;
     kit.setStep (ep, r, st, dragVal, bd::defVel);
+    placedR = r; placedSt = st; placedAt = juce::Time::getMillisecondCounter();
     // in PITCH mode a new note starts at the pitch of the note you had picked (write a melody note by note)
     const int carry = pitchBtn.getToggleState() && noteValid() && noteR == r ? kit.semisAt (ep, noteR, noteSt) : 0;
     kit.setSemis (ep, r, st, carry);
@@ -5088,12 +5099,7 @@ void KitPage::mouseUp (const juce::MouseEvent& e)
     if (drag == Drag::cell && axis == 0)
     {
         if (hasSel) hasSel = false;   // PITCH: a click in the box only lets the box go
-        else if (pitchBtn.getToggleState()) setNote (cellR, cellSt);   // PITCH: a click picks the note (it stays)
-        else
-        {
-            kit.setStep (kit.editPat.load(), cellR, cellSt, 0);   // a click on a lit step clears it
-            if (cellR == noteR && cellSt == noteSt) setNote (-1, -1);
-        }
+        else setNote (cellR, cellSt);   // a click picks the note (it stays); a double-click clears it
     }
     if (drag == Drag::marquee && selR0 == selR1 && selS0 == selS1 && ! selBtn.getToggleState()) hasSel = false;
     padDownIdx = -1;
