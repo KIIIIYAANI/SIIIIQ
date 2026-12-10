@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Meltdeck VERSION 0.1.0)
+project(Meltdeck VERSION 0.2.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
@@ -54,6 +54,7 @@ target_sources(Meltdeck PRIVATE
 target_include_directories(Meltdeck PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
 
 target_compile_definitions(Meltdeck PUBLIC
+    SIIIIQ_VERSION="${PROJECT_VERSION}"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
@@ -85,7 +86,7 @@ if(MELTDECK_TESTS)
         Source/ExternalIO.cpp Source/Metadata.mm Source/StemSeparator.cpp Source/Breakdown.cpp Source/StemEngine.mm Source/SystemAudio.mm Source/Pressure.mm)
     target_include_directories(MeltdeckTest PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
     target_compile_definitions(MeltdeckTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
-        JucePlugin_Name="SIIIIQ" JUCE_MODAL_LOOPS_PERMITTED=1)
+        JucePlugin_Name="SIIIIQ" JUCE_MODAL_LOOPS_PERMITTED=1 SIIIIQ_VERSION="${PROJECT_VERSION}")
     target_link_libraries(MeltdeckTest PRIVATE MeltdeckDocs juce::juce_audio_utils juce::juce_dsp "-framework AVFoundation" "-framework CoreMedia"
         "-framework CoreML" "-framework Accelerate" juce::juce_recommended_config_flags)
 endif()

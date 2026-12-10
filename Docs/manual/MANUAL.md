@@ -643,6 +643,14 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 - Stems are written to `~/Music/SIIIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**). A split made before the full-range bass existed is made again once, when you load the track.
 - Recordings and takes: `~/Music/SIIIIQ/Recordings/`.
 
+**Updates.** When the app opens, it asks GitHub for the newest SIIIIQ release (one check, a few seconds after start). If that release is newer than your app, a prompt shows:
+
+- **Get it** opens the download (a zip with the new app). Unzip it and put **SIIIIQ.app** in place of the old one. Your sessions, stems, profiles and settings stay.
+- **Skip this version** stops the prompt for that release. A newer release prompts again.
+- **Later** asks again at the next start.
+
+**MENU > Updates**: **Check now** (it always answers, also "you have the newest"), and **Check at launch** (on / off). The **UPDATES** button in **Matrix admin** also checks now (Shift+click turns the check at launch on / off). The check reads only the release list. It sends nothing about you or your music. While the repo is private, the check uses your own `gh` login (GitHub CLI) on this Mac.
+
 ## 18. Your layout
 
 The window has 7 containers: **TOP BAR**, **DECK**, **WAVEFORM**, **SCREEN**, **KIT**, **OTHER DECKS** and **FX BUSES**.

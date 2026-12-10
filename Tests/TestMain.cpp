@@ -5,6 +5,7 @@
 #include <typeinfo>
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
+#include "../Source/Updater.h"
 
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
 
@@ -483,6 +484,18 @@ int main (int argc, char** argv)
     const bool doStems = argc < 4;
     int failures = 0;
     auto check = [&] (bool ok, const juce::String& what) { std::cout << (ok ? "  PASS " : "  FAIL ") << what << "\n"; if (! ok) ++failures; };
+
+    {
+        // UPDATES: version compare and the GitHub "releases/latest" answer (no network in the tests)
+        const bool cmp = upd::compare ("v0.3.0", "0.2.0") > 0 && upd::compare ("v0.2.0", "0.2.0") == 0
+                      && upd::compare ("0.2.9", "0.10.0") < 0 && upd::compare ("v1.0", "0.9.9") > 0 && upd::compare ("0.3.0-beta", "0.3.0") == 0;
+        auto r = upd::parse (R"({"tag_name":"v0.3.0","html_url":"https://github.com/KIIIIYAANI/SIIIIQ/releases/tag/v0.3.0","body":"New: things",
+                                "assets":[{"name":"notes.txt","browser_download_url":"x"},{"name":"SIIIIQ-0.3.0-mac.zip","browser_download_url":"https://github.com/z.zip"}]})");
+        auto bad = upd::parse (R"({"message":"Not Found"})");
+        check (cmp && r.ok && r.tag == "v0.3.0" && r.zipUrl == "https://github.com/z.zip" && r.notes == "New: things"
+                   && ! bad.ok && bad.error == "Not Found" && upd::currentVersion() != "0.0.0",
+               "updates: versions compare, the GitHub release is read (this app is " + upd::currentVersion() + ")");
+    }
 
     MeltdeckProcessor proc;
     proc.setPlayConfigDetails (2, 2, 44100.0, 512);

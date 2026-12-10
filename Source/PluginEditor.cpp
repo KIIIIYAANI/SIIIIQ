@@ -4,6 +4,10 @@
 #include "BinaryData.h"
 #include "Metadata.h"
 #include "AudioPanel.h"
+#include "Updater.h"
+
+juce::PropertiesFile* updateSettings();
+void runUpdateCheck (juce::Component* parent, bool manual);
 #if JucePlugin_Build_Standalone
  #include <juce_audio_plugin_client/Standalone/juce_StandaloneFilterWindow.h>
 #endif
@@ -8701,6 +8705,21 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     // the app on its own: a small audio buffer (128 samples, ~3 ms) once, so pads and keys answer fast.
     // The user can still pick another size in AUDIO settings; that choice is kept.
     if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
+    {
+        // UPDATES: once per launch, a few seconds after start, ask GitHub (silent unless there is a newer release)
+        static bool updateAsked = false;
+        if (! updateAsked)
+        {
+            updateAsked = true;
+            juce::Component::SafePointer<juce::Component> me (this);
+            juce::Timer::callAfterDelay (6000, [me]
+            {
+                auto* s = updateSettings();
+                if (me != nullptr && (s == nullptr || s->getBoolValue ("siiqUpdateAuto", true))) runUpdateCheck (me.getComponent(), false);
+            });
+        }
+    }
+    if (proc.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
         juce::MessageManager::callAsync ([]
         {
             auto* h = juce::StandalonePluginHolder::getInstance();
@@ -10017,6 +10036,56 @@ void MeltdeckEditor::doUndo (bool isRedo)
     repaintAll();
 }
 
+// UPDATES: ask GitHub for the newest release; when it is newer than this app, prompt (GET IT / LATER / SKIP).
+// manual = the user pressed CHECK FOR UPDATES (always answer, even "you have the newest").
+// The standalone settings keep: siiqUpdateAuto (check at launch, default on), siiqUpdateSkip (a version to skip).
+juce::PropertiesFile* updateSettings()
+{
+   #if JucePlugin_Build_Standalone
+    if (auto* h = juce::StandalonePluginHolder::getInstance()) return dynamic_cast<juce::PropertiesFile*> (h->settings.get());
+   #endif
+    return nullptr;
+}
+
+void runUpdateCheck (juce::Component* parent, bool manual)
+{
+    juce::Component::SafePointer<juce::Component> safe (parent);
+    juce::Thread::launch ([safe, manual]
+    {
+        auto r = upd::fetchLatest();
+        juce::MessageManager::callAsync ([safe, manual, r]
+        {
+            auto* parentC = safe.getComponent();
+            if (manual && parentC == nullptr) return;
+            auto* st = updateSettings();
+            if (! r.ok)
+            {
+                if (manual) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updates",
+                                "Couldn't check for updates: " + r.error + ".", "OK", parentC);
+                return;
+            }
+            const auto cur = upd::currentVersion();
+            if (upd::compare (r.tag, cur) <= 0)
+            {
+                if (manual) juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updates",
+                                "You have the newest SIIIIQ (" + cur + ").", "OK", parentC);
+                return;
+            }
+            if (! manual && st != nullptr && st->getValue ("siiqUpdateSkip") == r.tag) return;
+            auto notes = r.notes.trim();
+            if (notes.length() > 600) notes = notes.substring (0, 600) + "...";
+            juce::AlertWindow::showYesNoCancelBox (juce::MessageBoxIconType::InfoIcon, "SIIIIQ " + r.tag + " is available",
+                "You have " + cur + ".\n\n" + notes + "\n\nGET IT opens the download on GitHub. Your sessions and settings stay.",
+                "Get it", "Skip this version", "Later", parentC,
+                juce::ModalCallbackFunction::create ([r] (int res)
+                {
+                    if (res == 1) juce::URL (r.zipUrl.isNotEmpty() ? r.zipUrl : r.url).launchInDefaultBrowser();
+                    else if (res == 2) if (auto* s = updateSettings()) { s->setValue ("siiqUpdateSkip", r.tag); s->saveIfNeeded(); }
+                }));
+        });
+    });
+}
+
 void MeltdeckEditor::offerCrashRestore()
 {
     auto files = MeltdeckProcessor::sessionsFolder().findChildFiles (juce::File::findFiles, false, "*.siiq");
@@ -10127,7 +10196,22 @@ public:
             b.setColour (juce::TextButton::buttonColourId, juce::Colours::black);
             b.setColour (juce::TextButton::textColourOffId, mxGreen);
         };
-        btn (exportBtn, "SAVE XML"); btn (importBtn, "LOAD XML"); btn (allDefBtn, "ALL DEFAULT"); btn (srcBtn, "SOURCE CODE");
+        btn (exportBtn, "SAVE XML"); btn (importBtn, "LOAD XML"); btn (allDefBtn, "ALL DEFAULT"); btn (srcBtn, "SOURCE CODE"); btn (updBtn, "UPDATES");
+        updBtn.setTooltip ("Check GitHub for a newer SIIIIQ now. Shift+click: turn the check at launch on / off.");
+        updBtn.onClick = [this]
+        {
+            if (juce::ModifierKeys::currentModifiers.isShiftDown())
+            {
+                if (auto* s = updateSettings())
+                {
+                    const bool on = ! s->getBoolValue ("siiqUpdateAuto", true);
+                    s->setValue ("siiqUpdateAuto", on); s->saveIfNeeded();
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Updates", on ? "SIIIIQ checks for updates at launch." : "SIIIIQ no longer checks for updates at launch. UPDATES still checks by hand.", "OK", this);
+                }
+                return;
+            }
+            runUpdateCheck (this, true);
+        };
         exportBtn.onClick = [this] { saveXml(); };
         importBtn.onClick = [this] { loadXml(); };
         allDefBtn.onClick = [this]
@@ -10168,7 +10252,7 @@ public:
         auto r = getLocalBounds().reduced (10);
         r.removeFromTop (22);
         auto top = r.removeFromTop (26);
-        for (auto* b : { &srcBtn, &allDefBtn, &importBtn, &exportBtn }) { b->setBounds (top.removeFromRight (100).reduced (2, 0)); }
+        for (auto* b : { &updBtn, &srcBtn, &allDefBtn, &importBtn, &exportBtn }) { b->setBounds (top.removeFromRight (100).reduced (2, 0)); }
         search.setBounds (top.reduced (0, 1));
         r.removeFromTop (6);
         list.setBounds (r);
@@ -10227,7 +10311,7 @@ private:
     std::vector<juce::RangedAudioParameter*> all, shown;
     juce::TextEditor search;
     juce::ListBox list;
-    juce::TextButton exportBtn, importBtn, allDefBtn, srcBtn;
+    juce::TextButton exportBtn, importBtn, allDefBtn, srcBtn, updBtn;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 } // namespace
@@ -10349,6 +10433,16 @@ void MeltdeckEditor::showFilesMenu()
     m.addItem ("Audio settings (speakers, input, recording, virtual out)...", [this] { openAudioSetup(); });
     m.addItem ("Slice bank browser...", [this] { showBankBrowser(); });
     m.addItem ("Clear MIDI map (in MIDI LEARN: the selected control only)", [this] { clearMapBtn.onClick(); });
+    {
+        juce::PopupMenu up;
+        up.addItem ("Check now", [this] { runUpdateCheck (this, true); });
+        auto* us = updateSettings();
+        up.addItem ("Check at launch", us != nullptr, us == nullptr || us->getBoolValue ("siiqUpdateAuto", true), []
+        {
+            if (auto* s = updateSettings()) { s->setValue ("siiqUpdateAuto", ! s->getBoolValue ("siiqUpdateAuto", true)); s->saveIfNeeded(); }
+        });
+        m.addSubMenu ("Updates (this is " + upd::currentVersion() + ")", up);
+    }
     m.addItem ("Matrix admin (every setting)", [this]
     {
         juce::DialogWindow::LaunchOptions lo;
