@@ -166,7 +166,8 @@ inline float hash (int a, int b)
 // font-fallback checks every time (this was the biggest message-thread cost). Message thread only.
 inline juce::Font cachedFont (int kind, float size, bool b)
 {
-    static std::map<std::tuple<int, int, bool>, juce::Font> cache;
+    // never destroyed: a font freed after JUCE shuts down (at app exit) crashes the quit. The OS frees it.
+    static auto& cache = *new std::map<std::tuple<int, int, bool>, juce::Font>();
     size *= boostFor (size);   // TEXT SIZE (see textBoost)
     const auto key = std::make_tuple (kind, juce::roundToInt (size * 8.f), b);
     auto it = cache.find (key);

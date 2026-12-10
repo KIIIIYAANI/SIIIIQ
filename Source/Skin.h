@@ -128,7 +128,8 @@ inline void fitText (juce::Graphics& g, const juce::String& t, R r, juce::Justif
 
 inline juce::Font boldRaw (float size)   // not boosted: for menus and windows outside the board
 {
-    static std::map<int, juce::Font> cache;
+    // never destroyed: a font freed after JUCE shuts down (at app exit) crashes the quit. The OS frees it.
+    static auto& cache = *new std::map<int, juce::Font>();
     const int key = juce::roundToInt (size * 8.f);
     auto it = cache.find (key);
     if (it != cache.end()) return it->second;
@@ -140,7 +141,8 @@ inline juce::Font boldRaw (float size)   // not boosted: for menus and windows o
 inline juce::Font bold (float size)
 {
     // cached: see ck::cachedFont (a new Font per call means a typeface lookup per call)
-    static std::map<int, juce::Font> cache;
+    // never destroyed: a font freed after JUCE shuts down (at app exit) crashes the quit. The OS frees it.
+    static auto& cache = *new std::map<int, juce::Font>();
     size *= boostFor (size);
     const int key = juce::roundToInt (size * 8.f);
     auto it = cache.find (key);
