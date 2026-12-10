@@ -664,6 +664,8 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 
 **MENU > Updates**: **Check now** (it always answers, also "you have the newest"), and **Check at launch** (on / off). The **UPDATES** button in **Matrix admin** also checks now (Shift+click turns the check at launch on / off). The check reads only the release list. It sends nothing about you or your music. While the repo is private, the check uses your own `gh` login (GitHub CLI) on this Mac.
 
+**App icon.** The icon is a glowing wave over a row of 8 sequencer steps. Its source is `Docs/icon/siiiiq_icon.svg` (a 1024 px picture is `Docs/icon/siiiiq_icon_1024.png`). The build makes the Mac icon from the SVG. If the Dock still shows the old icon, remove SIIIIQ from the Dock and add it again.
+
 ## 18. Your layout
 
 The window has 7 containers: **TOP BAR**, **DECK**, **WAVEFORM**, **SCREEN**, **KIT**, **OTHER DECKS** and **FX BUSES**.

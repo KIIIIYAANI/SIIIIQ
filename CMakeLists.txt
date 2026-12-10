@@ -24,6 +24,7 @@ juce_add_binary_data(MeltdeckDocs SOURCES Docs/Manual.html)
 juce_add_plugin(Meltdeck
     COMPANY_NAME "SIIIIQ"
     PRODUCT_NAME "SIIIIQ"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/Docs/icon/siiiiq_icon.svg"
     BUNDLE_ID "com.meltdeck.meltdeck"
     PLUGIN_MANUFACTURER_CODE Mltd
     PLUGIN_CODE Mlt1
