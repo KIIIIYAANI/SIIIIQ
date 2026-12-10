@@ -333,6 +333,8 @@ public:
     std::atomic<float> uiPadFlash[numPadSlots] {};
     std::atomic<int>& uiStep = uiStepG[0];
     std::atomic<float> uiRowLevel[numRows] {};
+    std::atomic<double> uiRowPos[numRows] {};   // where each rank's newest voice reads now (source samples; < 0 = silent), for SLICE EDIT
+    std::atomic<int> uiRowHit[numRows] {};      // ... and which slice it plays
     std::atomic<int> uiState { 0 };          // 0 nothing, 1 analysing, 2 ready
     juce::String sourceFile;                 // the file the current kit came from (message thread)
     std::shared_ptr<SampleData> analysedFrom; // the sample object last analysed (message thread)

@@ -1935,6 +1935,11 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
             rows[r].render (*kit, r, rs[r], L, R, n, outRate, spStep, gl * rg, gr * rg, trigAt[r], trigHit[r], scratchL.data(), scratchR.data());
         }
         uiRowLevel[r].store (rows[r].level);
+        {
+            const auto& lv = rows[r].v[rows[r].next ^ 1];   // the newest voice
+            uiRowPos[r].store (lv.active && rg > 0.f ? lv.pos : -1.0);
+            uiRowHit[r].store (hitNow[r]);
+        }
     }
 }
 

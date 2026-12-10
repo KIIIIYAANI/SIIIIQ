@@ -3026,7 +3026,7 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     resetBtn.setTooltip ("Start and length back to the cut (the band stays)");
     resetBtn.onClick = [this] { if (auto* x = hitNow()) { proc.setSliceEdit (deck, row, hit, -1.0, -1.0, x->bandC, x->bandW); syncKnobs(); centre(); if (hear) hear(); repaint(); } };
     bandOffBtn.setTooltip ("The slice plays through its rank's band again (no band of its own)");
-    bandOffBtn.onClick = [this] { if (auto* x = hitNow()) { proc.setSliceEdit (deck, row, hit, x->start, x->len, 0.f, x->bandW); syncKnobs(); startTimer (60); repaint(); } };
+    bandOffBtn.onClick = [this] { if (auto* x = hitNow()) { proc.setSliceEdit (deck, row, hit, x->start, x->len, 0.f, x->bandW); syncKnobs(); refilterDue = juce::Time::getMillisecondCounter() + 60; repaint(); } };
     snapBtn.setTooltip ("Move the start to the nearest hit (attack) in the track; the end stays");
     snapBtn.onClick = [this]
     {
@@ -3075,9 +3075,20 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     syncKnobs();
     centre();
     refilter();
+    startTimerHz (30);   // the playhead, and the filtered view after a band change
 }
 
 SliceStartPanel::~SliceStartPanel() { stopTimer(); }
+
+double SliceStartPanel::playPos() const
+{
+    auto& kt = proc.getKit (deck);
+    if (kt.uiRowHit[row].load() != hit) return -1.0;
+    const double p = kt.uiRowPos[row].load();
+    auto* x = hitNow();
+    if (x == nullptr || p < 0.0) return -1.0;
+    return p >= x->start - 64.0 && p <= x->start + x->len + 64.0 ? p : -1.0;   // inside this slice (a moved start shows at once)
+}
 
 const bd::Hit* SliceStartPanel::hitNow() const
 {
@@ -3149,15 +3160,16 @@ void SliceStartPanel::applyBand()
     if (x == nullptr) return;
     proc.setSliceEdit (deck, row, hit, x->start, x->len, (float) centreK.getValue(), (float) radiusK.getValue());
     bandOffBtn.setEnabled (true);
-    startTimer (120);   // the filtered view follows a moment later (it filters the whole track)
+    refilterDue = juce::Time::getMillisecondCounter() + 120;   // the filtered view follows a moment later (it filters the whole track)
     repaint();
 }
 
 void SliceStartPanel::timerCallback()
 {
-    stopTimer();
-    refilter();
-    repaint();
+    if (refilterDue != 0 && juce::Time::getMillisecondCounter() >= refilterDue) { refilterDue = 0; refilter(); repaint(); }
+    // the playhead: repaint while it moves, and once when it stops
+    const double p = playPos();
+    if (p != shownPlay) { shownPlay = p; repaint(); }
 }
 
 void SliceStartPanel::refilter()
@@ -3256,6 +3268,7 @@ void SliceStartPanel::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (ox (v0), o.getY(), juce::jmax (2.f, ox (v0 + vLen) - ox (v0)), o.getHeight()));
         g.setColour (ck::lime);
         g.fillRect (ox (x->start) - 1.f, o.getY(), 2.f, o.getHeight());
+        if (const double pp = playPos(); pp >= 0.0) { g.setColour (juce::Colours::white); g.fillRect (ox (pp) - 1.f, o.getY(), 2.f, o.getHeight()); }
     }
     auto v = view();
     g.setColour (ck::screen); g.fillRoundedRectangle (v, 3.f);
@@ -3309,6 +3322,18 @@ void SliceStartPanel::paint (juce::Graphics& g)
             g.setColour (juce::Colours::black); g.setFont (ck::mono (9.f));
             g.drawText (isStart ? "START" : "END", fr, juce::Justification::centred);
         }
+    if (const double pp = playPos(); pp >= 0.0)
+    {
+        // the PLAYHEAD: where the sound plays now (HEAR, a pad, or the kit)
+        const float px = posToX (pp);
+        if (px >= v.getX() && px <= v.getRight())
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.25f)); g.fillRect (px - 3.f, v.getY(), 6.f, v.getHeight());
+            g.setColour (juce::Colours::white); g.fillRect (px - 1.f, v.getY(), 2.f, v.getHeight());
+            juce::Path t; t.addTriangle (px - 5.f, v.getBottom(), px + 5.f, v.getBottom(), px, v.getBottom() - 7.f);
+            g.fillPath (t);
+        }
+    }
     g.setColour (ck::stencil.withAlpha (0.8f)); g.setFont (ck::mono (8.5f));
     g.drawText ((setMode == 1 ? juce::String ("SET START is lit: click to put the START there  /  ") : setMode == 2 ? juce::String ("SET END is lit: click to put the END there  /  ") : juce::String()) + "drag the green START or the orange END  /  wheel = zoom  /  click the strip above to look there  ("
                 + juce::String (vLen / sr * 1000.0 < 1000.0 ? juce::String (juce::roundToInt (vLen / sr * 1000.0)) + " ms" : juce::String (vLen / sr, 1) + " s") + " on screen)",

@@ -2170,6 +2170,25 @@ int main (int argc, char** argv)
                     epng.deleteFile();
                     if (auto os = epng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img2, *os); }
                     {
+                        // the PLAYHEAD: HEAR plays the slice; the window shows where it plays now, moving on, then gone
+                        const double before = se.playheadPos();
+                        proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, 0, r0 * 256 + 0);
+                        ::rms (proc, 3); se.tickNow();
+                        const double p1 = se.playheadPos();
+                        ::rms (proc, 3); se.tickNow();
+                        const double p2 = se.playheadPos();
+                        auto kh = kit.getKitForGui();
+                        const double s0 = kh->rows[r0][0].start, e0 = s0 + kh->rows[r0][0].len;
+                        auto img3 = se.createComponentSnapshot (se.getLocalBounds(), true, 2.f);
+                        juce::File ppng (png.getSiblingFile ("slice_playhead.png"));
+                        ppng.deleteFile();
+                        if (auto os = ppng.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img3, *os); }
+                        ::rms (proc, 80); se.tickNow();
+                        const double p3 = se.playheadPos();
+                        check (before < 0.0 && p1 > s0 && p1 < e0 && p2 > p1 && p3 < 0.0,
+                               "slice edit: the playhead shows where the slice plays (" + juce::String (p1 - s0, 0) + " > " + juce::String (p2 - s0, 0) + " samples in, then gone: " + juce::String (p3, 0) + ")");
+                    }
+                    {
                         // SET START / SET END: lit, a click in the view puts that marker there
                         auto v = se.viewArea();
                         se.setStartButton().setToggleState (true, juce::sendNotificationSync);

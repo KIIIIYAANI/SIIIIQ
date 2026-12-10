@@ -230,6 +230,7 @@ Right-click a rank name or its slice name and pick **Edit slice ... (start, leng
 - **The strip at the top** shows the whole track through the slice's band. This is everything on those frequencies, from start to end. The lime mark is the slice. The light box is the part that the big view shows. Click the strip to look at that part.
 - **The big view** shows the sound through the band. The lit part is the slice. Drag the green line (START) or the orange line (END). The dim dashed lines are where the analysis cut it.
 - **SET START** (green) and **SET END** (orange): click one to light it. While it is lit, a click in the view puts that marker there, and the **< 10ms** ... **10ms >** buttons move that marker. Click it again to turn it off. Only one is lit at a time. With both off, a click or drag moves the nearer marker. The markers have flags: **START** and **END**. The start can not go past the end.
+- **Playhead**: a white line shows where the slice plays now, in the close view and on the strip above. It moves when you click **HEAR**, hit the pad, or the kit plays this slice. It goes away when the sound stops.
 - **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel over the view zooms too.
 - **CENTRE**: the middle of the frequencies that the slice plays (like a wavetable position). Type "1.2k" for 1200 Hz.
 - **RADIUS**: how far above and below the centre the slice reaches, in octaves. Wider = more of the sound.

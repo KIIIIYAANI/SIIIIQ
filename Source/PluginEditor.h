@@ -387,6 +387,13 @@ private:
     Knob zoomK, centreK, radiusK, lenK;
     juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" },
                      resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" }, setStartBtn { "SET START" }, setEndBtn { "SET END" };
+    juce::uint32 refilterDue = 0;   // when the filtered view is due again (0 = not)
+    double shownPlay = -2.0;        // the playhead drawn last (source samples; < 0 = none)
+    double playPos() const;         // where this slice plays now (< 0 = it does not)
+public:
+    double playheadPos() const { return playPos(); }   // (tests)
+    void tickNow() { timerCallback(); }                // (tests)
+private:
     int setMode = 0;   // SET START (1) / SET END (2) lit: a click in the view puts that marker there; the nudges move it
 public:
     juce::TextButton& setStartButton() { return setStartBtn; }   // (tests)
