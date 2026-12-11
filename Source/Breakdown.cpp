@@ -35,12 +35,36 @@ juce::String rowTitle (int row)
     return o;
 }
 
+void KitData::buildMix (Hit& h) const
+{
+    h.mixBuf.reset();
+    h.mixOff = 0.0;
+    if (! h.mixed() || ! canMix()) return;
+    const int total = src->length();
+    const int a = juce::jlimit (0, total, (int) (h.start - 0.05 * src->sampleRate));
+    const int b = juce::jlimit (a, total, (int) std::ceil (h.start + h.len + 20.0 * src->sampleRate));
+    if (b - a < 16) return;
+    auto buf = std::make_shared<juce::AudioBuffer<float>> (2, b - a);
+    buf->clear();
+    for (int k = 0; k < numMixStems; ++k)
+    {
+        const float g = juce::jlimit (0.f, 2.f, h.stemMix[k]);
+        if (g < 0.0005f) continue;
+        const auto& st = mixStem (k);
+        if (st.getNumSamples() < b || st.getNumChannels() == 0) continue;
+        for (int c = 0; c < 2; ++c) buf->addFrom (c, 0, st, juce::jmin (c, st.getNumChannels() - 1), a, b - a, g);
+    }
+    h.mixBuf = std::move (buf);
+    h.mixOff = (double) a;
+}
+
 bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out, int range)
 {
     if (row < 0 || row >= numRows || hit < 0 || hit >= (int) kit.rows[row].size() || kit.src == nullptr) return false;
     const auto& h = kit.rows[row][(size_t) hit];
-    const auto& src = kit.bufferFor (row);
-    const int s0 = juce::jlimit (0, src.getNumSamples(), (int) h.start);
+    const bool mix = h.mixBuf != nullptr && h.mixBuf->getNumSamples() > 0;
+    const auto& src = mix ? *h.mixBuf : kit.bufferFor (row);
+    const int s0 = juce::jlimit (0, src.getNumSamples(), (int) (h.start - (mix ? h.mixOff : 0.0)));
     const int n = juce::jlimit (0, src.getNumSamples() - s0, (int) std::ceil (h.len));
     if (n < 16 || src.getNumChannels() == 0) return false;
     out.setSize (2, n);
@@ -1049,7 +1073,7 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
 }
 
 //==============================================================================
-void RowEngine::trigger (const Hit& h, double speed, double adv, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed, double forceLen)
+void RowEngine::trigger (const Hit& h, int hitIx, double speed, double adv, float velGain, float sus, double spStep, double srcLen, double outRate, bool reversed, double forceLen)
 {
     // the next hit on the row cuts the one before it (a fast fade, no click), also one already in its release
     for (auto& vc : v) if (vc.active) vc.fadeStep = juce::jmax (vc.fadeStep, 1.f / 96.f);
@@ -1058,7 +1082,7 @@ void RowEngine::trigger (const Hit& h, double speed, double adv, float velGain, 
     next ^= 1;
     transEnv = 1.f;
     { const auto ob = h.ownBand(); hitHp = ob.hp; hitLp = ob.lp; }   // a slice with its own band (SLICE EDIT) plays through it
-    nv.active = true; nv.pos = h.start; nv.speed = speed; nv.adv = adv; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
+    nv.hit = hitIx; nv.active = true; nv.pos = h.start; nv.speed = speed; nv.adv = adv; nv.fade = 1.f; nv.fadeStep = 0.f; nv.t = 0.0; nv.vg = velGain;
     nv.gran = std::abs (adv / juce::jmax (1.0e-6, speed) - 1.0) > 0.004;   // pitch and tempo differ: time-stretch
     const double natural = h.len / juce::jmax (1.0e-6, adv);   // the slice in output samples (at the tempo)
     nv.end = h.start + h.len;
@@ -1134,7 +1158,7 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             const double force = pl > 0 && pl < numPadLens ? padLenBeats[pl] * 4.0 * spStep : 0.0;
             // (a note made when the rank had more slices plays one that is there, not silence)
             const int ss = KitPlayer::semisOf (code);   // the step's own pitch
-            if (h >= 0 && ! hits.empty()) trigger (hits[(size_t) h % hits.size()], ss == 0 ? speed : speed * std::pow (2.0, ss / 12.0), adv, vg, sus, spStep, (double) len, outRate, rv, force);
+            if (h >= 0 && ! hits.empty()) trigger (hits[(size_t) h % hits.size()], h % (int) hits.size(), ss == 0 ? speed : speed * std::pow (2.0, ss / 12.0), adv, vg, sus, spStep, (double) len, outRate, rv, force);
         }
         float l = 0.f, r = 0.f;
         for (auto& vc : v)
@@ -1142,21 +1166,39 @@ void RowEngine::render (const KitData& kit, int row, const RowSettings& rs, floa
             if (! vc.active) continue;
             const int ip = (int) vc.pos;
             if (ip < 0 || ip + 1 >= len || (vc.dir > 0 ? vc.pos >= vc.end : vc.pos <= vc.end) || vc.fade <= 0.f) { vc.active = false; continue; }
+            // the slice's own stem mix (SLICE EDIT), looked up in this kit each time (never a pointer into an old kit)
+            const float* vdl = dl; const float* vdr = dr;
+            int vlen = len; double voff = 0.0; bool window = false;
+            if (vc.hit >= 0 && vc.hit < (int) hits.size())
+                if (const auto& mb = hits[(size_t) vc.hit].mixBuf; mb != nullptr && mb->getNumSamples() > 0)
+                {
+                    vdl = mb->getReadPointer (0); vdr = mb->getReadPointer (juce::jmin (1, mb->getNumChannels() - 1));
+                    vlen = mb->getNumSamples(); voff = hits[(size_t) vc.hit].mixOff; window = true;
+                }
             // 16-tap windowed sinc (Interp.h): linear reading dulled the slices' highs and transients
             auto readAt = [&] (double p, float& ol, float& orr)
             {
+                p -= voff;
                 const int q = (int) p;
-                if (q - interp::half >= 0 && q + interp::half + 1 < len)
+                if (q - interp::half >= 0 && q + interp::half + 1 < vlen)
                 {
-                    ol = interp::read ([dl] (int k) { return dl[k]; }, p);
-                    orr = dl == dr ? ol : interp::read ([dr] (int k) { return dr[k]; }, p);
+                    ol = interp::read ([vdl] (int k) { return vdl[k]; }, p);
+                    orr = vdl == vdr ? ol : interp::read ([vdr] (int k) { return vdr[k]; }, p);
+                }
+                else if (window)
+                {
+                    // outside the mix window: silence (not the edge sample held)
+                    const int last = vlen - 1;
+                    if (p < -interp::half || p > last + interp::half) { ol = orr = 0.f; return; }
+                    ol = interp::read ([vdl, last] (int k) { return k < 0 || k > last ? 0.f : vdl[k]; }, p);
+                    orr = vdl == vdr ? ol : interp::read ([vdr, last] (int k) { return k < 0 || k > last ? 0.f : vdr[k]; }, p);
                 }
                 else
                 {
-                    const int last = len - 1;
+                    const int last = vlen - 1;
                     p = juce::jlimit (0.0, (double) last, p);
-                    ol = interp::read ([dl, last] (int k) { return dl[k < 0 ? 0 : (k > last ? last : k)]; }, p);
-                    orr = dl == dr ? ol : interp::read ([dr, last] (int k) { return dr[k < 0 ? 0 : (k > last ? last : k)]; }, p);
+                    ol = interp::read ([vdl, last] (int k) { return vdl[k < 0 ? 0 : (k > last ? last : k)]; }, p);
+                    orr = vdl == vdr ? ol : interp::read ([vdr, last] (int k) { return vdr[k < 0 ? 0 : (k > last ? last : k)]; }, p);
                 }
             };
             float xl, xr;

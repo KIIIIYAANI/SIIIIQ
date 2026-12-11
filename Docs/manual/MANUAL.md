@@ -242,6 +242,7 @@ Right-click a rank name or its slice name and pick **Edit slice ... (start, leng
 - **Playhead**: a white line shows where the slice plays now, in the close view and on the strip above. It moves when you click **HEAR**, hit the pad, or the kit plays this slice. It goes away when the sound stops.
 - **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel over the view zooms too.
 - **Type a value:** click a wheel, or its name or value (ZOOM, CENTRE, RADIUS, LENGTH). Type, then press Return. Esc cancels. Examples: "250 ms" or "4.5 s" (ZOOM, LENGTH), "1.2k" or "700" (CENTRE, Hz), "1.5" (RADIUS, octaves).
+- **STEMS (a mix of stems per slice):** the row of 4 knobs **VOCALS, DRUMS, BASS, MUSIC** sets how much of each stem this slice plays (OFF to 200%). They start where the rank is (MID BASS starts at BASS 100%, the rest OFF). Turn up **MUSIC** to bring in the growl and the synth layers that the bass stem does not have. Then CENTRE / RADIUS filter the mix. BASS is the full-range bass (sub, body, growl, pluck); MUSIC is everything else that is not vocals or drums. **RANK SOURCE** puts the slice back on its rank's own stem. Double-click a knob: back to where it started. Click its name or value to type, for example "150%" or "off". The session keeps the mix. Needs stems (the knobs are off without them).
 - **CENTRE**: the middle of the frequencies that the slice plays (like a wavetable position). Type "1.2k" for 1200 Hz.
 - **RADIUS**: how far above and below the centre the slice reaches, in octaves. Wider = more of the sound.
 - **LENGTH**: how long the slice is. The start stays.
@@ -273,7 +274,7 @@ Right-click a rank name or its slice name to open the slice bank menu.
 
 - Click an empty step to place a hit. Click a lit step to pick it (to edit it or set its pitch). **Double-click** a lit step to clear it.
 - **Move a note:** drag a lit step left or right. It takes its slice, velocity, reverse, pitch and split with it. A note that it passes over comes back when it moves on. The note under it when you let go is replaced. (Up / down still changes VEL, HIT or PITCH.)
-- **Velocity of one note:** click **VEL** in the header row, then drag a lit step up or down (1 to 127). The bar under the step shows it.
+- **Velocity of one note:** click **VEL** in the header row, then drag a lit step up or down (1 to 127). The bar under the step shows it. The colour shows it too: a quiet note is dim and greyer, a loud note is bright and full colour.
 - The number on a step is the slice it plays. The bar under it is its velocity.
 - A thin line marks each beat (4 steps). A heavier line marks each bar. In Skinny Cream every other beat is also a lighter band, so the beats are easy to count.
 

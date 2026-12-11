@@ -2248,8 +2248,31 @@ bool MeltdeckProcessor::setSliceEdit (int deck, int row, int hit, double start, 
     h.cutLen = std::abs (len - cutLen) < 0.5 ? -1.0 : cutLen;
     h.bandC = bandC > 0.f ? juce::jlimit (20.f, 18000.f, bandC) : 0.f;
     h.bandW = juce::jlimit (0.05f, 6.f, bandW);
+    if (h.mixed()) nk->buildMix (h);   // the mix window follows the new start / length
     kp.setKit (nk, true);
-    // the session keeps it: "row:hit:cut:start:len:cutLen:bandC:bandW" items for this file
+    saveSliceEdits (deck, *nk);
+    return true;
+}
+
+bool MeltdeckProcessor::setSliceStems (int deck, int row, int hit, const float* gains)
+{
+    auto& kp = kits[(size_t) deck];
+    auto k = kp.getKitForGui();
+    if (k == nullptr || row < 0 || row >= bd::numRows || hit < 0 || hit >= (int) k->rows[row].size()) return false;
+    if (gains != nullptr && ! k->canMix()) return false;
+    auto nk = std::make_shared<bd::KitData> (*k);   // the audio keeps the old one until the swap
+    auto& h = nk->rows[row][(size_t) hit];
+    for (int i = 0; i < bd::KitData::numMixStems; ++i) h.stemMix[i] = gains != nullptr ? juce::jlimit (0.f, 2.f, gains[i]) : -1.f;
+    nk->buildMix (h);
+    kp.setKit (nk, true);
+    saveSliceEdits (deck, *nk);
+    return true;
+}
+
+void MeltdeckProcessor::saveSliceEdits (int deck, const bd::KitData& kd)
+{
+    const auto* nk = &kd;
+    // the session keeps it: "row:hit:cut:start:len:cutLen:bandC:bandW[:vox:drums:bass:music]" items for this file
     juce::StringArray items;
     for (int r = 0; r < bd::numRows; ++r)
         for (int i = 0; i < (int) nk->rows[r].size(); ++i)
@@ -2257,10 +2280,10 @@ bool MeltdeckProcessor::setSliceEdit (int deck, int row, int hit, double start, 
             {
                 const double c0 = x.cutStart >= 0.0 ? x.cutStart : x.start;
                 items.add (juce::String (r) + ":" + juce::String (i) + ":" + juce::String (c0, 1) + ":" + juce::String (x.start, 1) + ":" + juce::String (x.len, 1)
-                           + ":" + juce::String (x.cutLen, 1) + ":" + juce::String (x.bandC, 1) + ":" + juce::String (x.bandW, 3));
+                           + ":" + juce::String (x.cutLen, 1) + ":" + juce::String (x.bandC, 1) + ":" + juce::String (x.bandW, 3)
+                           + (x.mixed() ? ":" + juce::String (x.stemMix[0], 3) + ":" + juce::String (x.stemMix[1], 3) + ":" + juce::String (x.stemMix[2], 3) + ":" + juce::String (x.stemMix[3], 3) : juce::String()));
             }
     apvts.state.setProperty (sliceEditsKey (deck), items.isEmpty() ? juce::String() : nk->src->file.getFullPathName() + "|" + items.joinIntoString (";"), nullptr);
-    return true;
 }
 
 void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
@@ -2283,6 +2306,11 @@ void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
             h.cutStart = std::abs (st - cut) < 0.5 ? -1.0 : cut;
             h.cutLen = std::abs (ln - cutLen) < 0.5 ? -1.0 : cutLen;
             h.bandC = (float) f[6].getDoubleValue(); h.bandW = (float) juce::jlimit (0.05, 6.0, f[7].getDoubleValue());
+            if (f.size() >= 12 && k.canMix())
+            {
+                for (int s2 = 0; s2 < bd::KitData::numMixStems; ++s2) h.stemMix[s2] = (float) juce::jlimit (0.0, 2.0, f[8 + s2].getDoubleValue());
+                k.buildMix (h);
+            }
         }
         else
         {

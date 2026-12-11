@@ -179,6 +179,10 @@ public:
     // SLICE EDIT: start and length (source samples; < 0 = as cut) and the slice's own band (centre Hz, 0 = the rank's band;
     // radius in octaves each side). Kept with the session
     bool setSliceEdit (int deck, int row, int hit, double start, double len, float bandC, float bandW);
+    // SLICE EDIT stems: the slice plays this mix of VOCALS, DRUMS, BASS, MUSIC (4 gains, 0..2); nullptr = its rank's own
+    // source again. False without stems
+    bool setSliceStems (int deck, int row, int hit, const float* gains);
+    void saveSliceEdits (int deck, const bd::KitData&);
     juce::String sliceEditsKey (int deck) const { return "sliceEdits" + juce::String (deck); }
     void applySliceEdits (int deck, bd::KitData& k) const;   // from the session, onto a fresh breakdown
 

@@ -367,6 +367,7 @@ public:
     Knob& centreKnob() { return centreK; }
     Knob& radiusKnob() { return radiusK; }
     Knob& lengthKnob() { return lenK; }
+    Knob& stemKnob (int i) { return stemK[i]; }
     int filteredFor() const { return (int) filtKeyHp; }
 private:
     const bd::Hit* hitNow() const;
@@ -396,6 +397,10 @@ private:
     std::vector<float> ovLo, ovHi; // the overview: min / max of filt per column
     float filtKeyHp = -9.f, filtKeyLp = -9.f;
     Knob zoomK, centreK, radiusK, lenK;
+    // STEMS: how much of each stem this slice plays (VOCALS, DRUMS, BASS, MUSIC). RANK SOURCE = its rank's own stem again
+    Knob stemK[4];
+    juce::TextButton stemsOffBtn { "RANK SOURCE" };
+    void applyStems();
     juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" },
                      resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" }, setStartBtn { "SET START" }, setEndBtn { "SET END" };
     juce::uint32 refilterDue = 0;   // when the filtered view is due again (0 = not)

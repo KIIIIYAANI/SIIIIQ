@@ -1672,6 +1672,34 @@ int main (int argc, char** argv)
             const float r = q.kitOther.getRMSLevel (0, n / 2, n / 2);   // only the 0.1 sine at 1.5 kHz is left
             check (std::abs (r - 0.0707f) < 0.002f, "a saved split gives the music without the bass (rms " + juce::String (r, 4) + ", want 0.0707)");
         }
+        {
+            // SLICE EDIT stems: a MID BASS slice from the bass stem only, then with the MUSIC stem mixed in (and saved / loaded)
+            auto q = std::make_shared<SampleData>(); q->sampleRate = 48000.0; const int n = 96000;
+            q->buffer.setSize (2, n); q->buffer.clear();
+            const float fr[4] { 3000.f, 5000.f, 200.f, 900.f };
+            for (int k = 0; k < 4; ++k)
+            {
+                q->stems[(size_t) k].setSize (2, n);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < n; ++i) q->stems[(size_t) k].setSample (c, i, 0.1f * std::sin (juce::MathConstants<float>::twoPi * fr[k] * (float) i / 48000.f));
+            }
+            q->hasStems = true;
+            bd::KitData kd; kd.src = q; kd.fromStems = true;
+            for (auto& so : kd.stemOf) so = 2;
+            bd::Hit h; h.start = 24000.0; h.len = 9600.0; kd.rows[bd::midb].push_back (h);
+            auto lvl = [&] { juce::AudioBuffer<float> x; return bd::renderSlice (kd, bd::midb, 0, false, x) ? x.getRMSLevel (0, 500, x.getNumSamples() - 1000) : -1.f; };
+            float d[4]; kd.defaultMix (bd::midb, d);
+            const float bassOnly = lvl();
+            auto& hh = kd.rows[bd::midb][0];
+            hh.stemMix[0] = 0.f; hh.stemMix[1] = 0.f; hh.stemMix[2] = 1.f; hh.stemMix[3] = 1.f;
+            kd.buildMix (hh);
+            const float withMusic = lvl();
+            hh.stemMix[2] = 0.f; kd.buildMix (hh);
+            const float musicOnly = lvl();
+            check (d[2] == 1.f && d[3] == 0.f && kd.canMix() && std::abs (bassOnly - 0.0707f) < 0.004f && std::abs (withMusic - 0.1f) < 0.005f
+                       && std::abs (musicOnly - 0.0707f) < 0.004f && hh.edited(),
+                   "slice stems: bass only " + juce::String (bassOnly, 4) + ", + MUSIC " + juce::String (withMusic, 4) + " (want 0.1), MUSIC only " + juce::String (musicOnly, 4));
+        }
         if (doStems)
         {
             // with stems: the kit is cut again from them (drums, bass, music, vocals each from its own stem)
@@ -2242,6 +2270,18 @@ int main (int argc, char** argv)
                            "slice edit window: LENGTH and CENTRE wheels change the slice; \"1.2k\" types as 1200 Hz");
                     check (std::abs (se.lengthKnob().getValueFromText ("2.5 s") - 2500.0) < 1.0 && std::abs (se.radiusKnob().getValueFromText ("1.5") - 1.5) < 0.01,
                            "slice edit window: values type in (\"2.5 s\" = 2500 ms LENGTH, \"1.5\" = 1.5 oct RADIUS)");
+                    if (kit.getKitForGui()->canMix())
+                    {
+                        se.stemKnob (3).setValue (0.5, juce::sendNotificationSync);
+                        auto k6 = kit.getKitForGui();
+                        const auto& h6 = k6->rows[r0][0];
+                        check (h6.mixed() && std::abs (h6.stemMix[3] - 0.5f) < 0.01f && h6.mixBuf != nullptr && se.stemKnob (3).getValueFromText ("150%") > 1.49,
+                               "slice edit window: the MUSIC stem knob mixes the music into this slice (50%); \"150%\" types in");
+                        bd::KitData fresh3 = *kb;
+                        proc.applySliceEdits (0, fresh3);
+                        check (std::abs (fresh3.rows[r0][0].stemMix[3] - 0.5f) < 0.01f && fresh3.rows[r0][0].mixBuf != nullptr, "slice stems come back with the session");
+                    }
+                    else check (! se.stemKnob (0).isEnabled(), "slice edit window: no stems = the STEMS knobs are off");
                     auto img2 = se.createComponentSnapshot (se.getLocalBounds(), true, 2.f);
                     juce::File epng (png.getSiblingFile ("slice_edit.png"));
                     epng.deleteFile();

@@ -95,7 +95,13 @@ struct Hit
     double cutLen = -1.0;            // SLICE EDIT: the length the analysis gave it (-1 = not changed)
     // SLICE EDIT band: the frequencies this slice plays, centre Hz +/- radius octaves (bandC 0 = the rank's band)
     float bandC = 0.f, bandW = 1.f;
-    bool edited() const { return cutStart >= 0.0 || cutLen >= 0.0 || bandC > 0.f; }
+    // SLICE EDIT stems: how much of each stem plays in this slice (VOCALS, DRUMS, BASS, MUSIC; 0..2). -1 = not set: the
+    // slice plays from its rank's own source. When set, mixBuf holds that mix around the slice (from mixOff, source samples)
+    float stemMix[4] { -1.f, -1.f, -1.f, -1.f };
+    std::shared_ptr<const juce::AudioBuffer<float>> mixBuf;
+    double mixOff = 0.0;
+    bool mixed() const { return stemMix[0] >= 0.f; }
+    bool edited() const { return cutStart >= 0.0 || cutLen >= 0.0 || bandC > 0.f || mixed(); }
     RowBand ownBand() const { if (bandC <= 0.f) return { -1.f, -1.f }; const float k = std::pow (2.f, juce::jmax (0.05f, bandW)); return { juce::jmax (10.f, bandC / k), juce::jmin (20000.f, bandC * k) }; }
 };
 
@@ -117,6 +123,28 @@ struct KitData
         return s == kitBassSrc ? src->kitBass : s == kitOtherSrc ? src->kitOther : s == kitOwnBassSrc ? ownBass : src->stems[(size_t) s];
     }
     juce::AudioBuffer<float> ownBass;           // bass + other, only when the splitter put the bass in "other"
+    // SLICE EDIT stems: the 4 parts a slice can mix (VOCALS, DRUMS, BASS = the full-range bass, MUSIC = the rest without it)
+    static constexpr int numMixStems = 4;
+    bool canMix() const { return fromStems && src != nullptr && src->hasStems && src->stems[0].getNumSamples() == src->length(); }
+    const juce::AudioBuffer<float>& mixStem (int k) const
+    {
+        if (k == 2 && src->hasKitStems()) return src->kitBass;
+        if (k == 3 && src->hasKitStems()) return src->kitOther;
+        return src->stems[(size_t) juce::jlimit (0, 3, k)];
+    }
+    // the stem levels that sound like the rank's own source (where the knobs start)
+    void defaultMix (int row, float g[numMixStems]) const
+    {
+        const int s = stemOf[juce::jlimit (0, numRows - 1, row)];
+        for (int k = 0; k < numMixStems; ++k) g[k] = 0.f;
+        if (! fromStems || s < 0) { for (int k = 0; k < numMixStems; ++k) g[k] = 1.f; return; }
+        if (s == kitBassSrc) g[2] = 1.f;
+        else if (s == kitOtherSrc) g[3] = 1.f;
+        else if (s == kitOwnBassSrc) g[2] = g[3] = 1.f;
+        else g[juce::jlimit (0, 3, s)] = 1.f;
+    }
+    // (re)build h.mixBuf from h.stemMix: the slice plus 0.05 s before it and up to 20 s after it (held notes play on)
+    void buildMix (Hit& h) const;
 };
 
 // Slow: run on a background thread. grid = the deck's beat grid for s.
@@ -176,7 +204,7 @@ struct Biquad
 // One row's playback: two voices (a new hit crossfades the old one out), shaper, EQ
 struct RowEngine
 {
-    struct Voice { bool active = false; double pos = 0.0, end = 0.0, speed = 1.0, adv = 1.0, gPhase = 0.0, gStart[2] { 0.0, 0.0 }; bool gran = false; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; int dir = 1; };
+    struct Voice { int hit = -1; bool active = false; double pos = 0.0, end = 0.0, speed = 1.0, adv = 1.0, gPhase = 0.0, gStart[2] { 0.0, 0.0 }; bool gran = false; float fade = 1.f, fadeStep = 0.f, vg = 1.f, relStep = 0.f; double t = 0.0, gate = -1.0; int dir = 1; };
     Voice v[2];
     int next = 0;
     // TEMPO FIT: how much faster than the track the slices play in time (master BPM / track BPM under SYNC; 1 = as cut).
@@ -213,7 +241,7 @@ struct RowEngine
     void stop (double outRate, int fxSamples);
     float eqKey[3] { 1e9f, 1e9f, 1e9f };
     float level = 0.f;
-    void trigger (const Hit& h, double speed, double adv, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false, double forceLen = 0.0);
+    void trigger (const Hit& h, int hitIx, double speed, double adv, float velGain, float sus, double samplesPerStep, double srcLen, double outRate, bool reversed = false, double forceLen = 0.0);
     // adds this row into L/R (n samples); gain includes row volume, mute/solo and the deck gain.
     // trigHit: hit index | velocity << 8
     void render (const KitData& kit, int row, const RowSettings& rs, float* L, float* R, int n, double outRate, double samplesPerStep,

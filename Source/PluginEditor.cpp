@@ -3016,7 +3016,7 @@ void KitPage::showDuckShape (int r)
 SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juce::Colour c, std::function<void()> hr)
     : proc (p), deck (d), row (r), hit (h), col (c), hear (std::move (hr))
 {
-    setSize (860, 330);
+    setSize (860, 392);
     // HEAR plays the slice shown now (the editor can move to other slices)
     hear = [this] { proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit); };
     for (auto* b : { &b10L, &b1L, &b1R, &b10R, &snapBtn, &hearBtn, &resetBtn, &bandOffBtn, &setStartBtn, &setEndBtn }) addAndMakeVisible (b);
@@ -3119,6 +3119,22 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     lenK.textFromValueFunction = [] (double v) { return v < 1000.0 ? juce::String (juce::roundToInt (v)) + " ms" : juce::String (v / 1000.0, 2) + " s"; };
     lenK.valueFromTextFunction = [] (const juce::String& t) { const auto u = t.toUpperCase(); double v = u.retainCharacters ("0123456789.").getDoubleValue(); if (u.contains ("S") && ! u.contains ("MS")) v *= 1000.0; return v; };
     lenK.onValueChange = [this, sr] { if (syncing) return; if (auto* x = hitNow()) apply (x->start, lenK.getValue() * 0.001 * sr(), false); };
+    static const char* stemNames[4] { "VOCALS", "DRUMS", "BASS", "MUSIC" };
+    static const char* stemTips[4] { "VOCALS stem in this slice", "DRUMS stem in this slice",
+                                     "BASS stem in this slice (the full-range bass: sub, body, growl and pluck)", "MUSIC stem in this slice (everything that is not vocals, drums or bass)" };
+    for (int i = 0; i < 4; ++i)
+    {
+        auto& kn = stemK[i];
+        setup (kn, stemNames[i], juce::String (stemTips[i]) + ". 0% = none, 100% = as in the track, up to 200%. The band (CENTRE / RADIUS) filters the mix. Double-click: back to where it started");
+        kn.setRange (0.0, 2.0);
+        kn.setSkewFactorFromMidPoint (0.6);
+        kn.textFromValueFunction = [] (double v) { return v < 0.005 ? juce::String ("OFF") : juce::String (juce::roundToInt (v * 100.0)) + "%"; };
+        kn.valueFromTextFunction = [] (const juce::String& t) { const auto u = t.toUpperCase(); return u.contains ("OFF") ? 0.0 : u.retainCharacters ("0123456789.").getDoubleValue() / 100.0; };
+        kn.onValueChange = [this] { if (! syncing) applyStems(); };
+    }
+    addAndMakeVisible (stemsOffBtn);
+    stemsOffBtn.setTooltip ("The slice plays from its rank's own stem again (no stem mix of its own)");
+    stemsOffBtn.onClick = [this] { proc.setSliceStems (deck, row, hit, nullptr); syncKnobs(); filtKeyHp = -9.f; refilterDue = juce::Time::getMillisecondCounter() + 60; if (hear) hear(); repaint(); };
     syncKnobs();
     centre();
     refilter();
@@ -3172,7 +3188,32 @@ void SliceStartPanel::syncKnobs()
         radiusK.setValue (juce::jlimit (0.1, 6.0, 0.5 * std::log2 (hi / lo)), juce::dontSendNotification);
     }
     bandOffBtn.setEnabled (x->bandC > 0.f);
+    {
+        float g[4];
+        if (x->mixed()) for (int i = 0; i < 4; ++i) g[i] = x->stemMix[i];
+        else k->defaultMix (row, g);
+        float d[4]; k->defaultMix (row, d);
+        const bool can = k->canMix();
+        for (int i = 0; i < 4; ++i)
+        {
+            stemK[i].setValue (g[i], juce::dontSendNotification);
+            stemK[i].setDoubleClickReturnValue (true, d[i]);
+            stemK[i].setEnabled (can);
+        }
+        stemsOffBtn.setEnabled (x->mixed());
+    }
     syncing = false;
+}
+
+void SliceStartPanel::applyStems()
+{
+    float g[4];
+    for (int i = 0; i < 4; ++i) g[i] = (float) stemK[i].getValue();
+    if (! proc.setSliceStems (deck, row, hit, g)) return;
+    stemsOffBtn.setEnabled (true);
+    filtKeyHp = -9.f;   // the view shows the new mix
+    refilterDue = juce::Time::getMillisecondCounter() + 120;
+    repaint();
 }
 
 void SliceStartPanel::centre()
@@ -3231,13 +3272,20 @@ void SliceStartPanel::refilter()
     filt.assign ((size_t) n, 0.f);
     const float* l = buf.getReadPointer (0);
     const float* r = buf.getReadPointer (juce::jmin (1, nc - 1));
+    // a slice with its own stem mix: the view shows that mix around the slice
+    const float* ml = nullptr; const float* mr = nullptr; int m0 = 0, m1 = 0;
+    if (auto* x = hitNow(); x != nullptr && x->mixBuf != nullptr && x->mixBuf->getNumSamples() > 0)
+    {
+        ml = x->mixBuf->getReadPointer (0); mr = x->mixBuf->getReadPointer (juce::jmin (1, x->mixBuf->getNumChannels() - 1));
+        m0 = (int) x->mixOff; m1 = juce::jmin (n, m0 + x->mixBuf->getNumSamples());
+    }
     bd::Biquad hp[2], lp[2];
     const double fs = k->src->sampleRate;
     for (auto& f : hp) f.set (4, fs, juce::jmax (10.0, (double) b.hp), 0.707, 0.0);
     for (auto& f : lp) f.set (3, fs, juce::jmin (fs * 0.45, (double) (b.lp > 0.f ? b.lp : 20000.f)), 0.707, 0.0);
     for (int i = 0; i < n; ++i)
     {
-        float x = 0.5f * (l[i] + r[i]);
+        float x = ml != nullptr && i >= m0 && i < m1 ? 0.5f * (ml[i - m0] + mr[i - m0]) : 0.5f * (l[i] + r[i]);
         if (b.hp > 0.f) for (auto& f : hp) x = f.process (x, 0);
         if (b.lp > 0.f) for (auto& f : lp) x = f.process (x, 0);
         filt[(size_t) i] = x;
@@ -3346,6 +3394,13 @@ void SliceStartPanel::resized()
     auto knobs = r.removeFromBottom (64);
     const int kw = knobs.getWidth() / 4;
     for (auto* k : { &zoomK, &centreK, &radiusK, &lenK }) k->setBounds (knobs.removeFromLeft (kw).withSizeKeepingCentre (52, 52).translated (-40, 0));
+    // STEMS row (above the wheels): the name at the left, 4 smaller knobs, RANK SOURCE at the right
+    r.removeFromBottom (2);
+    auto st = r.removeFromBottom (54);
+    stemsOffBtn.setBounds (st.removeFromRight (110).withSizeKeepingCentre (106, 22));
+    st.removeFromLeft (64);
+    const int sw = st.getWidth() / 4;
+    for (auto& k : stemK) k.setBounds (st.removeFromLeft (sw).withSizeKeepingCentre (44, 44).translated (-sw / 2 + 30, 0));
 }
 
 void SliceStartPanel::paint (juce::Graphics& g)
@@ -3471,7 +3526,16 @@ void SliceStartPanel::paint (juce::Graphics& g)
                 v.reduced (4.f, 2.f), juce::Justification::bottomLeft);
     // the wheels' names and values
     g.setFont (ck::mono (9.f));
-    for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK })
+    {
+        // the STEMS row's name (and why it is off)
+        auto k0 = stemK[0].getBounds().toFloat();
+        g.setColour (ck::stencil); g.setFont (ck::mono (9.f));
+        g.drawText ("STEMS", juce::Rectangle<float> (12.f, k0.getY() + 8.f, 60.f, 14.f), juce::Justification::left);
+        g.setFont (ck::mono (7.5f));
+        g.drawText (k->canMix() ? (x->mixed() ? "OWN MIX" : "AS RANK") : "NO STEMS", juce::Rectangle<float> (12.f, k0.getY() + 22.f, 60.f, 12.f), juce::Justification::left);
+        g.setFont (ck::mono (9.f));
+    }
+    for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK, &stemK[0], &stemK[1], &stemK[2], &stemK[3] })
     {
         auto lr = labelOf (*kn);
         g.setColour (ck::stencil); g.drawText (kn->popupName, lr.removeFromTop (14.f), juce::Justification::left);
@@ -3481,14 +3545,15 @@ void SliceStartPanel::paint (juce::Graphics& g)
 
 juce::Rectangle<float> SliceStartPanel::labelOf (const Knob& kn) const
 {
-    return { (float) kn.getRight() + 6.f, (float) kn.getY() + 8.f, 120.f, 36.f };
+    const bool small = kn.getWidth() < 50;
+    return { (float) kn.getRight() + 6.f, (float) kn.getY() + (small ? 4.f : 8.f), small ? 90.f : 120.f, 36.f };
 }
 
 void SliceStartPanel::mouseDown (const juce::MouseEvent& e)
 {
     // a click on a wheel's name or value: type a value (as a click on the wheel does)
-    for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK })
-        if (labelOf (*kn).contains (e.position)) { kn->startTyping(); return; }
+    for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK, &stemK[0], &stemK[1], &stemK[2], &stemK[3] })
+        if (kn->isEnabled() && labelOf (*kn).contains (e.position)) { kn->startTyping(); return; }
     auto k = proc.getKit (deck).getKitForGui();
     auto* x = hitNow();
     if (k == nullptr || x == nullptr) return;
@@ -4525,17 +4590,23 @@ void KitPage::paint (juce::Graphics& g)
             const float vel = v != 0 ? (float) kit.velAt (ep, r, st) / 127.f : 1.f;
             const bool beat = st % 4 == 0;
             const juce::Colour sc = (has ? rc : ck::stencil).withAlpha (on && audible ? 1.f : 0.45f);
+            // velocity shows in the colour: a quiet note is dim and grey-ish, a loud one bright and full colour
+            auto velCol = [vel] (juce::Colour c)
+            {
+                return c.withSaturation (c.getSaturation() * (0.15f + 0.85f * std::pow (vel, 0.8f)))
+                        .withMultipliedBrightness (0.28f + 0.87f * vel);
+            };
             if (tiny)
             {
                 const bool evenBeat = ((st / 4) & 1) == 0;
-                g.setColour (v != 0 ? sc.withMultipliedBrightness (0.45f + 0.55f * vel) : (evenBeat ? ck::slateShade : ck::inkC).withAlpha (beat ? 0.95f : 0.7f));
+                g.setColour (v != 0 ? velCol (sc) : (evenBeat ? ck::slateShade : ck::inkC).withAlpha (beat ? 0.95f : 0.7f));
                 g.fillRect (v != 0 ? cell.expanded (0.5f, 0.f) : cell);
             }
             else if (skin.skin == cockpit)
-                drawCockpitStep (g, cell, v != 0, v != 0 ? sc.withMultipliedBrightness (0.35f + 0.65f * vel) : sc, beat, false);
+                drawCockpitStep (g, cell, v != 0, v != 0 ? velCol (sc) : sc, beat, false);
             else
             {
-                g.setColour (v != 0 ? rc.withMultipliedBrightness (0.35f + 0.65f * vel) : juce::Colour (beat ? 0xff3a3f4a : 0xff2a2e36));
+                g.setColour (v != 0 ? velCol (rc) : juce::Colour (beat ? 0xff3a3f4a : 0xff2a2e36));
                 g.fillRoundedRectangle (cell, 2.f);
             }
             if (v != 0)
