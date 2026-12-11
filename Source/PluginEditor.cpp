@@ -1983,12 +1983,23 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     toggle (audBtn, ck::phos);
     audBtn.setToggleState (true, juce::dontSendNotification);
     audBtn.setTooltip ("AUDITION: hear a hit when you place it or change it (while the kit is stopped)");
+    addAndMakeVisible (trackAudBtn);
+    toggle (trackAudBtn, ck::orange);
+    trackAudBtn.setTooltip ("AUDITION TRACK: on = when you move a TONE / FX / pitch knob, the track plays so you hear the change. Off = it stops at once");
+    trackAudBtn.onClick = [this]
+    {
+        auto& dk = proc.getDeck (deck);
+        const bool playing = dk.uiPlaying.load() || dk.uiPending.load();
+        if (trackAudBtn.getToggleState()) audWasPlaying = playing;
+        else if (playing && ! audWasPlaying) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, deck);   // cut it off
+    };
+    audHook.f = [this] { auditionPoke(); };
     for (auto* b : { &velBtn, &hitBtn, &pitchBtn }) { toggle (*b, ck::sky); b->setRadioGroupId (200 + deck); b->onClick = [this] { repaint(); }; }
     pitchBtn.setTooltip ("PITCH: drag a lit step up / down (or scroll on it) to change its pitch in semitones; its length stays. The number on each step is its pitch. "
-                         "With a SELECT box, the whole box moves. In any mode: Alt-scroll or the up / down arrow keys (Shift = an octave). Cmd-drag: choose its hit.");
-    hitBtn.setToggleState (true, juce::dontSendNotification);
-    velBtn.setTooltip ("Drag a lit step up / down to set its velocity (Cmd-drag: choose its hit)");
-    hitBtn.setTooltip ("Drag a lit step up / down (or scroll on it) to choose which hit of the row it plays (Cmd-drag: velocity). "
+                         "With a SELECT box, the whole box moves. In any mode: Alt-scroll or the up / down arrow keys (Shift = an octave). Cmd + drag sideways: choose its slice.");
+    velBtn.setToggleState (true, juce::dontSendNotification);   // up / down = VOLUME by default
+    velBtn.setTooltip ("VEL (default): drag a lit step up / down to set its volume (velocity). Drag sideways: move it. Cmd + drag sideways: another slice");
+    hitBtn.setTooltip ("Drag a lit step up / down (or scroll on it) to choose which hit of the row it plays (Cmd + drag sideways does it in any mode). "
                        "With a SELECT box, scroll or the row's < > arrows change every lit step in the box.");
     toggle (selBtn, ck::orange);
     selBtn.setTooltip ("SELECT: drag a box over the steps (or shift-drag at any time). Then COPY / PASTE / DUP, or Delete to clear.");
@@ -2275,7 +2286,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         addAndMakeVisible (dc);
         dc->setTooltip ("Dice: roll a new " + juce::String (bd::rowNames[r]).toLowerCase() + " part");
         dc->onClick = [this, r] { proc.backup ("before dice row", true); proc.getKit (deck).randomizeRow (r, totalSteps(), rnd); repaint(); };
-        auto* cl = clrB.add (new juce::TextButton (juce::CharPointer_UTF8 ("\xc3\x97")));
+        auto* cl = clrB.add (new juce::TextButton ("CLEAR"));
         addAndMakeVisible (cl);
         cl->setTooltip ("Clear the " + juce::String (bd::rowNames[r]).toLowerCase() + " row (this pattern)");
         cl->onClick = [this, r] { proc.backup ("before clear row", true); proc.getKit (deck).clearRow (r); repaint(); };
@@ -2330,6 +2341,10 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         b->setTooltip (b == &inspPrev ? "The rank's slice before this one" : "The rank's next slice");
         b->onClick = [this, b] { setSel (insp, proc.getKit (deck).rs[insp].sel.load() + (b == &inspPrev ? -1 : 1), true); };
     }
+    // AUDITION TRACK listens to every rank knob (TONE, FX) and the note pitch knob
+    for (auto* kn : knobs) kn->addMouseListener (&audHook, false);
+    for (auto* kn : fxKnobs) kn->addMouseListener (&audHook, false);
+    noteK.addMouseListener (&audHook, false);
     toneBtn.onClick = [this] { setBank (false); };
     fxBtn.onClick = [this] { setBank (true); };
     setView ((bool) proc.apvts.state.getProperty ("kitPads" + juce::String (d), false));
@@ -2443,10 +2458,12 @@ void KitPage::resized()
         for (int r = 0; r < bd::numRows; ++r)
             for (auto* b : { diceB[r], clrB[r], swB[r], revB[r] })
             {
+                // dice, CLEAR (wider: clears this row of the pattern), swing, reverse
                 const int k = b == diceB[r] ? 0 : b == clrB[r] ? 1 : b == swB[r] ? 2 : 3;
-                b->setBounds (r == insp ? juce::Rectangle<int> (x + k * 30, by, 28, bh) : juce::Rectangle<int>());
+                const int bx = x + (k == 0 ? 0 : k == 1 ? 30 : 30 + 56 + (k - 2) * 30), bw = k == 1 ? 54 : 28;
+                b->setBounds (r == insp ? juce::Rectangle<int> (bx, by, bw, bh) : juce::Rectangle<int>());
             }
-        x += 4 * 30 + 10;
+        x += 3 * 30 + 56 + 10;
         put (toneBtn, 52); put (fxBtn, 40); x += 8;
         {
             const int kh = st.getHeight() - 6;
@@ -2454,7 +2471,8 @@ void KitPage::resized()
             noteArea = juce::Rectangle<int> (x, st.getY(), padView ? 0 : 150, st.getHeight());
             if (! padView) x += 150 + 6;
         }
-        auto right = st.removeFromRight (186).withY (by).withHeight (bh);
+        auto right = st.removeFromRight (186 + 120).withY (by).withHeight (bh);
+        trackAudBtn.setBounds (right.removeFromLeft (118).reduced (1, 0));
         bandsBtn.setBounds (right.removeFromLeft (62).reduced (1, 0));
         swingBox.setBounds (right.reduced (1, 0));
         inspKnobs = juce::Rectangle<int> (x, st.getY(), juce::jmax (9, juce::jmin (9 * 78, st.getRight() - 8 - x)), st.getHeight());
@@ -2991,6 +3009,13 @@ void KitPage::duckMenu (int r)
                      });
 }
 
+void KitPage::auditionPoke()
+{
+    if (! trackAudBtn.getToggleState()) return;
+    auto& dk = proc.getDeck (deck);
+    if (! dk.uiPlaying.load() && ! dk.uiPending.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, deck);
+}
+
 void KitPage::showDuckShape (int r)
 {
     auto& q = proc.getKit (deck).rs[r];
@@ -3133,6 +3158,13 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
         kn.onValueChange = [this] { if (! syncing) applyStems(); };
     }
     addAndMakeVisible (stemsOffBtn);
+    addAndMakeVisible (takesBtn);
+    takesBtn.setTooltip ("TAKE LANES: build this slice from takes of the track, stem by stem (needs stems)");
+    takesBtn.onClick = [this]
+    {
+        auto panel = std::make_unique<TakeLanesPanel> (proc, deck, row, hit, col);
+        juce::CallOutBox::launchAsynchronously (std::move (panel), takesBtn.getScreenBounds(), nullptr);
+    };
     stemsOffBtn.setTooltip ("The slice plays from its rank's own stem again (no stem mix of its own)");
     stemsOffBtn.onClick = [this] { proc.setSliceStems (deck, row, hit, nullptr); syncKnobs(); filtKeyHp = -9.f; refilterDue = juce::Time::getMillisecondCounter() + 60; if (hear) hear(); repaint(); };
     syncKnobs();
@@ -3201,6 +3233,8 @@ void SliceStartPanel::syncKnobs()
             stemK[i].setEnabled (can);
         }
         stemsOffBtn.setEnabled (x->mixed());
+        takesBtn.setEnabled (can);
+        takesBtn.setButtonText (x->takes.on() ? "TAKES (" + juce::String ((int) x->takes.starts.size()) + ")" : juce::String ("TAKE LANES"));
     }
     syncing = false;
 }
@@ -3345,6 +3379,405 @@ void SliceStartPanel::stepRank (int dir)
     }
 }
 
+//==============================================================================
+// TAKE LANES
+static juce::Colour takeCol (int t)
+{
+    static const juce::uint32 c[] { 0xff4fc3f7, 0xffffb74d, 0xffba68c8, 0xff81c784, 0xfff06292, 0xffffee58 };
+    return juce::Colour (c[juce::jlimit (0, 5, t)]);
+}
+static const char* laneNames[bd::Takes::numLanes] { "VOCALS", "DRUMS", "BASS", "MUSIC" };
+
+TakeLanesPanel::TakeLanesPanel (MeltdeckProcessor& p, int d, int r, int h, juce::Colour c)
+    : proc (p), deck (d), row (r), hit (h), col (c)
+{
+    setSize (900, 520);
+    auto k = proc.getKit (deck).getKitForGui();
+    can = k != nullptr && k->canMix();
+    for (auto* b : { &addBtn, &cellsBtn, &hearBtn, &offBtn }) { addAndMakeVisible (b); b->setEnabled (can); }
+    hearBtn.setEnabled (true);
+    addBtn.setTooltip ("Add a take right after the last one (or click an empty place in the strip above)");
+    cellsBtn.setTooltip ("How many cells each lane has: 4, 8, 16 or 32 (the picks are kept)");
+    hearBtn.setTooltip ("Play the slice (the comp)");
+    offBtn.setTooltip ("Takes off: the slice is its first take again");
+    addBtn.onClick = [this] { addTakeAt (-1.0); };
+    cellsBtn.onClick = [this] { const int n = cur().cells; setCells (n >= 32 ? 4 : n * 2); };
+    hearBtn.onClick = [this] { proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit); };
+    offBtn.onClick = [this] { proc.setSliceTakes (deck, row, hit, nullptr); rebuild(); repaint(); };
+    rebuild();
+    startTimerHz (30);
+}
+
+TakeLanesPanel::~TakeLanesPanel() { stopTimer(); }
+
+const bd::Hit* TakeLanesPanel::hitNow() const
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    if (k == nullptr || hit >= (int) k->rows[row].size()) return nullptr;
+    return &k->rows[row][(size_t) hit];
+}
+
+bd::Takes TakeLanesPanel::cur() const
+{
+    auto* x = hitNow();
+    if (x == nullptr) return {};
+    if (x->takes.on()) return x->takes;
+    bd::Takes t;
+    t.len = x->len;
+    t.starts = { x->start };
+    t.setCells (16);
+    return t;
+}
+
+void TakeLanesPanel::commit (const bd::Takes& t)
+{
+    if (proc.setSliceTakes (deck, row, hit, &t)) rebuild();
+    repaint();
+}
+
+bool TakeLanesPanel::addTakeAt (double start)
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    auto t = cur();
+    if (! can || k == nullptr || ! t.on() || (int) t.starts.size() >= bd::Takes::maxTakes) return false;
+    const double total = (double) k->src->length();
+    if (start < 0.0) start = *std::max_element (t.starts.begin(), t.starts.end()) + t.len;
+    start = juce::jlimit (0.0, juce::jmax (0.0, total - t.len), start);
+    t.starts.push_back (start);
+    commit (t);
+    return true;
+}
+
+void TakeLanesPanel::pick (int take, int lane, int cell, bool allLanes, bool mute)
+{
+    auto t = cur();
+    if (! can || take < 0 || take >= (int) t.starts.size() || cell < 0 || cell >= t.cells) return;
+    for (int k = 0; k < bd::Takes::numLanes; ++k)
+        if (allLanes || k == lane) t.pick[k][(size_t) cell] = (int8_t) (mute ? -1 : take);
+    commit (t);
+}
+
+void TakeLanesPanel::setCells (int n)
+{
+    auto t = cur();
+    if (! can) return;
+    t.setCells (n);
+    commit (t);
+}
+
+float TakeLanesPanel::laneH() const
+{
+    const int nt = juce::jmax (1, numTakes());
+    return juce::jlimit (8.f, 22.f, (lanesArea().getHeight() - (nt - 1) * 6.f) / (float) (nt * bd::Takes::numLanes));
+}
+
+juce::Rectangle<float> TakeLanesPanel::laneRect (int take, int lane) const
+{
+    const auto a = lanesArea();
+    const float lh = laneH();
+    return { a.getX(), a.getY() + take * (lh * bd::Takes::numLanes + 6.f) + lane * lh, a.getWidth(), lh - 1.f };
+}
+
+int TakeLanesPanel::cellAt (float x) const
+{
+    const auto a = lanesArea();
+    const int n = cur().cells;
+    return juce::jlimit (0, n - 1, (int) ((x - a.getX()) / a.getWidth() * n));
+}
+
+double TakeLanesPanel::ovFrom() const
+{
+    auto t = cur();
+    if (! t.on()) return 0.0;
+    const double lo = *std::min_element (t.starts.begin(), t.starts.end()), hi = *std::max_element (t.starts.begin(), t.starts.end()) + t.len;
+    const double span = juce::jmax (hi - lo + 2.0 * t.len, 8.0 * t.len);
+    return juce::jmax (0.0, 0.5 * (lo + hi) - 0.5 * span);
+}
+
+double TakeLanesPanel::ovLen() const
+{
+    auto t = cur();
+    if (! t.on()) return 1.0;
+    const double lo = *std::min_element (t.starts.begin(), t.starts.end()), hi = *std::max_element (t.starts.begin(), t.starts.end()) + t.len;
+    return juce::jmax (hi - lo + 2.0 * t.len, 8.0 * t.len);
+}
+
+void TakeLanesPanel::rebuild()
+{
+    auto k = proc.getKit (deck).getKitForGui();
+    auto* x = hitNow();
+    for (auto& a : pk) for (auto& b : a) b.clear();
+    compPk.clear();
+    if (k == nullptr || x == nullptr) return;
+    const auto t = cur();
+    const int cols = juce::jmax (64, (int) lanesArea().getWidth());
+    auto peaks = [cols] (const float* l, const float* r, juce::int64 from, double len, juce::int64 n, std::vector<float>& out)
+    {
+        out.assign ((size_t) cols, 0.f);
+        for (int c = 0; c < cols; ++c)
+        {
+            const juce::int64 i0 = from + (juce::int64) (c * len / cols), i1 = juce::jmax (i0 + 1, from + (juce::int64) ((c + 1) * len / cols));
+            const juce::int64 step = juce::jmax ((juce::int64) 1, (i1 - i0) / 48);
+            float m = 0.f;
+            for (auto i = i0; i < i1; i += step) if (i >= 0 && i < n) m = juce::jmax (m, std::abs (0.5f * (l[i] + r[i])));
+            out[(size_t) c] = m;
+        }
+    };
+    if (can)
+        for (int ti = 0; ti < (int) t.starts.size(); ++ti)
+            for (int ln = 0; ln < bd::Takes::numLanes; ++ln)
+            {
+                const auto& st = k->mixStem (ln);
+                if (st.getNumSamples() == 0) continue;
+                peaks (st.getReadPointer (0), st.getReadPointer (juce::jmin (1, st.getNumChannels() - 1)), (juce::int64) t.starts[(size_t) ti], t.len, st.getNumSamples(), pk[ti][ln]);
+            }
+    if (x->mixBuf != nullptr && x->mixBuf->getNumSamples() > 0)
+    {
+        const auto& mb = *x->mixBuf;
+        peaks (mb.getReadPointer (0), mb.getReadPointer (juce::jmin (1, mb.getNumChannels() - 1)), (juce::int64) (x->start - x->mixOff), x->len, mb.getNumSamples(), compPk);
+    }
+    else
+    {
+        const auto& b = k->bufferFor (row);
+        peaks (b.getReadPointer (0), b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1)), (juce::int64) x->start, x->len, b.getNumSamples(), compPk);
+    }
+    // the overview: the full mix around the takes
+    const double f0 = ovFrom(), fl = ovLen();
+    if (f0 != ovKeyFrom || fl != ovKeyLen)
+    {
+        ovKeyFrom = f0; ovKeyLen = fl;
+        const auto& b = k->src->buffer;
+        const int oc = juce::jmax (64, (int) overview().getWidth());
+        ovLo.assign ((size_t) oc, 0.f); ovHi.assign ((size_t) oc, 0.f);
+        const float* l = b.getReadPointer (0); const float* r = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
+        const juce::int64 n = b.getNumSamples();
+        for (int c = 0; c < oc; ++c)
+        {
+            const juce::int64 i0 = (juce::int64) (f0 + c * fl / oc), i1 = juce::jmax (i0 + 1, (juce::int64) (f0 + (c + 1) * fl / oc));
+            const juce::int64 step = juce::jmax ((juce::int64) 1, (i1 - i0) / 64);
+            float lo = 0.f, hi = 0.f;
+            for (auto i = i0; i < i1; i += step) if (i >= 0 && i < n) { const float v = 0.5f * (l[i] + r[i]); lo = juce::jmin (lo, v); hi = juce::jmax (hi, v); }
+            ovLo[(size_t) c] = lo; ovHi[(size_t) c] = hi;
+        }
+    }
+    cellsBtn.setButtonText ("CELLS " + juce::String (t.cells));
+    offBtn.setEnabled (can && x->takes.on());
+    addBtn.setEnabled (can && (int) t.starts.size() < bd::Takes::maxTakes);
+}
+
+void TakeLanesPanel::timerCallback()
+{
+    auto& kt = proc.getKit (deck);
+    double p = -1.0;
+    if (auto* x = hitNow(); x != nullptr && kt.uiRowHit[row].load() == hit)
+    {
+        const double q = kt.uiRowPos[row].load();
+        if (q >= x->start && q <= x->start + x->len) p = (q - x->start) / juce::jmax (1.0, x->len);
+    }
+    if (p != shownPlay) { shownPlay = p; repaint(); }
+}
+
+void TakeLanesPanel::resized()
+{
+    auto r = getLocalBounds().reduced (10).removeFromBottom (26);
+    addBtn.setBounds (r.removeFromLeft (90).reduced (2, 0));
+    cellsBtn.setBounds (r.removeFromLeft (100).reduced (2, 0));
+    hearBtn.setBounds (r.removeFromLeft (70).reduced (2, 0));
+    offBtn.setBounds (r.removeFromRight (110).reduced (2, 0));
+    rebuild();
+}
+
+void TakeLanesPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (ck::slateLo);
+    auto k = proc.getKit (deck).getKitForGui();
+    auto* x = hitNow();
+    g.setFont (ck::mono (11.f));
+    g.setColour (ck::paper);
+    if (k == nullptr || x == nullptr) { g.drawText ("No slice", getLocalBounds(), juce::Justification::centred); return; }
+    const auto t = cur();
+    const double sr = k->src->sampleRate;
+    g.drawText ("TAKE LANES   " + juce::String (bd::rowNames[row]) + " / " + x->name + "   " + juce::String (numTakes()) + (numTakes() == 1 ? " take" : " takes")
+                    + ", " + juce::String (t.len / sr * 1000.0, 0) + " ms each",
+                juce::Rectangle<float> (10.f, 6.f, (float) getWidth() - 20.f, 18.f), juce::Justification::left);
+    if (! can)
+    {
+        g.setColour (ck::orange);
+        g.drawText ("Take lanes need stems: split this track into stems first (STEMS on the deck).", getLocalBounds().toFloat().reduced (20.f), juce::Justification::centred);
+        return;
+    }
+    // overview: the track around the takes, each take a coloured box (drag to move, click empty space to add one)
+    {
+        auto o = overview();
+        g.setColour (ck::inkC); g.fillRoundedRectangle (o, 3.f);
+        const int oc = (int) ovLo.size();
+        g.setColour (ck::stencil.withAlpha (0.55f));
+        for (int c = 0; c < oc; ++c)
+        {
+            const float xx = o.getX() + (float) c / oc * o.getWidth(), mid = o.getCentreY(), hh = o.getHeight() * 0.48f;
+            g.drawVerticalLine ((int) xx, mid - ovHi[(size_t) c] * hh * 1.4f, mid - ovLo[(size_t) c] * hh * 1.4f + 1.f);
+        }
+        const double f0 = ovFrom(), fl = ovLen();
+        for (int ti = 0; ti < (int) t.starts.size(); ++ti)
+        {
+            const float x0 = o.getX() + (float) ((t.starts[(size_t) ti] - f0) / fl) * o.getWidth(), w = (float) (t.len / fl) * o.getWidth();
+            juce::Rectangle<float> b (x0, o.getY() + 1.f, juce::jmax (3.f, w), o.getHeight() - 2.f);
+            g.setColour (takeCol (ti).withAlpha (0.28f)); g.fillRect (b);
+            g.setColour (takeCol (ti)); g.drawRect (b, 1.5f);
+            g.setFont (ck::mono (9.f)); g.drawText ("T" + juce::String (ti + 1), b.reduced (3.f, 1.f), juce::Justification::topLeft);
+        }
+    }
+    // COMP: what the slice plays, with each lane's take colours under it
+    {
+        auto cr = compRow();
+        g.setColour (ck::stencil); g.setFont (ck::mono (9.f));
+        g.drawText ("COMP", juce::Rectangle<float> (10.f, cr.getY(), lbl - 14.f, 14.f), juce::Justification::left);
+        g.setFont (ck::mono (7.5f));
+        g.drawText ("(the slice)", juce::Rectangle<float> (10.f, cr.getY() + 14.f, lbl - 14.f, 12.f), juce::Justification::left);
+        g.setColour (ck::inkC); g.fillRoundedRectangle (cr, 3.f);
+        auto wv = cr.withTrimmedBottom (10.f);
+        const int nc = (int) compPk.size();
+        g.setColour (col);
+        for (int c = 0; c < nc; ++c)
+        {
+            const float xx = wv.getX() + (float) c / nc * wv.getWidth(), hh = juce::jmin (1.f, compPk[(size_t) c] * 1.6f) * wv.getHeight() * 0.5f;
+            g.drawVerticalLine ((int) xx, wv.getCentreY() - hh, wv.getCentreY() + hh + 1.f);
+        }
+        const float cw = cr.getWidth() / t.cells;
+        for (int ln = 0; ln < bd::Takes::numLanes; ++ln)
+            for (int c = 0; c < t.cells; ++c)
+            {
+                const int pt = t.pick[ln][(size_t) c];
+                if (pt < 0) continue;
+                g.setColour (takeCol (pt).withAlpha (x->stemMix[ln] > 0.001f ? 0.95f : 0.25f));
+                g.fillRect (cr.getX() + c * cw, cr.getBottom() - 10.f + ln * 2.5f, cw - 1.f, 2.f);
+            }
+        if (shownPlay >= 0.0)
+        {
+            g.setColour (ck::paper);
+            const float px = cr.getX() + (float) shownPlay * cr.getWidth();
+            g.drawLine (px, cr.getY(), px, lanesArea().getBottom(), 1.f);
+        }
+    }
+    // the lanes: per take, its 4 stems; lit cells = that take plays there
+    const float cw = lanesArea().getWidth() / t.cells;
+    for (int ti = 0; ti < (int) t.starts.size(); ++ti)
+    {
+        const auto tc = takeCol (ti);
+        auto first = laneRect (ti, 0);
+        juce::Rectangle<float> chip (10.f, first.getY(), 30.f, juce::jmin (18.f, laneH() * 2.f - 2.f));
+        g.setColour (tc); g.fillRoundedRectangle (chip, 3.f);
+        g.setColour (juce::Colours::black); g.setFont (ck::mono (10.f));
+        g.drawText ("T" + juce::String (ti + 1), chip, juce::Justification::centred);
+        if (ti > 0) { g.setColour (ck::stencil); g.drawText (juce::CharPointer_UTF8 ("\xc3\x97"), chip.translated (32.f, 0.f).withWidth (14.f), juce::Justification::centred); }
+        for (int ln = 0; ln < bd::Takes::numLanes; ++ln)
+        {
+            auto lr = laneRect (ti, ln);
+            const bool audible = x->stemMix[ln] > 0.001f;
+            g.setColour (ck::stencil.withAlpha (audible ? 0.9f : 0.35f)); g.setFont (ck::mono (juce::jmin (8.f, laneH() - 2.f)));
+            g.drawText (laneNames[ln], juce::Rectangle<float> (lbl - 44.f, lr.getY(), 40.f, lr.getHeight()), juce::Justification::right);
+            g.setColour (ck::inkC); g.fillRect (lr);
+            for (int c = 0; c < t.cells; ++c)
+                if (t.pick[ln][(size_t) c] == ti)
+                {
+                    g.setColour (tc.withAlpha (audible ? 0.32f : 0.12f));
+                    g.fillRect (lr.getX() + c * cw, lr.getY(), cw, lr.getHeight());
+                }
+            const auto& pv = pk[ti][ln];
+            const int nc = (int) pv.size();
+            for (int c = 0; c < nc; ++c)
+            {
+                const int cell = juce::jmin (t.cells - 1, c * t.cells / juce::jmax (1, nc));
+                const bool lit = t.pick[ln][(size_t) cell] == ti;
+                g.setColour (lit ? tc.withAlpha (audible ? 1.f : 0.4f) : ck::stencil.withAlpha (0.28f));
+                const float xx = lr.getX() + (float) c / nc * lr.getWidth(), hh = juce::jmin (1.f, pv[(size_t) c] * 1.8f) * lr.getHeight() * 0.5f;
+                g.drawVerticalLine ((int) xx, lr.getCentreY() - hh, lr.getCentreY() + hh + 1.f);
+            }
+            g.setColour (ck::slateLo.withAlpha (0.6f));
+            for (int c = 1; c < t.cells; ++c) g.drawVerticalLine ((int) (lr.getX() + c * cw), lr.getY(), lr.getBottom());
+        }
+    }
+    g.setColour (ck::stencil.withAlpha (0.8f)); g.setFont (ck::mono (8.5f));
+    g.drawText ("click / drag cells = that take plays there  /  Shift = all 4 stems  /  Alt = mute  /  drag a take box above to move it (Alt = free)  /  stem levels: STEMS in SLICE EDIT",
+                juce::Rectangle<float> (10.f, (float) getHeight() - 54.f, (float) getWidth() - 20.f, 12.f), juce::Justification::left);
+}
+
+void TakeLanesPanel::mouseDown (const juce::MouseEvent& e)
+{
+    if (! can) return;
+    auto t = cur();
+    dragTake = -1; paintTake = -1; lastCell = -1;
+    if (overview().contains (e.position))
+    {
+        const auto o = overview();
+        const double f0 = ovFrom(), fl = ovLen(), pos = f0 + (e.position.x - o.getX()) / o.getWidth() * fl;
+        for (int ti = (int) t.starts.size() - 1; ti >= 0; --ti)
+            if (pos >= t.starts[(size_t) ti] && pos <= t.starts[(size_t) ti] + t.len) { dragTake = ti; dragGrab = pos - t.starts[(size_t) ti]; return; }
+        // an empty place: a new take there (on the cell grid from take 1, Alt = free)
+        double st = pos - 0.5 * t.len;
+        if (! e.mods.isAltDown()) { const double cl = t.len / t.cells; st = t.starts[0] + std::round ((st - t.starts[0]) / cl) * cl; }
+        addTakeAt (st);
+        return;
+    }
+    // a take's × (not take 1): remove it
+    for (int ti = 1; ti < (int) t.starts.size(); ++ti)
+        if (juce::Rectangle<float> (42.f, laneRect (ti, 0).getY(), 14.f, 18.f).contains (e.position))
+        {
+            t.removeTake (ti);
+            commit (t);
+            return;
+        }
+    for (int ti = 0; ti < (int) t.starts.size(); ++ti)
+        for (int ln = 0; ln < bd::Takes::numLanes; ++ln)
+            if (laneRect (ti, ln).expanded (0.f, 0.5f).contains (e.position))
+            {
+                paintTake = ti; paintLane = e.mods.isShiftDown() ? -1 : ln; paintMute = e.mods.isAltDown();
+                lastCell = cellAt (e.position.x);
+                pick (ti, ln, lastCell, paintLane < 0, paintMute);
+                return;
+            }
+}
+
+void TakeLanesPanel::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! can) return;
+    if (dragTake >= 0)
+    {
+        auto k = proc.getKit (deck).getKitForGui();
+        auto t = cur();
+        if (k == nullptr || dragTake >= (int) t.starts.size()) return;
+        const auto o = overview();
+        const double f0 = ovKeyFrom, fl = ovKeyLen;   // (the view stays put while dragging)
+        double st = f0 + (e.position.x - o.getX()) / o.getWidth() * fl - dragGrab;
+        if (dragTake > 0 && ! e.mods.isAltDown()) { const double cl = t.len / t.cells; st = t.starts[0] + std::round ((st - t.starts[0]) / cl) * cl; }
+        st = juce::jlimit (0.0, juce::jmax (0.0, (double) k->src->length() - t.len), st);
+        if (std::abs (st - t.starts[(size_t) dragTake]) < 1.0) return;
+        t.starts[(size_t) dragTake] = st;
+        if (proc.setSliceTakes (deck, row, hit, &t)) { const double a = ovKeyFrom, b = ovKeyLen; rebuild(); ovKeyFrom = a; ovKeyLen = b; }
+        repaint();
+        return;
+    }
+    if (paintTake >= 0)
+    {
+        const int c = cellAt (e.position.x);
+        if (c == lastCell) return;
+        // fill every cell passed over (a fast drag skips none)
+        auto t = cur();
+        const int a = juce::jmin (c, lastCell), b = juce::jmax (c, lastCell);
+        for (int ci = a; ci <= b; ++ci)
+            for (int ln = 0; ln < bd::Takes::numLanes; ++ln)
+                if (paintLane < 0 || ln == paintLane) t.pick[ln][(size_t) ci] = (int8_t) (paintMute ? -1 : paintTake);
+        lastCell = c;
+        commit (t);
+    }
+}
+
+void TakeLanesPanel::mouseUp (const juce::MouseEvent&)
+{
+    if (dragTake >= 0) { dragTake = -1; ovKeyFrom = -1.0; rebuild(); repaint(); }
+    paintTake = -1;
+}
+
 void SliceStartPanel::sliceMenu()
 {
     auto k = proc.getKit (deck).getKitForGui();
@@ -3398,6 +3831,7 @@ void SliceStartPanel::resized()
     r.removeFromBottom (2);
     auto st = r.removeFromBottom (54);
     stemsOffBtn.setBounds (st.removeFromRight (110).withSizeKeepingCentre (106, 22));
+    takesBtn.setBounds (st.removeFromRight (110).withSizeKeepingCentre (106, 22));
     st.removeFromLeft (64);
     const int sw = st.getWidth() / 4;
     for (auto& k : stemK) k.setBounds (st.removeFromLeft (sw).withSizeKeepingCentre (44, 44).translated (-sw / 2 + 30, 0));
@@ -4580,12 +5014,32 @@ void KitPage::paint (juce::Graphics& g)
             fitText (g, kit.uiState.load() == 1 ? "..." : "--", lcd.reduced (4.f, 0.f), juce::Justification::centredLeft);
         }
         if (padView) continue;
+        // NOTE TRAILS: how long each note sounds, as a faded band over the empty steps after it (to the next note)
+        const double secStep = 15.0 / juce::jmax (20.0, proc.uiBpm.load());
+        auto noteSteps = [&] (int stp) -> double
+        {
+            const int hv = kit.hitAt (ep, r, stp);
+            if (! has || hv <= 0) return 0.0;
+            const auto& hh = k->rows[r][(size_t) (hv - 1) % k->rows[r].size()];
+            double dur = hh.len / juce::jmax (1.0, k->src->sampleRate) / kit.fitFor (proc.uiBpm.load());
+            const float su = kit.rs[r].sustain.load();
+            if (su < bd::susNatural - 0.01f) { const float xs = juce::jmax (0.f, su) / bd::susNatural; dur *= 0.04 + 0.96 * xs * xs; }
+            else if (su > bd::susNatural + 0.01f) dur = juce::jmax (dur, secStep * std::pow (64.0, (su - bd::susNatural) / (1.0 - bd::susNatural)));
+            return dur / secStep;
+        };
+        double trSt = -1.0, trEnd = -1.0;
+        float trVel = 1.f;
+        for (int b = first - 1; b >= juce::jmax (0, first - 128); --b)   // a note before the view can trail into it
+            if (kit.hitAt (ep, r, b) != 0) { trSt = b; trEnd = b + noteSteps (b); trVel = (float) kit.velAt (ep, r, b) / 127.f; break; }
         // steps: brightness = velocity, the number = which hit plays
         for (int kk = 0; kk < vs; ++kk)
         {
             const int st = first + kk;
             auto cell = cellRect (r, kk);
             if (st >= total) { g.setColour (ck::inkC.withAlpha (0.4f)); g.fillRect (cell); continue; }
+            if (kit.hitAt (ep, r, st) != 0) { trSt = st; trEnd = st + noteSteps (st); trVel = (float) kit.velAt (ep, r, st) / 127.f; }
+            const float trCov = trSt >= 0.0 && st > trSt ? (float) juce::jlimit (0.0, 1.0, trEnd - st) : 0.f;
+            const float trFade = trCov > 0.f ? (float) (1.0 - (st - trSt) / juce::jmax (1.0, trEnd - trSt)) : 0.f;
             const int v = kit.hitAt (ep, r, st);
             const float vel = v != 0 ? (float) kit.velAt (ep, r, st) / 127.f : 1.f;
             const bool beat = st % 4 == 0;
@@ -4608,6 +5062,14 @@ void KitPage::paint (juce::Graphics& g)
             {
                 g.setColour (v != 0 ? velCol (rc) : juce::Colour (beat ? 0xff3a3f4a : 0xff2a2e36));
                 g.fillRoundedRectangle (cell, 2.f);
+            }
+            if (v == 0 && trCov > 0.f && has)
+            {
+                // the trail: fades along the note's length, brighter for a louder note
+                const float a = (0.10f + 0.30f * trVel) * (0.35f + 0.65f * trFade) * (on && audible ? 1.f : 0.5f);
+                g.setColour (rc.withAlpha (a));
+                auto band = cell.withTrimmedTop (cell.getHeight() * 0.22f).withTrimmedBottom (cell.getHeight() * 0.22f);
+                g.fillRect (band.withX (band.getX() - 2.f).withWidth (band.getWidth() * trCov + 2.f));
             }
             if (v != 0)
             {
@@ -5224,6 +5686,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
         if (axis == 0)
         {
             if (std::abs (dy) > 4.f && std::abs (dy) >= std::abs (dx)) axis = 1;
+            else if (std::abs (dx) > 6.f && ! hasSel && e.mods.isCommandDown()) axis = 3;   // Cmd + sideways: another slice
             else if (std::abs (dx) > 6.f && ! hasSel)
             {
                 // sideways: the note moves with the mouse
@@ -5237,7 +5700,7 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
         }
         if (axis == 1)
         {
-            const int kind = hasSel ? 2 : dragKind (e.mods.isCommandDown());
+            const int kind = hasSel ? 2 : dragKind (false);   // up / down: VOLUME (velocity) unless HIT or PITCH is lit
             auto k = kit.getKitForGui();
             if (kind == 2)
             {
@@ -5272,6 +5735,24 @@ void KitPage::mouseDrag (const juce::MouseEvent& e)
                 dragInfo = "VEL " + juce::String (v);
             }
             repaint();
+        }
+        if (axis == 3)
+        {
+            // Cmd + drag left / right: the note plays the slice before / after (14 px a slice)
+            if (auto k = kit.getKitForGui(); k != nullptr && ! k->rows[cellR].empty())
+            {
+                const int nh = (int) k->rows[cellR].size();
+                int h = startHit - 1 + (int) std::round (dx / 14.f);
+                h = ((h % nh) + nh) % nh;
+                if (h + 1 != kit.hitAt (ep, cellR, cellSt))
+                {
+                    kit.setStep (ep, cellR, cellSt, h + 1, kit.rawAt (ep, cellR, cellSt));
+                    audition (cellR, h, kit.semisAt (ep, cellR, cellSt));
+                }
+                dragInfo = "SLICE " + juce::String (h + 1) + " " + k->rows[cellR][(size_t) h].name;
+                repaint();
+            }
+            return;
         }
         if (drag != Drag::paint && drag != Drag::move) return;
     }

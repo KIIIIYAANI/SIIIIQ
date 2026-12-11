@@ -399,7 +399,7 @@ private:
     Knob zoomK, centreK, radiusK, lenK;
     // STEMS: how much of each stem this slice plays (VOCALS, DRUMS, BASS, MUSIC). RANK SOURCE = its rank's own stem again
     Knob stemK[4];
-    juce::TextButton stemsOffBtn { "RANK SOURCE" };
+    juce::TextButton stemsOffBtn { "RANK SOURCE" }, takesBtn { "TAKE LANES" };
     void applyStems();
     juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" },
                      resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" }, setStartBtn { "SET START" }, setEndBtn { "SET END" };
@@ -416,6 +416,55 @@ public:
     juce::TextButton& setEndButton() { return setEndBtn; }
     juce::Rectangle<float> viewArea() const { return view(); }
     float xOf (double p) const { return posToX (p); }
+};
+
+// TAKE LANES: build one slice from takes of the track, stem by stem. Takes (up to 6) are the same length at different
+// places; each take shows its 4 stem lanes; click / drag cells to pick which take each stem plays there (Shift = all 4
+// stems, Alt = mute that cell). The COMP row on top is what the slice plays
+class TakeLanesPanel : public juce::Component, private juce::Timer
+{
+public:
+    TakeLanesPanel (MeltdeckProcessor&, int deck, int row, int hit, juce::Colour);
+    ~TakeLanesPanel() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    // (tests)
+    bool addTakeAt (double start);        // source samples (< 0 = right after the last take)
+    void pick (int take, int lane, int cell, bool allLanes, bool mute);
+    void setCells (int n);
+    int numTakes() const { return (int) cur().starts.size(); }
+    juce::Rectangle<float> laneRect (int take, int lane) const;
+    juce::TextButton& takesOffButton() { return offBtn; }
+private:
+    static constexpr float lbl = 92.f;
+    const bd::Hit* hitNow() const;
+    bd::Takes cur() const;                // the slice's takes, or one take = the slice as it is
+    void commit (const bd::Takes&);
+    void rebuild();                       // the waveforms
+    void timerCallback() override;
+    juce::Rectangle<float> overview() const { return { 10.f, 30.f, (float) getWidth() - 20.f, 40.f }; }
+    juce::Rectangle<float> compRow() const { return { lbl, 78.f, (float) getWidth() - lbl - 10.f, 40.f }; }
+    juce::Rectangle<float> lanesArea() const { return { lbl, 126.f, (float) getWidth() - lbl - 10.f, (float) getHeight() - 126.f - 62.f }; }
+    float laneH() const;
+    double ovFrom() const;                // the overview's window (source samples)
+    double ovLen() const;
+    int cellAt (float x) const;
+    MeltdeckProcessor& proc;
+    int deck, row, hit;
+    juce::Colour col;
+    bool can = false;
+    std::vector<float> ovLo, ovHi;        // the overview (full mix, mono)
+    double ovKeyFrom = -1.0, ovKeyLen = -1.0;
+    std::vector<float> pk[bd::Takes::maxTakes][bd::Takes::numLanes];   // peak per column, per take and stem
+    std::vector<float> compPk;
+    juce::TextButton addBtn { "+ TAKE" }, cellsBtn { "CELLS 16" }, hearBtn { "HEAR" }, offBtn { "TAKES OFF" };
+    int dragTake = -1; double dragGrab = 0.0;               // moving a take in the overview
+    int paintTake = -1, paintLane = -1, lastCell = -1;       // painting cells (paintLane -1 = all lanes)
+    bool paintMute = false;
+    double shownPlay = -2.0;
 };
 
 // SLICE BANK BROWSER: every slice you saved, by category and song. Click = hear it (your speakers only), the star =
@@ -858,6 +907,21 @@ private:
     juce::OwnedArray<Knob> knobs;                 // numRows x 7 (TONE)
     juce::OwnedArray<Knob> fxKnobs;               // numRows x 7 (FX)
     juce::TextButton toneBtn { "TONE" }, fxBtn { "FX" }, bandsBtn { "BANDS" };
+    // AUDITION TRACK: on = a touch on any rank knob plays the deck (loop + kit), so you hear the change; off = it stops
+    // at once (unless it was playing before you turned it on)
+    juce::TextButton trackAudBtn { "AUDITION TRACK" };
+    bool audWasPlaying = false;
+    void auditionPoke();
+    struct AudHook : juce::MouseListener
+    {
+        std::function<void()> f;
+        void mouseDown (const juce::MouseEvent&) override { if (f) f(); }
+        void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override { if (f) f(); }
+    } audHook;
+public:
+    juce::TextButton& trackAuditionButton() { return trackAudBtn; }   // (tests)
+    void pokeAudition() { auditionPoke(); }
+private:
     bool fxBank = false;
     void setBank (bool fx);
     juce::OwnedArray<juce::TextButton> muteB, soloB, diceB, clrB, revB, swB, playB;

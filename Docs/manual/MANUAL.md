@@ -204,13 +204,13 @@ The app remembers the scroll place for each deck. A DUCK link to a rank that is 
 | **4 Bars** | The pattern length (1 to 32 bars). |
 | **STEPS / PADS** | Step grid or MPC-style pads. |
 | **AUDITION** | Hear a hit when you place it. |
-| **VEL / HIT / PITCH** | What a drag up / down on a lit step changes: its velocity (VEL), which slice it plays (HIT), or its pitch (PITCH). See **Step pitch** below. |
+| **VEL / HIT / PITCH** | What a drag up / down on a lit step changes: its volume (VEL, the default), which slice it plays (HIT), or its pitch (PITCH). See **Step pitch** below. |
 | **SELECT** | Draw a box to copy, paste, duplicate or delete. |
 | **Kit loop · WAV** and **DRAG OUT** | Drag the kit (or rows, MIDI, track loop, stems) into your DAW. See [section 14](#14-drag-out-and-export). |
 
 **Second row**: `<` `>` (2 bars back / on), **FOLLOW** (the view follows the playhead), **zoom** (1, 2, 4, 8 or 16 bars on screen; keys `-` and `=`), **GROOVE**, **DICE ALL**, **CLEAR**, **RESCAN**, **COPY**, **PASTE**, **DUP**.
 
-**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear, the knob bank, with each knob's name and value beside it (TONE: VOLUME, PITCH, ATTACK, SUSTAIN, LOW, MID, HIGH, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
+**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **CLEAR** (clears this rank's row in the pattern; you can undo it), the knob bank, with each knob's name and value beside it (TONE: VOLUME, PITCH, ATTACK, SUSTAIN, LOW, MID, HIGH, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 
 **PITCH and TEMPO FIT**: a rank's **ROW PITCH** knob moves the pitch only. The slices stay as long as before (they are time-stretched). With the deck on **SYNC**, every slice also plays at the master tempo. For example, a track at 100 BPM with a master at 125 BPM: each slice is 1.25 times shorter, and its pitch stays the same. With SYNC off, the slices play as cut. The drag-outs do the same.
 
@@ -243,6 +243,12 @@ Right-click a rank name or its slice name and pick **Edit slice ... (start, leng
 - **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel over the view zooms too.
 - **Type a value:** click a wheel, or its name or value (ZOOM, CENTRE, RADIUS, LENGTH). Type, then press Return. Esc cancels. Examples: "250 ms" or "4.5 s" (ZOOM, LENGTH), "1.2k" or "700" (CENTRE, Hz), "1.5" (RADIUS, octaves).
 - **STEMS (a mix of stems per slice):** the row of 4 knobs **VOCALS, DRUMS, BASS, MUSIC** sets how much of each stem this slice plays (OFF to 200%). They start where the rank is (MID BASS starts at BASS 100%, the rest OFF). Turn up **MUSIC** to bring in the growl and the synth layers that the bass stem does not have. Then CENTRE / RADIUS filter the mix. BASS is the full-range bass (sub, body, growl, pluck); MUSIC is everything else that is not vocals or drums. **RANK SOURCE** puts the slice back on its rank's own stem. Double-click a knob: back to where it started. Click its name or value to type, for example "150%" or "off". The session keeps the mix. Needs stems (the knobs are off without them).
+- **TAKE LANES (build a slice from takes, stem by stem):** click **TAKE LANES** in the STEMS row. A new window opens:
+  - **The strip on top** shows the track around the takes. Each take is a coloured box (T1 = the slice). Drag a box to move that take (it snaps to the cell grid from T1; hold Alt for free). Click an empty place, or **+ TAKE**, to add a take (up to 6). All takes have the slice's length (set it with LENGTH in SLICE EDIT).
+  - **The lanes:** each take has 4 thin lanes: VOCALS, DRUMS, BASS, MUSIC, with that take's waveform. Click or drag across cells to choose which take each stem plays there. **Shift** = all 4 stems at once. **Alt** = mute those cells. The × next to a take removes it.
+  - **COMP** (top row) is what the slice now plays, with coloured marks for each lane's takes. The cuts have 3 ms crossfades (no clicks).
+  - **CELLS** sets 4, 8, 16 or 32 cells per lane (your picks are kept). **HEAR** plays the slice. **TAKES OFF** puts the slice back to one take.
+  - The lane levels are the STEMS knobs (a lane at OFF is dim). The session keeps the takes. Needs stems.
 - **CENTRE**: the middle of the frequencies that the slice plays (like a wavetable position). Type "1.2k" for 1200 Hz.
 - **RADIUS**: how far above and below the centre the slice reaches, in octaves. Wider = more of the sound.
 - **LENGTH**: how long the slice is. The start stays.
@@ -273,8 +279,10 @@ Right-click a rank name or its slice name to open the slice bank menu.
 **The grid**
 
 - Click an empty step to place a hit. Click a lit step to pick it (to edit it or set its pitch). **Double-click** a lit step to clear it.
-- **Move a note:** drag a lit step left or right. It takes its slice, velocity, reverse, pitch and split with it. A note that it passes over comes back when it moves on. The note under it when you let go is replaced. (Up / down still changes VEL, HIT or PITCH.)
-- **Velocity of one note:** click **VEL** in the header row, then drag a lit step up or down (1 to 127). The bar under the step shows it. The colour shows it too: a quiet note is dim and greyer, a loud note is bright and full colour.
+- **Move a note:** drag a lit step left or right. It takes its slice, velocity, reverse, pitch and split with it. A note that it passes over comes back when it moves on. The note under it when you let go is replaced. (Up / down changes the volume, or HIT / PITCH when that mode is lit.)
+- **Another slice for a note:** hold **Cmd** and drag the note left or right. The note stays on its step and plays the slice before / after (each one plays as you pass it).
+- **Note trails:** after each note, a faded band shows how long it sounds (its slice length, with SUSTAIN and the tempo), up to the next note in the row. A louder note has a brighter trail. Use it to see how much space each sound takes.
+- **Volume (velocity) of one note:** drag a lit step up or down (1 to 127). VEL mode is on by default; if HIT or PITCH is lit, click **VEL** first. The bar under the step shows it. The colour shows it too: a quiet note is dim and greyer, a loud note is bright and full colour.
 - The number on a step is the slice it plays. The bar under it is its velocity.
 - A thin line marks each beat (4 steps). A heavier line marks each bar. In Skinny Cream every other beat is also a lighter band, so the beats are easy to count.
 
@@ -283,6 +291,8 @@ The same grid in the Cyber City skin:
 ![KIT tab, step grid (Cyber City skin)](img/06-kit-steps-dark.png)
 
 ---
+
+**AUDITION TRACK** (bottom strip, next to BANDS): when it is lit, a touch on any TONE, FX or NOTE PITCH knob starts the track (loop and kit), so you hear your change at once. Click it off: the track stops at once (if it was already playing before you turned AUDITION TRACK on, it keeps playing). The **AUDITION** button in the header is different: it plays one hit when you place or change a note.
 
 ## 7. KIT tab: pad view
 

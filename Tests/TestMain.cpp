@@ -1700,6 +1700,73 @@ int main (int argc, char** argv)
                        && std::abs (musicOnly - 0.0707f) < 0.004f && hh.edited(),
                    "slice stems: bass only " + juce::String (bassOnly, 4) + ", + MUSIC " + juce::String (withMusic, 4) + " (want 0.1), MUSIC only " + juce::String (musicOnly, 4));
         }
+        {
+            // TAKE LANES: two takes of a bass stem (quiet 0.1 in the 1st second, loud 0.3 in the 2nd); the BASS lane plays
+            // take 1 in its first cell and take 2 in its second; the comp follows, saves and loads
+            auto q = std::make_shared<SampleData>(); q->sampleRate = 48000.0; const int n = 96000;
+            q->buffer.setSize (2, n); q->buffer.clear();
+            for (int k = 0; k < 4; ++k)
+            {
+                q->stems[(size_t) k].setSize (2, n);
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < n; ++i)
+                        q->stems[(size_t) k].setSample (c, i, (k == 2 ? (i < 48000 ? 0.1f : 0.3f) : 0.05f) * std::sin (juce::MathConstants<float>::twoPi * 220.f * (float) i / 48000.f));
+            }
+            q->hasStems = true;
+            auto kd = std::make_shared<bd::KitData>(); kd->src = q; kd->fromStems = true;
+            for (auto& so : kd->stemOf) so = 2;
+            bd::Hit h; h.start = 0.0; h.len = 24000.0; h.name = "test"; kd->rows[bd::midb].push_back (h);
+            bd::Takes tk; tk.len = 24000.0; tk.starts = { 0.0, 48000.0 }; tk.setCells (2);
+            for (auto& pl : tk.pick) pl = { -1, -1 };
+            tk.pick[2] = { 0, 1 };
+            auto& hh = kd->rows[bd::midb][0];
+            hh.takes = tk; hh.stemMix[0] = hh.stemMix[1] = hh.stemMix[3] = 0.f; hh.stemMix[2] = 1.f;
+            kd->buildMix (hh);
+            juce::AudioBuffer<float> x;
+            const bool ok = bd::renderSlice (*kd, bd::midb, 0, false, x);
+            const float a1 = ok ? x.getRMSLevel (0, 1000, 10000) : -1.f, a2 = ok ? x.getRMSLevel (0, 13000, 10000) : -1.f;
+            bd::Takes back;
+            const bool rt = bd::takesFromString (bd::takesToString (tk), back) && back.starts.size() == 2 && back.cells == 2 && back.pick[2][1] == 1 && back.pick[0][0] == -1;
+            check (ok && std::abs (a1 - 0.0707f) < 0.004f && std::abs (a2 - 0.212f) < 0.01f && rt && hh.edited(),
+                   "take lanes: the BASS lane plays take 1 then take 2 (rms " + juce::String (a1, 4) + " -> " + juce::String (a2, 4) + ", want 0.0707 -> 0.212); the takes save as text and come back");
+            // the window, on a kit with stems (the deck's own kit comes back after)
+            auto& kp0 = proc.getKit (0);
+            auto old = kp0.getKitForGui();
+            const auto oldEdits = proc.apvts.state.getProperty ("sliceEdits0");
+            auto k2 = std::make_shared<bd::KitData>(); k2->src = q; k2->fromStems = true;
+            for (auto& so : k2->stemOf) so = 2;
+            k2->rows[bd::midb].push_back (h);
+            kp0.setKit (k2, true);
+            {
+                ui::TakeLanesPanel tl (proc, 0, bd::midb, 0, juce::Colours::orange);
+                tl.resized();
+                const int n0 = tl.numTakes();
+                const bool added = tl.addTakeAt (48000.0);
+                tl.setCells (2);
+                tl.pick (1, 2, 1, false, false);    // BASS, cell 2: take 2
+                tl.pick (0, 0, 0, true, true);      // all stems, cell 1: muted ... (the bass lane too)
+                tl.pick (0, 2, 0, false, false);    // ... then BASS, cell 1: take 1 again
+                auto kn = kp0.getKitForGui();
+                const auto& th = kn->rows[bd::midb][0];
+                juce::AudioBuffer<float> y;
+                const bool ok2 = bd::renderSlice (*kn, bd::midb, 0, false, y);
+                const float b1 = ok2 ? y.getRMSLevel (0, 1000, 10000) : -1.f, b2 = ok2 ? y.getRMSLevel (0, 13000, 10000) : -1.f;
+                auto img = tl.createComponentSnapshot (tl.getLocalBounds(), true, 2.f);
+                juce::File tp (png.getSiblingFile ("take_lanes.png")); tp.deleteFile();
+                if (auto os = tp.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img, *os); }
+                bd::KitData fresh = *k2;
+                proc.applySliceEdits (0, fresh);
+                const auto& fh = fresh.rows[bd::midb][0];
+                check (n0 == 1 && added && tl.numTakes() == 2 && th.takes.on() && th.takes.pick[2][0] == 0 && th.takes.pick[2][1] == 1 && th.takes.pick[1][0] == -1
+                           && std::abs (b1 - 0.0707f) < 0.004f && std::abs (b2 - 0.212f) < 0.01f && fh.takes.on() && fh.takes.starts.size() == 2 && fh.mixBuf != nullptr,
+                       "take lanes window: + take, paint the BASS lane (rms " + juce::String (b1, 4) + " -> " + juce::String (b2, 4) + "), the session keeps the takes");
+                tl.takesOffButton().triggerClick();
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                check (! kp0.getKitForGui()->rows[bd::midb][0].takes.on(), "take lanes: TAKES OFF puts the slice back to one take");
+            }
+            kp0.setKit (old, true);
+            proc.apvts.state.setProperty ("sliceEdits0", oldEdits, nullptr);
+        }
         if (doStems)
         {
             // with stems: the kit is cut again from them (drums, bass, music, vocals each from its own stem)
@@ -3001,6 +3068,54 @@ int main (int argc, char** argv)
                     }
                     for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, keep[(size_t) st], keepV[(size_t) st]);
                     check (ok, "kit: drag a note sideways: it moves with its velocity and pitch; a note it passes over comes back");
+                    {
+                        // Cmd + drag sideways: the note plays another slice (it stays where it is); a plain drag up: louder
+                        const auto cmdM = juce::ModifierKeys (juce::ModifierKeys::commandModifier | juce::ModifierKeys::leftButtonModifier);
+                        std::vector<int> keep2; for (int st = 0; st < n; ++st) keep2.push_back (kt.hitAt (ep, 0, st));
+                        std::vector<int> keepV2; for (int st = 0; st < n; ++st) keepV2.push_back (kt.rawAt (ep, 0, st));
+                        for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, 0);
+                        auto c3 = evN (at (0, 2), 1); kp->mouseDown (c3); kp->mouseUp (c3);
+                        const int B = lit();
+                        bool ok2 = B >= 0 && proc.getKit (0).getKitForGui()->rows[0].size() > 2;
+                        if (ok2)
+                        {
+                            pump (900);
+                            const int h0 = kt.hitAt (ep, 0, B);
+                            auto p0 = at (0, 2);
+                            auto mk = [&] (juce::Point<float> p, juce::ModifierKeys m, bool drag) { return juce::MouseEvent (src, p, m, 0.f, 0.f, 0.f, 0.f, 0.f, kp, kp, juce::Time::getCurrentTime(), p0, juce::Time::getCurrentTime(), 1, drag); };
+                            kp->mouseDown (mk (p0, cmdM, false));
+                            kp->mouseDrag (mk (p0.translated (30.f, 0.f), cmdM, true));
+                            kp->mouseUp (mk (p0.translated (30.f, 0.f), cmdM, true));
+                            const int h1 = kt.hitAt (ep, 0, B);
+                            const bool stayed = lit() == B;
+                            pump (900);
+                            kt.vel[ep][0][B].store ((uint8_t) 60);
+                            kp->mouseDown (mk (p0, plain, false));
+                            kp->mouseDrag (mk (p0.translated (0.f, -20.f), plain, true));
+                            kp->mouseUp (mk (p0.translated (0.f, -20.f), plain, true));
+                            ok2 = stayed && h1 != h0 && kt.velAt (ep, 0, B) > 60;
+                            std::cout << "    (cmd drag) slice " << h0 << " -> " << h1 << ", vel 60 -> " << kt.velAt (ep, 0, B) << "\n";
+                        }
+                        for (int st = 0; st < n; ++st) kt.setStep (ep, 0, st, keep2[(size_t) st], keepV2[(size_t) st]);
+                        check (ok2, "kit: Cmd + drag sideways picks another slice (the note stays), a drag up makes it louder");
+                    }
+                    {
+                        // AUDITION TRACK: on + a knob touch = the deck plays; off = it stops at once
+                        auto& dk = proc.getDeck (0);
+                        const bool wasPlaying = dk.uiPlaying.load();
+                        if (wasPlaying) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); pump (60); }
+                        auto& ab = kp->trackAuditionButton();
+                        ab.triggerClick(); pump (30);
+                        kp->pokeAudition(); pump (120);
+                        juce::AudioBuffer<float> bb (2, 512); juce::MidiBuffer mb2;
+                        for (int i = 0; i < 40; ++i) proc.processBlock (bb, mb2);
+                        const bool plays = dk.uiPlaying.load() || dk.uiPending.load();
+                        ab.triggerClick(); pump (30);
+                        for (int i = 0; i < 4; ++i) proc.processBlock (bb, mb2);
+                        const bool stops = ! dk.uiPlaying.load();
+                        check (plays && stops, "AUDITION TRACK: a knob touch plays the track, turning it off stops it at once");
+                        if (wasPlaying && ! dk.uiPlaying.load()) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); pump (60); }
+                    }
                 }
                 {
                     // SWIPES: over a note, up / down = its pitch (the slice stays); side to side = the view only;

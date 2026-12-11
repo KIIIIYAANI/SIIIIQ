@@ -182,6 +182,8 @@ public:
     // SLICE EDIT stems: the slice plays this mix of VOCALS, DRUMS, BASS, MUSIC (4 gains, 0..2); nullptr = its rank's own
     // source again. False without stems
     bool setSliceStems (int deck, int row, int hit, const float* gains);
+    // TAKE LANES: the slice plays the comp of these takes (nullptr = takes off). False without stems
+    bool setSliceTakes (int deck, int row, int hit, const bd::Takes* t);
     void saveSliceEdits (int deck, const bd::KitData&);
     juce::String sliceEditsKey (int deck) const { return "sliceEdits" + juce::String (deck); }
     void applySliceEdits (int deck, bd::KitData& k) const;   // from the session, onto a fresh breakdown

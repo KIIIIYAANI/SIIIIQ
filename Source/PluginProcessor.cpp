@@ -2248,7 +2248,8 @@ bool MeltdeckProcessor::setSliceEdit (int deck, int row, int hit, double start, 
     h.cutLen = std::abs (len - cutLen) < 0.5 ? -1.0 : cutLen;
     h.bandC = bandC > 0.f ? juce::jlimit (20.f, 18000.f, bandC) : 0.f;
     h.bandW = juce::jlimit (0.05f, 6.f, bandW);
-    if (h.mixed()) nk->buildMix (h);   // the mix window follows the new start / length
+    if (h.takes.on()) { h.takes.starts[0] = h.start; h.takes.len = h.len; }   // take 1 follows the slice's start / length
+    if (h.mixed() || h.takes.on()) nk->buildMix (h);   // the mix window follows the new start / length
     kp.setKit (nk, true);
     saveSliceEdits (deck, *nk);
     return true;
@@ -2263,6 +2264,35 @@ bool MeltdeckProcessor::setSliceStems (int deck, int row, int hit, const float* 
     auto nk = std::make_shared<bd::KitData> (*k);   // the audio keeps the old one until the swap
     auto& h = nk->rows[row][(size_t) hit];
     for (int i = 0; i < bd::KitData::numMixStems; ++i) h.stemMix[i] = gains != nullptr ? juce::jlimit (0.f, 2.f, gains[i]) : -1.f;
+    if (gains == nullptr && h.takes.on()) nk->defaultMix (row, h.stemMix);   // takes keep levels: the rank's own stems
+    nk->buildMix (h);
+    kp.setKit (nk, true);
+    saveSliceEdits (deck, *nk);
+    return true;
+}
+
+bool MeltdeckProcessor::setSliceTakes (int deck, int row, int hit, const bd::Takes* t)
+{
+    auto& kp = kits[(size_t) deck];
+    auto k = kp.getKitForGui();
+    if (k == nullptr || row < 0 || row >= bd::numRows || hit < 0 || hit >= (int) k->rows[row].size()) return false;
+    if (t != nullptr && (! t->on() || ! k->canMix())) return false;
+    auto nk = std::make_shared<bd::KitData> (*k);   // the audio keeps the old one until the swap
+    auto& h = nk->rows[row][(size_t) hit];
+    if (t != nullptr)
+    {
+        const bool was = h.takes.on();
+        h.takes = *t;
+        if (h.takes.starts.size() > (size_t) bd::Takes::maxTakes) h.takes.starts.resize ((size_t) bd::Takes::maxTakes);
+        h.takes.setCells (h.takes.cells);
+        if (! was) { h.cutStart = h.cutStart >= 0.0 ? h.cutStart : h.start; h.cutLen = h.cutLen >= 0.0 ? h.cutLen : h.len; }
+        if (! h.mixed()) nk->defaultMix (row, h.stemMix);   // the lanes play at the STEMS levels
+    }
+    else if (h.takes.on())
+    {
+        // takes off: the slice is its first take again (start / length as take 1)
+        h.takes = {};
+    }
     nk->buildMix (h);
     kp.setKit (nk, true);
     saveSliceEdits (deck, *nk);
@@ -2281,7 +2311,8 @@ void MeltdeckProcessor::saveSliceEdits (int deck, const bd::KitData& kd)
                 const double c0 = x.cutStart >= 0.0 ? x.cutStart : x.start;
                 items.add (juce::String (r) + ":" + juce::String (i) + ":" + juce::String (c0, 1) + ":" + juce::String (x.start, 1) + ":" + juce::String (x.len, 1)
                            + ":" + juce::String (x.cutLen, 1) + ":" + juce::String (x.bandC, 1) + ":" + juce::String (x.bandW, 3)
-                           + (x.mixed() ? ":" + juce::String (x.stemMix[0], 3) + ":" + juce::String (x.stemMix[1], 3) + ":" + juce::String (x.stemMix[2], 3) + ":" + juce::String (x.stemMix[3], 3) : juce::String()));
+                           + (x.mixed() || x.takes.on() ? ":" + juce::String (x.stemMix[0], 3) + ":" + juce::String (x.stemMix[1], 3) + ":" + juce::String (x.stemMix[2], 3) + ":" + juce::String (x.stemMix[3], 3) : juce::String())
+                           + (x.takes.on() ? ":" + bd::takesToString (x.takes) : juce::String()));
             }
     apvts.state.setProperty (sliceEditsKey (deck), items.isEmpty() ? juce::String() : nk->src->file.getFullPathName() + "|" + items.joinIntoString (";"), nullptr);
 }
@@ -2308,7 +2339,9 @@ void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
             h.bandC = (float) f[6].getDoubleValue(); h.bandW = (float) juce::jlimit (0.05, 6.0, f[7].getDoubleValue());
             if (f.size() >= 12 && k.canMix())
             {
-                for (int s2 = 0; s2 < bd::KitData::numMixStems; ++s2) h.stemMix[s2] = (float) juce::jlimit (0.0, 2.0, f[8 + s2].getDoubleValue());
+                if (f[8].getDoubleValue() >= 0.0)
+                    for (int s2 = 0; s2 < bd::KitData::numMixStems; ++s2) h.stemMix[s2] = (float) juce::jlimit (0.0, 2.0, f[8 + s2].getDoubleValue());
+                if (f.size() >= 13) bd::takesFromString (f[12], h.takes);
                 k.buildMix (h);
             }
         }

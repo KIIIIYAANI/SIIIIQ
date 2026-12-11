@@ -86,6 +86,38 @@ constexpr int stepsPerBar = 16;                       // 1/16 steps
 constexpr int maxSteps = 32 * stepsPerBar;            // 32 bars
 constexpr int grooveSteps = 4 * stepsPerBar;          // the track's own groove: its busiest 4 bars
 
+// TAKE LANES: a slice built from takes. Every take is the same length (len) at its own place in the track (starts).
+// Each stem lane (VOCALS, DRUMS, BASS, MUSIC) is cut into cells; each cell plays one take (pick: take index, -1 = mute).
+// The comp is what the slice plays (its mixBuf), at the STEMS levels
+struct Takes
+{
+    static constexpr int maxTakes = 6, numLanes = 4;
+    double len = 0.0;                    // source samples
+    int cells = 16;
+    std::vector<double> starts;
+    std::vector<int8_t> pick[numLanes];  // cells entries each
+    bool on() const { return ! starts.empty() && len > 0.0; }
+    void setCells (int n)                // keeps the picks (each new cell takes the old cell under its middle)
+    {
+        n = juce::jlimit (1, 64, n);
+        for (auto& p : pick)
+        {
+            std::vector<int8_t> o (p);
+            p.assign ((size_t) n, 0);
+            for (int c = 0; c < n; ++c) p[(size_t) c] = o.empty() ? 0 : o[(size_t) juce::jlimit (0, (int) o.size() - 1, (int) ((c + 0.5) * (double) o.size() / n))];
+        }
+        cells = n;
+    }
+    void removeTake (int t)
+    {
+        if (t < 0 || t >= (int) starts.size()) return;
+        starts.erase (starts.begin() + t);
+        for (auto& p : pick) for (auto& x : p) x = (int8_t) (x == t ? (starts.empty() ? -1 : 0) : (x > t ? x - 1 : x));
+    }
+};
+juce::String takesToString (const Takes&);           // "T<len>/<cells>/<start,start..>/<lane>/<lane>/<lane>/<lane>"; lanes: a..f = take, - = mute
+bool takesFromString (const juce::String&, Takes&);
+
 struct Hit
 {
     double start = 0.0, len = 0.0;   // source samples
@@ -101,7 +133,8 @@ struct Hit
     std::shared_ptr<const juce::AudioBuffer<float>> mixBuf;
     double mixOff = 0.0;
     bool mixed() const { return stemMix[0] >= 0.f; }
-    bool edited() const { return cutStart >= 0.0 || cutLen >= 0.0 || bandC > 0.f || mixed(); }
+    Takes takes;                     // TAKE LANES (off = no takes)
+    bool edited() const { return cutStart >= 0.0 || cutLen >= 0.0 || bandC > 0.f || mixed() || takes.on(); }
     RowBand ownBand() const { if (bandC <= 0.f) return { -1.f, -1.f }; const float k = std::pow (2.f, juce::jmax (0.05f, bandW)); return { juce::jmax (10.f, bandC / k), juce::jmin (20000.f, bandC * k) }; }
 };
 
@@ -143,7 +176,8 @@ struct KitData
         else if (s == kitOwnBassSrc) g[2] = g[3] = 1.f;
         else g[juce::jlimit (0, 3, s)] = 1.f;
     }
-    // (re)build h.mixBuf from h.stemMix: the slice plus 0.05 s before it and up to 20 s after it (held notes play on)
+    // (re)build h.mixBuf from h.stemMix: the slice plus 0.05 s before it and up to 20 s after it (held notes play on).
+    // With takes: the comp (start = take 1, len = the takes' length, + 2 s of the last cells' takes after it)
     void buildMix (Hit& h) const;
 };
 

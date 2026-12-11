@@ -35,10 +35,100 @@ juce::String rowTitle (int row)
     return o;
 }
 
+juce::String takesToString (const Takes& t)
+{
+    if (! t.on()) return {};
+    juce::StringArray st;
+    for (auto x : t.starts) st.add (juce::String (x, 1));
+    juce::String o = "T" + juce::String (t.len, 1) + "/" + juce::String (t.cells) + "/" + st.joinIntoString (",");
+    for (auto& p : t.pick)
+    {
+        o << "/";
+        for (int c = 0; c < t.cells; ++c) { const int x = c < (int) p.size() ? p[(size_t) c] : 0; o << (x < 0 ? juce::String ("-") : juce::String::charToString ((juce::juce_wchar) ('a' + x))); }
+    }
+    return o;
+}
+
+bool takesFromString (const juce::String& s, Takes& t)
+{
+    t = {};
+    if (! s.startsWith ("T")) return false;
+    auto f = juce::StringArray::fromTokens (s.substring (1), "/", {});
+    if (f.size() < 3 + Takes::numLanes) return false;
+    t.len = f[0].getDoubleValue();
+    t.cells = juce::jlimit (1, 64, f[1].getIntValue());
+    for (auto& x : juce::StringArray::fromTokens (f[2], ",", {})) t.starts.push_back (x.getDoubleValue());
+    if (t.starts.size() > (size_t) Takes::maxTakes) t.starts.resize ((size_t) Takes::maxTakes);
+    const int nt = (int) t.starts.size();
+    for (int k = 0; k < Takes::numLanes; ++k)
+    {
+        t.pick[k].assign ((size_t) t.cells, 0);
+        const auto& ln = f[3 + k];
+        for (int c = 0; c < t.cells && c < ln.length(); ++c)
+        {
+            const auto ch = ln[c];
+            t.pick[k][(size_t) c] = (int8_t) (ch == '-' ? -1 : juce::jlimit (0, juce::jmax (0, nt - 1), (int) (ch - 'a')));
+        }
+    }
+    if (! t.on()) { t = {}; return false; }
+    return true;
+}
+
 void KitData::buildMix (Hit& h) const
 {
     h.mixBuf.reset();
     h.mixOff = 0.0;
+    if (h.takes.on() && canMix())
+    {
+        auto& tk = h.takes;
+        const int total = src->length();
+        const double sr = src->sampleRate;
+        h.start = juce::jlimit (0.0, (double) juce::jmax (0, total - 16), tk.starts[0]);
+        h.len = juce::jmax (16.0, tk.len);
+        const int L = (int) std::ceil (h.len), tail = (int) (2.0 * sr), N = L + tail;
+        const double cellLen = h.len / juce::jmax (1, tk.cells);
+        const int xf = juce::jmax (8, (int) (0.003 * sr));   // 3 ms crossfade where a lane changes take
+        float g[numMixStems];
+        if (h.mixed()) for (int k = 0; k < numMixStems; ++k) g[k] = h.stemMix[k];
+        else for (auto& x : g) x = 1.f;   // (setSliceTakes always sets the levels; this is only a fallback)
+        auto buf = std::make_shared<juce::AudioBuffer<float>> (2, N);
+        buf->clear();
+        const int nt = (int) tk.starts.size();
+        for (int k = 0; k < numMixStems; ++k)
+        {
+            const float gk = juce::jlimit (0.f, 2.f, g[k]);
+            if (gk < 0.0005f || (int) tk.pick[k].size() < tk.cells) continue;
+            const auto& st = mixStem (k);
+            const int sn = st.getNumSamples();
+            if (sn == 0) continue;
+            auto takeOf = [&] (int c) { const int x = tk.pick[k][(size_t) juce::jlimit (0, tk.cells - 1, c)]; return x >= 0 && x < nt ? x : -1; };
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float* in = st.getReadPointer (juce::jmin (ch, st.getNumChannels() - 1));
+                float* out = buf->getWritePointer (ch);
+                auto at = [&] (int t, int i) { if (t < 0) return 0.f; const juce::int64 p = (juce::int64) tk.starts[(size_t) t] + i; return p >= 0 && p < sn ? in[p] : 0.f; };
+                for (int i = 0; i < N; ++i)
+                {
+                    const int c = juce::jmin (tk.cells - 1, (int) (i / cellLen));
+                    const int t = takeOf (c);
+                    float v = at (t, i);
+                    const int d = i - (int) (c * cellLen);
+                    if (c > 0 && d < xf && i < L)
+                        if (const int tp = takeOf (c - 1); tp != t)
+                        {
+                            const float w = (float) d / (float) xf;
+                            v = at (tp, i) * (1.f - w) + v * w;
+                        }
+                    out[i] += v * gk;
+                }
+            }
+        }
+        // the tail (past the comp) fades out over its 2 s
+        for (int ch = 0; ch < 2; ++ch) buf->applyGainRamp (ch, L, tail, 1.f, 0.f);
+        h.mixBuf = std::move (buf);
+        h.mixOff = h.start;
+        return;
+    }
     if (! h.mixed() || ! canMix()) return;
     const int total = src->length();
     const int a = juce::jlimit (0, total, (int) (h.start - 0.05 * src->sampleRate));
