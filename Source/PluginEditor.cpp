@@ -1985,14 +1985,8 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     audBtn.setTooltip ("AUDITION: hear a hit when you place it or change it (while the kit is stopped)");
     addAndMakeVisible (trackAudBtn);
     toggle (trackAudBtn, ck::orange);
-    trackAudBtn.setTooltip ("AUDITION TRACK: on = when you move a TONE / FX / pitch knob, the track plays so you hear the change. Off = it stops at once");
-    trackAudBtn.onClick = [this]
-    {
-        auto& dk = proc.getDeck (deck);
-        const bool playing = dk.uiPlaying.load() || dk.uiPending.load();
-        if (trackAudBtn.getToggleState()) audWasPlaying = playing;
-        else if (playing && ! audWasPlaying) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, deck);   // cut it off
-    };
+    trackAudBtn.setTooltip ("AUDITION NOTE: on = when you move a TONE or FX knob, the note it changes plays (with its effects), like the NOTE PITCH knob. Off = the sound stops at once");
+    trackAudBtn.onClick = [this] { if (! trackAudBtn.getToggleState()) proc.getKit (deck).cutNow(); };
     audHook.f = [this] { auditionPoke(); };
     for (auto* b : { &velBtn, &hitBtn, &pitchBtn }) { toggle (*b, ck::sky); b->setRadioGroupId (200 + deck); b->onClick = [this] { repaint(); }; }
     pitchBtn.setTooltip ("PITCH: drag a lit step up / down (or scroll on it) to change its pitch in semitones; its length stays. The number on each step is its pitch. "
@@ -2286,7 +2280,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         addAndMakeVisible (dc);
         dc->setTooltip ("Dice: roll a new " + juce::String (bd::rowNames[r]).toLowerCase() + " part");
         dc->onClick = [this, r] { proc.backup ("before dice row", true); proc.getKit (deck).randomizeRow (r, totalSteps(), rnd); repaint(); };
-        auto* cl = clrB.add (new juce::TextButton ("CLEAR"));
+        auto* cl = clrB.add (new juce::TextButton (juce::CharPointer_UTF8 ("\xc3\x97")));
         addAndMakeVisible (cl);
         cl->setTooltip ("Clear the " + juce::String (bd::rowNames[r]).toLowerCase() + " row (this pattern)");
         cl->onClick = [this, r] { proc.backup ("before clear row", true); proc.getKit (deck).clearRow (r); repaint(); };
@@ -2341,10 +2335,9 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         b->setTooltip (b == &inspPrev ? "The rank's slice before this one" : "The rank's next slice");
         b->onClick = [this, b] { setSel (insp, proc.getKit (deck).rs[insp].sel.load() + (b == &inspPrev ? -1 : 1), true); };
     }
-    // AUDITION TRACK listens to every rank knob (TONE, FX) and the note pitch knob
+    // AUDITION NOTE listens to every rank knob (TONE, FX); the NOTE PITCH knob plays its note already
     for (auto* kn : knobs) kn->addMouseListener (&audHook, false);
     for (auto* kn : fxKnobs) kn->addMouseListener (&audHook, false);
-    noteK.addMouseListener (&audHook, false);
     toneBtn.onClick = [this] { setBank (false); };
     fxBtn.onClick = [this] { setBank (true); };
     setView ((bool) proc.apvts.state.getProperty ("kitPads" + juce::String (d), false));
@@ -2458,12 +2451,10 @@ void KitPage::resized()
         for (int r = 0; r < bd::numRows; ++r)
             for (auto* b : { diceB[r], clrB[r], swB[r], revB[r] })
             {
-                // dice, CLEAR (wider: clears this row of the pattern), swing, reverse
                 const int k = b == diceB[r] ? 0 : b == clrB[r] ? 1 : b == swB[r] ? 2 : 3;
-                const int bx = x + (k == 0 ? 0 : k == 1 ? 30 : 30 + 56 + (k - 2) * 30), bw = k == 1 ? 54 : 28;
-                b->setBounds (r == insp ? juce::Rectangle<int> (bx, by, bw, bh) : juce::Rectangle<int>());
+                b->setBounds (r == insp ? juce::Rectangle<int> (x + k * 30, by, 28, bh) : juce::Rectangle<int>());
             }
-        x += 3 * 30 + 56 + 10;
+        x += 4 * 30 + 10;
         put (toneBtn, 52); put (fxBtn, 40); x += 8;
         {
             const int kh = st.getHeight() - 6;
@@ -3012,8 +3003,18 @@ void KitPage::duckMenu (int r)
 void KitPage::auditionPoke()
 {
     if (! trackAudBtn.getToggleState()) return;
-    auto& dk = proc.getDeck (deck);
-    if (! dk.uiPlaying.load() && ! dk.uiPending.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, deck);
+    auto& kt = proc.getKit (deck);
+    if (kt.uiStep.load() >= 0) return;   // the kit is playing: you hear the change already
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - audLast < 140) return;     // while you drag: again every 140 ms
+    audLast = now;
+    auto k = kt.getKitForGui();
+    if (k == nullptr || insp < 0 || insp >= bd::numRows || k->rows[insp].empty()) return;
+    // the note you picked (on this rank), else the rank's own slice
+    const int p = kt.editPat.load();
+    int hit = juce::jlimit (0, (int) k->rows[insp].size() - 1, kt.rs[insp].sel.load()), semis = 0;
+    if (noteValid() && noteR == insp && kt.hitAt (p, noteR, noteSt) > 0) { hit = kt.hitAt (p, noteR, noteSt) - 1; semis = kt.semisAt (p, noteR, noteSt); }
+    proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, insp * 256 + hit, (double) semis);
 }
 
 void KitPage::showDuckShape (int r)
@@ -6396,8 +6397,9 @@ void EqScreen::mouseDown (const juce::MouseEvent& e)
                     }
                     set ("eqOut", 0.f);
                     break;
-                case tgSmpRec:  setG ("rec", val0 ("rec") > 0.5f ? 0.f : 1.f); break;
-                case tgSmpTo:   setG ("recTarget", (float) (((int) val0 ("recTarget") + 1) % Params::numDecks)); break;
+                case tgSmpRec:  if (val0 ("rec") < 0.5f && onRecPress) onRecPress();
+                                setG ("rec", val0 ("rec") > 0.5f ? 0.f : 1.f); break;
+                case tgSmpTo:   if (onToPick) onToPick(); setG ("recTarget", (float) (((int) val0 ("recTarget") + 1) % Params::numDecks)); break;
                 case tgSmpBar:  setG ("recQuant", val0 ("recQuant") > 0.5f ? 0.f : 1.f); break;
                 case tgSmpMon:  setG ("inMon", val0 ("inMon") > 0.01f ? 0.f : 0.8f); break;
                 default:
@@ -6489,7 +6491,7 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     addAndMakeVisible (vis);
     vis.setLabel ("VIS-" + juce::String (d + 1) + "  SIGNAL MONITOR");
     addAndMakeVisible (eq);
-    eq.onModeChange = [this] { vis.setVisible (true); };
+    eq.onModeChange = [this] { vis.setVisible (true); if (eq.mode == 1) { recToPicked = false; recToOwnDeck(); } };   // SAMPLER: records into this deck
     title.setText ("DECK " + juce::String (d + 1), juce::dontSendNotification);
     title.setFont (ck::serif (17.f));
     title.setJustificationType (juce::Justification::centred);
@@ -6743,7 +6745,7 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
             scrTabs[k].setButtonText (sn[k]);
             scrTabs[k].setColour (juce::TextButton::buttonOnColourId, col);
             scrTabs[k].setColour (juce::TextButton::textColourOnId, ink);
-            scrTabs[k].onClick = [this, k] { setScreenMode (k); };
+            scrTabs[k].onClick = [this, k] { if (k == 1) { recToPicked = false; recToOwnDeck(); } setScreenMode (k); };
         }
         const char* gn[2] { "CHOP  STUTTER  REPEAT", "GLITCH  TIME" };
         for (int k = 0; k < 2; ++k)
@@ -6784,6 +6786,12 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
         addG (smpCtrls, "rec", "REC", rec);
         addG (smpCtrls, "recTarget", "To Deck", col);
         addG (smpCtrls, "recQuant", "Bar Sync", ck::phos);
+        recHook.f = [this] { if (! recToPicked && proc.apvts.getRawParameterValue ("rec")->load() < 0.5f) recToOwnDeck(); };
+        eq.onRecPress = [this] { if (! recToPicked) recToOwnDeck(); };
+        eq.onToPick = [this] { recToPicked = true; };
+        toHook.f = [this] { recToPicked = true; };
+        smpCtrls[1]->addMouseListener (&recHook, true);
+        smpCtrls[2]->addMouseListener (&toHook, true);
         addG (smpCtrls, "inMon", "Monitor", col);
         addChildComponent (smpWav);
         smpWav.setTooltip ("The last recording: drag it onto any deck, or out to your DAW / Finder");
@@ -7393,6 +7401,12 @@ void DeckStrip::layoutPage (juce::Rectangle<int> r)
                                   ? cell.withSizeKeepingCentre (cw - 6, 44) : cell);
         }
     }
+}
+
+void DeckStrip::recToOwnDeck()
+{
+    if (auto* prm = proc.apvts.getParameter ("recTarget"))
+        if (juce::roundToInt (prm->convertFrom0to1 (prm->getValue())) != deck) prm->setValueNotifyingHost (prm->convertTo0to1 ((float) deck));
 }
 
 void DeckStrip::setScreenMode (int m)
@@ -11412,6 +11426,7 @@ void MeltdeckEditor::trackActivity (float dt)
     for (size_t i = 0; i < watched.size(); ++i)
     {
         auto& w = watched[i];
+        if (w.pc == nullptr || w.pc->param == nullptr) continue;   // gone (made again): skipped until the list is collected again
         const float v = w.pc->param->getValue();
         const float d = std::abs (v - w.last);
         if (d < 0.0015f) continue;
@@ -11421,7 +11436,7 @@ void MeltdeckEditor::trackActivity (float dt)
         skin.activity = juce::jmin (1.5f, skin.activity + amt * 0.25f);
         if (! w.pc->isShowing()) continue;
         const auto b = w.pc->getLocalBounds().toFloat();
-        const auto pos = board.getLocalPoint (w.pc, b.getCentre().translated (0.f, -4.f));
+        const auto pos = board.getLocalPoint (w.pc.getComponent(), b.getCentre().translated (0.f, -4.f));
         auto existing = std::find_if (skin.pings.begin(), skin.pings.end(), [&] (const Ping& p) { return p.seed == (int) i && p.age < 0.25f; });
         if (existing != skin.pings.end()) { existing->amt = juce::jmin (1.5f, existing->amt + amt * 0.5f); existing->age = 0.f; existing->pos = pos; }
         else if (skin.pings.size() < 40)

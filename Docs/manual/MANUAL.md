@@ -210,7 +210,7 @@ The app remembers the scroll place for each deck. A DUCK link to a rank that is 
 
 **Second row**: `<` `>` (2 bars back / on), **FOLLOW** (the view follows the playhead), **zoom** (1, 2, 4, 8 or 16 bars on screen; keys `-` and `=`), **GROOVE**, **DICE ALL**, **CLEAR**, **RESCAN**, **COPY**, **PASTE**, **DUP**.
 
-**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **CLEAR** (clears this rank's row in the pattern; you can undo it), the knob bank, with each knob's name and value beside it (TONE: VOLUME, PITCH, ATTACK, SUSTAIN, LOW, MID, HIGH, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
+**Each rank**: name (click it while paused to hear the rank), `< slice >`, **M** mute, **S** solo, **?** dice, **×** clear (clears this rank's row in the pattern; UNDO brings it back), the knob bank, with each knob's name and value beside it (TONE: VOLUME, PITCH, ATTACK, SUSTAIN, LOW, MID, HIGH, or FX: reverb, delay, drive, crush, filter, chop, glitch), **DK** (duck cable), **SW** (swing), **◀** (reverse). **SWING box** (SW 62% …): the amount for every rank with SW lit. **SW** = 1/16 swing: the 2nd 1/16 of each 1/8 comes late (use it for hats in 1/16s). **SW8** = 1/8 swing: the "and" of each beat comes late (use it for hats or chords in 1/8s; 1/16 swing does not move hits that sit on 1/8s). Drag-out files have the swing too.
 
 **PITCH and TEMPO FIT**: a rank's **ROW PITCH** knob moves the pitch only. The slices stay as long as before (they are time-stretched). With the deck on **SYNC**, every slice also plays at the master tempo. For example, a track at 100 BPM with a master at 125 BPM: each slice is 1.25 times shorter, and its pitch stays the same. With SYNC off, the slices play as cut. The drag-outs do the same.
 
@@ -292,7 +292,7 @@ The same grid in the Cyber City skin:
 
 ---
 
-**AUDITION TRACK** (bottom strip, next to BANDS): when it is lit, a touch on any TONE, FX or NOTE PITCH knob starts the track (loop and kit), so you hear your change at once. Click it off: the track stops at once (if it was already playing before you turned AUDITION TRACK on, it keeps playing). The **AUDITION** button in the header is different: it plays one hit when you place or change a note.
+**AUDITION NOTE** (bottom strip, next to BANDS): when it is lit, moving a TONE or FX knob plays the note it changes, with its effects (the note you picked on that rank, else the rank's slice), the same way the NOTE PITCH knob plays its note. While you drag, it plays again every 140 ms. While the track plays you hear the change anyway, so it does not add a hit. Click it off: the sound stops at once. The **AUDITION** button in the header is different: it plays one hit when you place or change a note.
 
 ## 7. KIT tab: pad view
 
@@ -392,7 +392,7 @@ The panel on the right of the open deck has three tabs over its screen.
 
 ![SAMPLER screen](img/11-screen-sampler.png)
 
-Record audio into a deck: **SOURCE** (the app input, or computer audio), **TO DECK**, **REC**, **BAR SYNC** (start and stop on a bar), **MONITOR** (hear the input), **TAKE WAV** (drag the recording out).
+Record audio into a deck: **SOURCE** (the app input, or computer audio), **TO DECK**, **REC**, **BAR SYNC** (start and stop on a bar), **MONITOR** (hear the input), **TAKE WAV** (drag the recording out). **TO DECK starts on this deck:** when you open a deck's SAMPLER tab (or press its REC), the recording goes into that same deck. Change TO DECK there to record into another deck; that choice stays until you open the tab again. (REC TO in the top bar is the same setting.)
 
 ### VIS + MACROS
 

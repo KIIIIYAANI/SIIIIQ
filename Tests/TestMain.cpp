@@ -1,3 +1,4 @@
+#include <set>
 // Headless test: load a track, separate stems, play through the engine, check stem muting, snapshot the UI.
 #include "../Source/StemSeparator.h"
 #include "../Source/AudioPanel.h"
@@ -3100,20 +3101,24 @@ int main (int argc, char** argv)
                         check (ok2, "kit: Cmd + drag sideways picks another slice (the note stays), a drag up makes it louder");
                     }
                     {
-                        // AUDITION TRACK: on + a knob touch = the deck plays; off = it stops at once
+                        // AUDITION NOTE: on + a knob touch (track stopped) = the rank's note plays; off = the sound is cut at once
                         auto& dk = proc.getDeck (0);
                         const bool wasPlaying = dk.uiPlaying.load();
                         if (wasPlaying) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); pump (60); }
+                        juce::AudioBuffer<float> bb (2, 512); juce::MidiBuffer mb2;
+                        for (int i = 0; i < 400; ++i) { bb.clear(); proc.processBlock (bb, mb2); }   // the tails die away
                         auto& ab = kp->trackAuditionButton();
                         ab.triggerClick(); pump (30);
-                        kp->pokeAudition(); pump (120);
-                        juce::AudioBuffer<float> bb (2, 512); juce::MidiBuffer mb2;
-                        for (int i = 0; i < 40; ++i) proc.processBlock (bb, mb2);
-                        const bool plays = dk.uiPlaying.load() || dk.uiPending.load();
+                        kp->pokeAudition();
+                        double e1 = 0.0;
+                        for (int i = 0; i < 20; ++i) { bb.clear(); proc.processBlock (bb, mb2); e1 += bb.getRMSLevel (0, 0, 512); }
                         ab.triggerClick(); pump (30);
-                        for (int i = 0; i < 4; ++i) proc.processBlock (bb, mb2);
-                        const bool stops = ! dk.uiPlaying.load();
-                        check (plays && stops, "AUDITION TRACK: a knob touch plays the track, turning it off stops it at once");
+                        double e2 = 0.0;
+                        for (int i = 0; i < 4; ++i) { bb.clear(); proc.processBlock (bb, mb2); }
+                        for (int i = 0; i < 20; ++i) { bb.clear(); proc.processBlock (bb, mb2); e2 += bb.getRMSLevel (0, 0, 512); }
+                        const bool stillStopped = ! dk.uiPlaying.load();
+                        std::cout << "    (audition note) sound " << e1 << " -> after off " << e2 << "\n";
+                        check (e1 > 1.0e-3 && e2 < e1 * 0.05 && stillStopped, "AUDITION NOTE: a knob touch plays the rank's note (the track stays stopped), off cuts it at once");
                         if (wasPlaying && ! dk.uiPlaying.load()) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); pump (60); }
                     }
                 }
@@ -3310,6 +3315,23 @@ int main (int argc, char** argv)
                                "LOOP CLOCK: moved " + juce::String (drawn) + " times over " + juce::String (st0->spec.loopBeats(), 2) + " beats");
                     }
                     else check (false, "loop spectrogram: deck found");
+                }
+                {
+                    // SAMPLER: opening a deck's SAMPLER tab sets REC TO that deck (each deck its own)
+                    std::vector<ui::DeckStrip*> sts;
+                    std::function<void (juce::Component*)> findAll = [&] (juce::Component* c) { if (auto* d = dynamic_cast<ui::DeckStrip*> (c)) sts.push_back (d); for (auto* ch : c->getChildren()) findAll (ch); };
+                    findAll (ed.get());
+                    auto* tg = proc.apvts.getParameter ("recTarget");
+                    std::set<int> got;
+                    for (auto* st : sts)
+                    {
+                        tg->setValueNotifyingHost (tg->convertTo0to1 (st == sts.front() ? 3.f : 0.f));
+                        st->pressSamplerTab(); pump (20);
+                        got.insert (juce::roundToInt (tg->convertFrom0to1 (tg->getValue())));
+                        st->pressEqTab(); pump (20);
+                    }
+                    tg->setValueNotifyingHost (tg->convertTo0to1 (0.f));
+                    check (sts.size() == 4 && got.size() == 4, "SAMPLER tab: each deck's tab sets REC TO its own deck (" + juce::String ((int) got.size()) + " of " + juce::String ((int) sts.size()) + ")");
                 }
                 if (startedForSplit) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); rms (proc, 10); }
             }

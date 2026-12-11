@@ -335,6 +335,7 @@ public:
     // audio thread
     void render (juce::AudioBuffer<float>& out, int n, const BeatContext& ctx, bool on, bool playing, float gain, float pan);
     void audition (int row, int hit, int st = 0);   // st = semitones
+    void cutNow() { pendingCut.store (true); }   // AUDITION NOTE off: every sounding hit stops now (a 4 ms fade)
     void padDown (int pad, int velocity, int at = 0);   // audio thread (commands / MIDI); at = sample offset in this block
     void padUp (int pad);
     // MIDI note (channel 0-15, note) -> pad, or -1. Learn: the next note-on goes to padLearn.
@@ -443,5 +444,6 @@ public:
 private:
     int hitNow[numRows] {};   // the slice each row played last (its bus is the row's bus now; -1 = none yet)
     std::atomic<int> pendingAudition { -1 };
+    std::atomic<bool> pendingCut { false };   // cut every sounding hit now (AUDITION NOTE off)
 };
 } // namespace bd

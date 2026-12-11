@@ -907,15 +907,16 @@ private:
     juce::OwnedArray<Knob> knobs;                 // numRows x 7 (TONE)
     juce::OwnedArray<Knob> fxKnobs;               // numRows x 7 (FX)
     juce::TextButton toneBtn { "TONE" }, fxBtn { "FX" }, bandsBtn { "BANDS" };
-    // AUDITION TRACK: on = a touch on any rank knob plays the deck (loop + kit), so you hear the change; off = it stops
-    // at once (unless it was playing before you turned it on)
-    juce::TextButton trackAudBtn { "AUDITION TRACK" };
-    bool audWasPlaying = false;
+    // AUDITION NOTE: on = moving a TONE / FX knob plays the note it changes (the picked note, else the rank's slice), with
+    // its effects, as the NOTE PITCH knob does; off = the sound is cut at once
+    juce::TextButton trackAudBtn { "AUDITION NOTE" };
+    juce::uint32 audLast = 0;
     void auditionPoke();
     struct AudHook : juce::MouseListener
     {
         std::function<void()> f;
         void mouseDown (const juce::MouseEvent&) override { if (f) f(); }
+        void mouseDrag (const juce::MouseEvent&) override { if (f) f(); }
         void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override { if (f) f(); }
     } audHook;
 public:
@@ -996,6 +997,7 @@ class EqScreen : public juce::Component, private juce::Timer
 {
 public:
     EqScreen (MeltdeckProcessor& p, int deck);
+    std::function<void()> onRecPress, onToPick;   // SAMPLER REC / TO DECK tags (the deck strip picks the target)
     void paint (juce::Graphics&) override;
     bool hitTest (int x, int y) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -1253,6 +1255,18 @@ public:
 private:
     int fxGroup = 0;
     juce::OwnedArray<ParamControl> eqCtrls, eqBandBtns, smpCtrls, msCtrls;
+    // SAMPLER: REC records into this deck by default. "To Deck" changed here = your choice until the tab is opened again
+    bool recToPicked = false;
+    void recToOwnDeck();
+    struct SmpHook : juce::MouseListener
+    {
+        std::function<void()> f;
+        void mouseDown (const juce::MouseEvent&) override { if (f) f(); }
+    } recHook, toHook;
+public:
+    void pressSamplerTab() { scrTabs[1].triggerClick(); }   // (tests)
+    void pressEqTab() { scrTabs[0].triggerClick(); }
+private:
     juce::Rectangle<int> scrCtrlArea;
     juce::OwnedArray<VertTab> vTabs;               // KIT, LOOP, MORE
     juce::OwnedArray<StemSlide> stemSlides;
@@ -1534,7 +1548,8 @@ private:
     void updateMeltdown (float dt, double now);
     void trackActivity (float dt);
     void applySkin();
-    struct Watched { ui::ParamControl* pc; ui::Plate* plate; float last; };
+    // (safe pointers: a deck part can be made again while the list still holds its old controls)
+    struct Watched { juce::Component::SafePointer<ui::ParamControl> pc; juce::Component::SafePointer<ui::Plate> plate; float last; };
     std::vector<Watched> watched;
     void collectWatched();
     void layoutBoard();

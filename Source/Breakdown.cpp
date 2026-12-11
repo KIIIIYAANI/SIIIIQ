@@ -1834,6 +1834,8 @@ void KitPlayer::render (juce::AudioBuffer<float>& out, int n, const BeatContext&
     if (! tl.isLocked() || kit == nullptr) { uiStep.store (-1); padEvts.clear(); return; }
     if (n > (int) scratchL.size()) n = (int) scratchL.size();
     for (int r = 0; r < numRows; ++r) { trigAt[r].clear(); trigHit[r].clear(); }
+    if (pendingCut.exchange (false))
+        for (int r = 0; r < numRows; ++r) rows[r].stop (outRate, juce::jmax (1, (int) (0.004 * outRate)));   // (a 4 ms fade, no click)
     if (const int a = pendingAudition.exchange (-1); a >= 0)
     {
         const int r = juce::jlimit (0, numRows - 1, (a >> 8) & 0xff);
