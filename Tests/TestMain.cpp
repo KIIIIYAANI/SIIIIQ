@@ -2338,6 +2338,19 @@ int main (int argc, char** argv)
                            "slice edit window: LENGTH and CENTRE wheels change the slice; \"1.2k\" types as 1200 Hz");
                     check (std::abs (se.lengthKnob().getValueFromText ("2.5 s") - 2500.0) < 1.0 && std::abs (se.radiusKnob().getValueFromText ("1.5") - 1.5) < 0.01,
                            "slice edit window: values type in (\"2.5 s\" = 2500 ms LENGTH, \"1.5\" = 1.5 oct RADIUS)");
+                    {
+                        // a right-click in the slice editor never acts: the arrows do not step, the view does not move the start
+                        se.setVisible (true);   // (as in its pop-up window)
+                        auto& nb = se.nextSliceButton();
+                        const bool guarded = se.rightClickTaken (nb.getBounds().getCentre());
+                        const double st0 = kit.getKitForGui()->rows[r0][0].start;
+                        juce::ModifierKeys rm (juce::ModifierKeys::rightButtonModifier);
+                        auto vp = se.viewArea().getCentre();
+                        juce::MouseEvent re (juce::Desktop::getInstance().getMainMouseSource(), vp, rm, 0.f, 0.f, 0.f, 0.f, 0.f, &se, &se, juce::Time::getCurrentTime(), vp, juce::Time::getCurrentTime(), 1, false);
+                        se.mouseDown (re); se.mouseUp (re);
+                        const bool stayed = std::abs (kit.getKitForGui()->rows[r0][0].start - st0) < 0.5 && se.currentHit() == 0;
+                        check (guarded && stayed, "slice edit: a right-click never acts (the arrows are guarded, the view keeps the start)");
+                    }
                     if (kit.getKitForGui()->canMix())
                     {
                         se.stemKnob (3).setValue (0.5, juce::sendNotificationSync);

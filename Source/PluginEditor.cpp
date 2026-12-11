@@ -517,6 +517,26 @@ void RightClickGuard::mouseDown (const juce::MouseEvent& e)
     }
 }
 
+// A pop-up window is not under the main window's guard: this wraps its content so a right-click there never acts
+// either (a button does not click, a knob gives its menu)
+namespace
+{
+struct GuardedPopup : public juce::Component
+{
+    explicit GuardedPopup (std::unique_ptr<juce::Component> c) : inner (std::move (c)), guard (*this)
+    {
+        addAndMakeVisible (*inner);
+        addAndMakeVisible (guard);
+        setSize (inner->getWidth(), inner->getHeight());
+    }
+    void resized() override { inner->setBounds (getLocalBounds()); guard.setBounds (getLocalBounds()); }
+    void childBoundsChanged (juce::Component* c) override { if (c == inner.get() && inner->getBounds() != getLocalBounds()) setSize (inner->getWidth(), inner->getHeight()); }
+    std::unique_ptr<juce::Component> inner;
+    RightClickGuard guard;
+};
+}
+std::unique_ptr<juce::Component> ui::guardedPopup (std::unique_ptr<juce::Component> c) { return std::make_unique<GuardedPopup> (std::move (c)); }
+
 ParamControl::ParamControl (MeltdeckProcessor& p, const juce::String& id, const juce::String& text_, juce::Colour accent) : proc (p)
 {
     target = proc.targetForParam (id);
@@ -1937,7 +1957,7 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
     refreshDragOptsTip();
     dragOpts.onClick = [this]
     {
-        juce::CallOutBox::launchAsynchronously (std::make_unique<KitOutPanel> (proc, deck, col), dragOpts.getScreenBounds(), nullptr);
+        juce::CallOutBox::launchAsynchronously (guardedPopup (std::make_unique<KitOutPanel> (proc, deck, col)), dragOpts.getScreenBounds(), nullptr);
     };
     for (auto* ctl : std::initializer_list<juce::Component*> { &recBtn, &nrBtn, &nrCombo, &fullBtn, &eraseBtn, &learnBtn })
         addChildComponent (ctl);
@@ -3035,7 +3055,7 @@ void KitPage::showDuckShape (int r)
     auto panel = std::make_unique<DuckPanel> (juce::String ("DUCK  ") + bd::rowNames[r] + (ds >= 0 ? juce::String (" UNDER ") + bd::rowNames[ds] : juce::String (" (OFF)")),
                                               std::move (rows), shape, kitRowCol[r]);
     auto area = localAreaToGlobal (juce::Rectangle<float> (cols().dk - 4.f, rowRect (r).getY(), 28.f, (float) rowH).toNearestInt());
-    juce::CallOutBox::launchAsynchronously (std::move (panel), area, nullptr);
+    juce::CallOutBox::launchAsynchronously (guardedPopup (std::move (panel)), area, nullptr);
 }
 
 //==============================================================================
@@ -3171,6 +3191,9 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     syncKnobs();
     centre();
     refilter();
+    rclick::flag (*this);   // a right-click on the window itself comes to mouseDown (the title: the slice menu)
+    rcGuard = std::make_unique<RightClickGuard> (*this);
+    addAndMakeVisible (*rcGuard);
     startTimerHz (30);   // the playhead, and the filtered view after a band change
 }
 
@@ -3231,6 +3254,7 @@ void SliceStartPanel::syncKnobs()
         {
             stemK[i].setValue (g[i], juce::dontSendNotification);
             stemK[i].setDoubleClickReturnValue (true, d[i]);
+            stemK[i].defaultValue = d[i];
             stemK[i].setEnabled (can);
         }
         stemsOffBtn.setEnabled (x->mixed());
@@ -3406,6 +3430,9 @@ TakeLanesPanel::TakeLanesPanel (MeltdeckProcessor& p, int d, int r, int h, juce:
     hearBtn.onClick = [this] { proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit); };
     offBtn.onClick = [this] { proc.setSliceTakes (deck, row, hit, nullptr); rebuild(); repaint(); };
     rebuild();
+    rclick::flag (*this);
+    rcGuard = std::make_unique<RightClickGuard> (*this);
+    addAndMakeVisible (*rcGuard);
     startTimerHz (30);
 }
 
@@ -3580,6 +3607,7 @@ void TakeLanesPanel::timerCallback()
 
 void TakeLanesPanel::resized()
 {
+    if (rcGuard != nullptr) rcGuard->setBounds (getLocalBounds());
     auto r = getLocalBounds().reduced (10).removeFromBottom (26);
     addBtn.setBounds (r.removeFromLeft (90).reduced (2, 0));
     cellsBtn.setBounds (r.removeFromLeft (100).reduced (2, 0));
@@ -3705,7 +3733,7 @@ void TakeLanesPanel::paint (juce::Graphics& g)
 
 void TakeLanesPanel::mouseDown (const juce::MouseEvent& e)
 {
-    if (! can) return;
+    if (! can || e.mods.isPopupMenu()) return;   // a right-click never picks, moves or adds
     auto t = cur();
     dragTake = -1; paintTake = -1; lastCell = -1;
     if (overview().contains (e.position))
@@ -3810,6 +3838,7 @@ bool SliceStartPanel::keyPressed (const juce::KeyPress& key)
 
 void SliceStartPanel::resized()
 {
+    if (rcGuard != nullptr) rcGuard->setBounds (getLocalBounds());
     {
         int x = 8;
         for (auto* b : { &prevSliceBtn, &nextSliceBtn, &prevRankBtn, &nextRankBtn }) { b->setBounds (x, 4, 23, 20); x += b == &nextSliceBtn ? 29 : 24; }
@@ -3986,6 +4015,12 @@ juce::Rectangle<float> SliceStartPanel::labelOf (const Knob& kn) const
 
 void SliceStartPanel::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.mods.isPopupMenu())
+    {
+        // right-click: menus only, never a click (the title: the menu of every slice)
+        if (titleArea().contains (e.position)) sliceMenu();
+        return;
+    }
     // a click on a wheel's name or value: type a value (as a click on the wheel does)
     for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK, &stemK[0], &stemK[1], &stemK[2], &stemK[3] })
         if (kn->isEnabled() && labelOf (*kn).contains (e.position)) { kn->startTyping(); return; }
@@ -4401,7 +4436,7 @@ void KitPage::addLookItems (juce::PopupMenu& m, int r)
     {
         if (safe == nullptr) return;
         auto c = safe->cols();
-        juce::CallOutBox::launchAsynchronously (std::make_unique<RankColourPicker> (r),
+        juce::CallOutBox::launchAsynchronously (guardedPopup (std::make_unique<RankColourPicker> (r)),
             safe->localAreaToGlobal (juce::Rectangle<float> (c.name, safe->rowRect (r).getY(), c.hitL - c.name, (float) safe->rowH).toNearestInt()), nullptr);
     });
     sw.addItem ("This rank's default", [r, changed] { ui::prefs().rowCol[r] = ui::UiPrefs::defaultColours()[r]; changed(); });
@@ -6991,7 +7026,7 @@ void DeckStrip::showDuckShape (bool cable, juce::Component* near)
     };
     auto panel = std::make_unique<DuckPanel> ((cable ? "DUCK UNDER CABLE TARGET  DECK " : "LOOP / KIT DUCK  DECK ") + juce::String (deck + 1)
                                               + "   (shape is shared)", std::move (rows), shape, col);
-    auto& box = juce::CallOutBox::launchAsynchronously (std::move (panel), near->getScreenBounds(), nullptr);
+    auto& box = juce::CallOutBox::launchAsynchronously (guardedPopup (std::move (panel)), near->getScreenBounds(), nullptr);
     box.setDismissalMouseClicksAreAlwaysConsumed (false);
 }
 
@@ -10467,11 +10502,11 @@ void MeltdeckEditor::showLayoutMenu()
     {
         if (safe == nullptr || res < 5000 || res > 5003) return;
         const int d = res - 5000;
-        juce::CallOutBox::launchAsynchronously (std::make_unique<DeckColourPicker> (ui::prefs().deckC[d], [safe, d] (juce::Colour c)
+        juce::CallOutBox::launchAsynchronously (guardedPopup (std::make_unique<DeckColourPicker> (ui::prefs().deckC[d], [safe, d] (juce::Colour c)
         {
             // (the decks are made again in their new colours: not inside this click)
             juce::MessageManager::callAsync ([safe, d, c] { if (safe != nullptr) { safe->keepLayout(); ui::prefs().deckC[d] = c; safe->prefsApplied(); ui::prefs().keep(); } });
-        }), safe->localAreaToGlobal (safe->getLocalArea (&safe->layoutBtn, safe->layoutBtn.getLocalBounds())), nullptr);
+        })), safe->localAreaToGlobal (safe->getLocalArea (&safe->layoutBtn, safe->layoutBtn.getLocalBounds())), nullptr);
     });
 }
 

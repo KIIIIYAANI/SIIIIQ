@@ -45,6 +45,7 @@ inline void flag (juce::Component& c) { c.getProperties().set ("rclick", true); 
 void setMenu (juce::Component& c, std::function<void()> fn);
 bool callMenu (juce::Component& c);
 }
+std::unique_ptr<juce::Component> guardedPopup (std::unique_ptr<juce::Component>);   // a pop-up's content, right-click guarded
 class RightClickGuard : public juce::Component
 {
 public:
@@ -403,6 +404,8 @@ private:
     void applyStems();
     juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" },
                      resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" }, setStartBtn { "SET START" }, setEndBtn { "SET END" };
+    // a right-click never acts here (this window is not under the main window's guard): menus only
+    std::unique_ptr<RightClickGuard> rcGuard;
     juce::uint32 refilterDue = 0;   // when the filtered view is due again (0 = not)
     double shownPlay = -2.0;        // the playhead drawn last (source samples; < 0 = none)
     double playPos() const;         // where this slice plays now (< 0 = it does not)
@@ -415,6 +418,8 @@ public:
     juce::TextButton& setStartButton() { return setStartBtn; }   // (tests)
     juce::TextButton& setEndButton() { return setEndBtn; }
     juce::Rectangle<float> viewArea() const { return view(); }
+    bool rightClickTaken (juce::Point<int> p) { return rcGuard != nullptr && rcGuard->takes (p); }   // (tests)
+    juce::TextButton& nextSliceButton() { return nextSliceBtn; }
     float xOf (double p) const { return posToX (p); }
 };
 
@@ -465,6 +470,9 @@ private:
     int paintTake = -1, paintLane = -1, lastCell = -1;       // painting cells (paintLane -1 = all lanes)
     bool paintMute = false;
     double shownPlay = -2.0;
+    std::unique_ptr<RightClickGuard> rcGuard;   // a right-click never acts here: menus only
+public:
+    bool rightClickTaken (juce::Point<int> p) { return rcGuard != nullptr && rcGuard->takes (p); }   // (tests)
 };
 
 // SLICE BANK BROWSER: every slice you saved, by category and song. Click = hear it (your speakers only), the star =
