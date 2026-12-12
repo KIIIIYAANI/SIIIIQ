@@ -233,7 +233,7 @@ Each step can have its own pitch, from -24 to +24 semitones. The length of the s
 
 **Slice edit**
 
-Right-click a rank name or its slice name and pick **Edit slice ... (start, length, frequencies)**. A window opens.
+Right-click a rank name, its slice name, or a note in the grid, and pick **Edit slice ... (start, length, frequencies)** (from a note: the slice that note plays). A window opens.
 
 - **Go to another slice** without closing the window: **◀ ▶** (top left) step to the slice before / after in this rank, **▲ ▼** to the rank above / below (only ranks with slices). Click the title (rank / slice name, with "▾") for a menu of every slice, by rank. The arrow keys do the same (click in the window first). Each new slice plays once.
 - **The strip at the top** shows the whole track through the slice's band. This is everything on those frequencies, from start to end. The lime mark is the slice. The light box is the part that the big view shows. Click the strip to look at that part.
@@ -663,6 +663,7 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 ## 17. Sessions and files
 
 - The session saves by itself within 5 seconds of a change, and backups are kept. After a crash, the next start offers the last autosave.
+- The session keeps every kit slice where it was cut. When you open it again, the slices (and the notes and slice edits on them) are the same, even if the app would now cut the track a little differently. Only **Rescan** cuts it again. A slice edit that no longer fits a slice is kept in the session; it is never deleted.
 - **MENU > Session**: New, Save, Save as, Open, Recent, Restore a backup.
 - Stems are written to `~/Music/SIIIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**). A split made before the full-range bass existed is made again once, when you load the track.
 - Recordings and takes: `~/Music/SIIIIQ/Recordings/`.

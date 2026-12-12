@@ -1712,8 +1712,56 @@ void MeltdeckProcessor::setExternalIOEnabled (bool shouldEnable)
 }
 
 //==============================================================================
+// every slice of a kit as the analysis cut it (before SLICE EDIT): "row~start,len,level,hz,name;..." rows split by "|"
+juce::String MeltdeckProcessor::hitsToString (const bd::KitData& k)
+{
+    juce::StringArray rows;
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        juce::StringArray hs;
+        for (auto& h : k.rows[r])
+            hs.add (juce::String (h.cutStart >= 0.0 ? h.cutStart : h.start, 1) + "," + juce::String (h.cutLen >= 0.0 ? h.cutLen : h.len, 1) + ","
+                    + juce::String (h.level, 5) + "," + juce::String (h.hz, 2) + "," + juce::URL::addEscapeChars (h.name, true));
+        rows.add (hs.joinIntoString (";"));
+    }
+    return rows.joinIntoString ("|");
+}
+
+bool MeltdeckProcessor::hitsFromString (const juce::String& v, bd::KitData& k)
+{
+    auto rows = juce::StringArray::fromTokens (v, "|", {});
+    if (rows.size() != bd::numRows || k.src == nullptr) return false;
+    std::vector<bd::Hit> out[bd::numRows];
+    for (int r = 0; r < bd::numRows; ++r)
+    {
+        const double n = (double) k.bufferFor (r).getNumSamples();
+        for (auto& it : juce::StringArray::fromTokens (rows[r], ";", {}))
+        {
+            auto f = juce::StringArray::fromTokens (it, ",", {});
+            if (f.size() < 5) continue;
+            bd::Hit h;
+            h.start = f[0].getDoubleValue(); h.len = f[1].getDoubleValue();
+            h.level = (float) f[2].getDoubleValue(); h.hz = (float) f[3].getDoubleValue();
+            h.name = juce::URL::removeEscapeChars (f[4]);
+            if (h.start < 0.0 || h.len <= 0.0 || h.start >= n) return false;   // not this audio (a slice may ring past the end)
+            out[r].push_back (h);
+        }
+    }
+    for (int r = 0; r < bd::numRows; ++r) k.rows[r] = std::move (out[r]);
+    return true;
+}
+
 void MeltdeckProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
+    // the kits' slices go with the session: reopened, every slice is where it was (not cut again, maybe a little elsewhere)
+    for (int i = 0; i < Params::numDecks; ++i)
+    {
+        auto k = kits[(size_t) i].getKitForGui();
+        auto s = decks[(size_t) i]->getSampleForGui();
+        if (k != nullptr && k->src != nullptr && s != nullptr && k->src->file == s->file
+            && (k->fromStems || ! s->hasStems || s->stemProgress.load() >= 0.999f))
+            apvts.state.setProperty ("kitHits" + juce::String (i), s->file.getFullPathName() + "#" + hitsToString (*k), nullptr);
+    }
     auto state = apvts.copyState();
     std::unique_ptr<juce::XmlElement> xml (state.createXml());
 
@@ -1915,6 +1963,8 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                 auto& kit = kits[(size_t) i];
                 kit.clearPattern (-2);
                 restoredKitFile[i] = dx->getStringAttribute ("kitFile");
+                savedCut[i] = apvts.state.getProperty (kitCutKey (i)).toString();
+                savedHits[i] = apvts.state.getProperty ("kitHits" + juce::String (i)).toString();
                 kit.bands.store (dx->getIntAttribute ("kitBands", 1) != 0);
                 const int ver = dx->getIntAttribute ("kitV");
                 const bool v2 = ver >= 2;
@@ -2159,11 +2209,11 @@ void MeltdeckProcessor::autoBreakDown()
         auto& kit = kits[(size_t) d];
         if (s == nullptr || s == kit.analysedFrom || kit.uiState.load() == 1) continue;
         if (s->hasStems && s->stemProgress.load() < 0.999f && kit.getKitForGui() != nullptr) continue;   // wait for the stems
-        breakDown (d);
+        breakDown (d, true);
     }
 }
 
-void MeltdeckProcessor::breakDown (int deck)
+void MeltdeckProcessor::breakDown (int deck, bool asSaved)
 {
     auto s = decks[(size_t) deck]->getSampleForGui();
     auto& kit = kits[(size_t) deck];
@@ -2172,10 +2222,29 @@ void MeltdeckProcessor::breakDown (int deck)
     kit.uiState.store (1);
     const auto grid = decks[(size_t) deck]->gridFor (*s);
     const int source = kit.sliceSrc.load();
-    std::weak_ptr<std::atomic<bool>> alive = aliveFlag;
-    juce::Thread::launch ([this, deck, s, grid, alive, source]
+    // the session's kit for this file was cut with (or without) the stems / the full-range bass stems: cut it the same way again,
+    // or the slices land elsewhere (the pattern's notes and the slice edits would point at other sounds)
+    int kitStems = -1; bool mixOnly = false;
+    if (asSaved)
     {
-        auto result = bd::analyse (s, grid, source);
+        auto f = juce::StringArray::fromTokens (savedCut[deck], "|", {});
+        if (f.size() >= 3 && f[0] == s->file.getFullPathName())
+        {
+            mixOnly = f[1].getIntValue() == 0;
+            kitStems = f[2].getIntValue() != 0 ? 1 : 0;
+        }
+    }
+    else { savedCut[deck].clear(); savedHits[deck].clear(); }   // RESCAN: a new cut, from what is there now
+    juce::String hitsBack;
+    if (asSaved && savedHits[deck].upToFirstOccurrenceOf ("#", false, false) == s->file.getFullPathName())
+        hitsBack = savedHits[deck].fromFirstOccurrenceOf ("#", false, false);
+    std::weak_ptr<std::atomic<bool>> alive = aliveFlag;
+    juce::Thread::launch ([this, deck, s, grid, alive, source, kitStems, mixOnly, hitsBack]
+    {
+        auto result = bd::analyse (s, grid, source, kitStems, mixOnly);
+        // a reopened session: its slices exactly as they were (once the stems it was cut from are here)
+        if (result != nullptr && hitsBack.isNotEmpty() && (result->fromStems || ! s->hasStems || mixOnly))
+            hitsFromString (hitsBack, *result);
         juce::MessageManager::callAsync ([this, deck, s, result, alive]
         {
             auto a = alive.lock();
@@ -2186,6 +2255,8 @@ void MeltdeckProcessor::breakDown (int deck)
             bool anyPattern = false;
             for (int q = 0; q < bd::numPats && ! anyPattern; ++q) anyPattern = k.patternHasNotes (q);
             if (result != nullptr) applySliceEdits (deck, *result);   // moved slice starts, kept with the session
+            if (result != nullptr && (result->fromStems || ! s->hasStems || s->stemProgress.load() >= 0.999f))   // (not the quick cut before the stems are ready)
+                apvts.state.setProperty (kitCutKey (deck), s->file.getFullPathName() + "|" + juce::String (result->fromStems ? 1 : 0) + "|" + juce::String (result->usedKitStems ? 1 : 0), nullptr);
             k.setKit (result, sameFile || (restoredKitFile[deck] == s->file.getFullPathName() && anyPattern));
             restoredKitFile[deck].clear();
             k.sourceFile = s->file.getFullPathName();
@@ -2314,21 +2385,25 @@ void MeltdeckProcessor::saveSliceEdits (int deck, const bd::KitData& kd)
                            + (x.mixed() || x.takes.on() ? ":" + juce::String (x.stemMix[0], 3) + ":" + juce::String (x.stemMix[1], 3) + ":" + juce::String (x.stemMix[2], 3) + ":" + juce::String (x.stemMix[3], 3) : juce::String())
                            + (x.takes.on() ? ":" + bd::takesToString (x.takes) : juce::String()));
             }
+    // saved edits that no slice of this cut matched stay in the session (a later cut may match them again)
+    for (auto& u : unmatchedEdits[deck])
+        if (! items.contains (u)) items.add (u);
     apvts.state.setProperty (sliceEditsKey (deck), items.isEmpty() ? juce::String() : nk->src->file.getFullPathName() + "|" + items.joinIntoString (";"), nullptr);
 }
 
 void MeltdeckProcessor::applySliceEdits (int deck, bd::KitData& k) const
 {
     const auto v = apvts.state.getProperty (sliceEditsKey (deck)).toString();
+    unmatchedEdits[deck].clear();
     if (v.isEmpty() || k.src == nullptr || v.upToFirstOccurrenceOf ("|", false, false) != k.src->file.getFullPathName()) return;
     for (auto& it : juce::StringArray::fromTokens (v.fromFirstOccurrenceOf ("|", false, false), ";", {}))
     {
         auto f = juce::StringArray::fromTokens (it, ":", {});
         if (f.size() < 4) continue;
         const int r = f[0].getIntValue(), i = f[1].getIntValue();
-        if (r < 0 || r >= bd::numRows || i < 0 || i >= (int) k.rows[r].size()) continue;
+        if (r < 0 || r >= bd::numRows || i < 0 || i >= (int) k.rows[r].size()) { unmatchedEdits[deck].add (it); continue; }
         auto& h = k.rows[r][(size_t) i];
-        if (std::abs (h.start - f[2].getDoubleValue()) > 1.0) continue;   // a different breakdown (RESCAN, new grid): skip it
+        if (std::abs (h.start - f[2].getDoubleValue()) > 1.0) { unmatchedEdits[deck].add (it); continue; }   // a different breakdown (RESCAN, new grid): kept, not applied
         const double cut = h.start, cutLen = h.len, end = h.start + h.len;
         if (f.size() >= 8)
         {
@@ -2562,6 +2637,8 @@ void MeltdeckProcessor::freshDeck (int deck)
     unloadDeck (deck);
     kits[(size_t) deck].resetAll();
     restoredKitFile[deck].clear();
+    savedCut[deck].clear();
+    savedHits[deck].clear();
     decks[(size_t) deck]->clearSeq (true, true);
     const auto prefix = Params::d (deck, "");
     for (auto* prm : getParameters())

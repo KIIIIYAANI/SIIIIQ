@@ -146,7 +146,7 @@ public:
     // Breakdown kits (one per deck) + the master Squash
     bd::KitPlayer& getKit (int i) { return kits[(size_t) i]; }
     std::atomic<int> kitFocusDeck { 0 };            // MIDI kit pads play this deck's kit (the open deck)
-    void breakDown (int deck);                       // (re)analyse the deck's track now (background thread)
+    void breakDown (int deck, bool asSaved = false);   // (re)analyse the deck's track now (background thread); asSaved = cut as the session's kit was
     int kitSteps (int deck) const;                   // pattern length in 1/16 steps
     // Drag-out: renders kit rows (bit mask) for the kit length at the master tempo into Recordings/Breakdown
     juce::File renderKitToFile (int deck, int rowMask, const juce::String& label);
@@ -187,6 +187,10 @@ public:
     void saveSliceEdits (int deck, const bd::KitData&);
     juce::String sliceEditsKey (int deck) const { return "sliceEdits" + juce::String (deck); }
     void applySliceEdits (int deck, bd::KitData& k) const;   // from the session, onto a fresh breakdown
+    static juce::String hitsToString (const bd::KitData&);           // a kit's slices, for the session
+    static bool hitsFromString (const juce::String&, bd::KitData&);  // and back (false: they don't fit this audio)
+    mutable juce::StringArray unmatchedEdits[Params::numDecks];   // saved edits no slice matched: kept in the session, never dropped
+    juce::String kitCutKey (int deck) const { return "kitCut" + juce::String (deck); }   // file|fromStems|usedKitStems
 
     // ---- Sessions (message thread): every run autosaves to its own file in the Sessions folder ----
     static juce::File sessionsFolder();
@@ -398,6 +402,8 @@ private:
     std::atomic<float> *mbOn = nullptr, *mbAmt = nullptr, *mbLow = nullptr, *mbMid = nullptr, *mbHigh = nullptr, *mbClip = nullptr, *mbX1 = nullptr, *mbX2 = nullptr;
     void autoBreakDown();
     juce::String restoredKitFile[Params::numDecks];   // a saved session's kit pattern belongs to this file
+    juce::String savedCut[Params::numDecks];          // a reopened session: how its kit was cut (kitCutKey), for the cuts of that file
+    juce::String savedHits[Params::numDecks];         // a reopened session: its kit's slices (kitHits), put back as they were
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MeltdeckProcessor)
 };

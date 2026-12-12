@@ -73,6 +73,7 @@ int main (int argc, char** argv)
     const auto testHome = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("siiq_test_home");
     testHome.deleteRecursively();
     setenv ("SIIQ_HOME", testHome.getFullPathName().toRawUTF8(), 1);
+    if (auto* ph = std::getenv ("SIIQ_PROBE_HOME")) setenv ("SIIQ_HOME", ph, 1);   // (probes: a copy of a real home, for its stems)
     juce::ScopedJuceInitialiser_GUI gui;
     if (argc >= 3 && juce::String (argv[1]) == "loadsession")
     {
@@ -85,11 +86,27 @@ int main (int argc, char** argv)
         src.copyFileTo (cp);
         const bool ok = proc.loadSession (cp);
         std::cout << "loadSession: " << (ok ? "OK" : "FAILED") << "\n";
-        for (int i = 0; i < 60; ++i) { rms (proc, 2); pump (50); }
+        for (int i = 0; i < (std::getenv ("SIIQ_PROBE_HOME") ? 500 : 60); ++i) { rms (proc, 2); pump (50); }
         for (int d = 0; d < Params::numDecks; ++d)
         {
             auto s = proc.getDeck (d).getSampleForGui();
             std::cout << "deck " << d + 1 << ": " << (s != nullptr ? s->file.getFullPathName().toStdString() : std::string ("(empty)")) << "\n";
+            auto k = proc.getKit (d).getKitForGui();
+            if (k == nullptr) continue;
+            int ed = 0;
+            for (int r = 0; r < bd::numRows; ++r) for (auto& h : k->rows[r]) ed += h.edited();
+            const auto v = proc.apvts.state.getProperty ("sliceEdits" + juce::String (d)).toString();
+            auto items = juce::StringArray::fromTokens (v.fromFirstOccurrenceOf ("|", false, false), ";", {});
+            items.removeEmptyStrings();
+            std::cout << "   slices edited in the kit: " << ed << " of " << items.size() << " saved\n";
+            for (auto& it : items)
+            {
+                auto f = juce::StringArray::fromTokens (it, ":", {});
+                const int r = f[0].getIntValue(), i = f[1].getIntValue();
+                const bool have = r >= 0 && r < bd::numRows && i < (int) k->rows[r].size();
+                std::cout << "     " << r << ":" << i << " saved cut " << f[2] << "  now " << (have ? juce::String (k->rows[r][(size_t) i].cutStart >= 0 ? k->rows[r][(size_t) i].cutStart : k->rows[r][(size_t) i].start, 1) : juce::String ("(no such slice)"))
+                          << " edited " << (have && k->rows[r][(size_t) i].edited()) << " (rank has " << (r < bd::numRows ? (int) k->rows[r].size() : 0) << ")\n";
+            }
         }
         return ok ? 0 : 1;
     }
@@ -2350,6 +2367,37 @@ int main (int argc, char** argv)
                         se.mouseDown (re); se.mouseUp (re);
                         const bool stayed = std::abs (kit.getKitForGui()->rows[r0][0].start - st0) < 0.5 && se.currentHit() == 0;
                         check (guarded && stayed, "slice edit: a right-click never acts (the arrows are guarded, the view keeps the start)");
+                    }
+                    {
+                        // a reopened session gets its slices back exactly as saved (not cut again a little elsewhere)
+                        auto k0 = kit.getKitForGui();
+                        const auto str = MeltdeckProcessor::hitsToString (*k0);
+                        auto cp = std::make_shared<bd::KitData> (*k0);
+                        for (auto& rw : cp->rows) rw.clear();
+                        const bool round = MeltdeckProcessor::hitsFromString (str, *cp) && cp->rows[r0].size() == k0->rows[r0].size()
+                                           && std::abs (cp->rows[r0][0].start - (k0->rows[r0][0].cutStart >= 0 ? k0->rows[r0][0].cutStart : k0->rows[r0][0].start)) < 0.5
+                                           && cp->rows[r0][0].name == k0->rows[r0][0].name;
+                        juce::MemoryBlock mb; proc.getStateInformation (mb);
+                        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+                        juce::String hv = xml != nullptr ? xml->getStringAttribute ("kitHits0") : juce::String();
+                        const bool saved = hv.contains ("#");
+                        // move slice 1 of the rank by 100 samples in the saved session: reopened, the slice is there
+                        const double want = (k0->rows[r0][0].cutStart >= 0 ? k0->rows[r0][0].cutStart : k0->rows[r0][0].start) + 100.0;
+                        auto rows = juce::StringArray::fromTokens (hv.fromFirstOccurrenceOf ("#", false, false), "|", {});
+                        auto hs = juce::StringArray::fromTokens (rows[r0], ";", {});
+                        auto f0 = juce::StringArray::fromTokens (hs[0], ",", {});
+                        f0.set (0, juce::String (want, 1)); hs.set (0, f0.joinIntoString (",")); rows.set (r0, hs.joinIntoString (";"));
+                        xml->setAttribute ("kitHits0", hv.upToFirstOccurrenceOf ("#", true, false) + rows.joinIntoString ("|"));
+                        xml->removeAttribute ("sliceEdits0");
+                        juce::MemoryBlock mb2; juce::AudioProcessor::copyXmlToBinary (*xml, mb2);
+                        proc.setStateInformation (mb2.getData(), (int) mb2.getSize());
+                        for (int i = 0; i < 400; ++i) { pump (25); if (auto kk = kit.getKitForGui(); kk != nullptr && kit.uiState.load() == 2 && ! kk->rows[r0].empty() && std::abs (kk->rows[r0][0].start - want) < 0.5) break; }
+                        auto k2 = kit.getKitForGui();
+                        const bool back = k2 != nullptr && ! k2->rows[r0].empty() && std::abs (k2->rows[r0][0].start - want) < 0.5;
+                        proc.setStateInformation (mb.getData(), (int) mb.getSize());   // (back as it was, for the tests after this)
+                        for (int i = 0; i < 400; ++i) { pump (25); if (auto kk = kit.getKitForGui(); kk != nullptr && kit.uiState.load() == 2 && ! kk->rows[r0].empty() && std::abs (kk->rows[r0][0].start - (want - 100.0)) < 0.5) break; }
+                        check (round && saved && back, juce::String ("SESSION SLICES: kept with the session ") + (saved ? "ok" : "NO") + ", read back " + (round ? "ok" : "NO")
+                               + ", reopened exactly as saved " + (back ? "ok" : "NO"));
                     }
                     if (kit.getKitForGui()->canMix())
                     {

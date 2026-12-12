@@ -600,13 +600,13 @@ Lead leadLine (const juce::AudioBuffer<float>& b, double sr)
 }
 } // namespace
 
-std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source)
+std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source, int kitStems, bool mixOnly)
 {
     auto kit = std::make_shared<KitData>();
     kit->src = s;
     if (s == nullptr || s->length() < 4096) return kit;
     const double sr = s->sampleRate;
-    kit->fromStems = s->hasStems && s->stemProgress.load() >= 0.999f && source != 4;
+    kit->fromStems = s->hasStems && s->stemProgress.load() >= 0.999f && source != 4 && ! mixOnly;
     // a chosen stem: every rank is cut from it (reslice your own sample by stem)
     const int forced = kit->fromStems && source >= 0 && source < Params::numStems ? source : -2;
     const int drumStem = forced > -2 ? forced : (kit->fromStems ? 1 : -1);
@@ -620,8 +620,9 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
     // the splitter's own full-range bass, and the music without it. (The Bass stem stops at 230 Hz: a mid bass cut from it
     // has no growl and no pluck; the Music stem has the bass's upper half in it, which is not melody)
     int lineStem = bassStem, melStem = musStem;
-    if (kit->fromStems && forced == -2 && s->hasKitStems())
+    if (kit->fromStems && forced == -2 && s->hasKitStems() && kitStems != 0)
     {
+        kit->usedKitStems = true;
         melStem = kitOtherSrc;
         double eOwn = 0.0, eLow = 0.0;
         for (int c = 0; c < 2; ++c)

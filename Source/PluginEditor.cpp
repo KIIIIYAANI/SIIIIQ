@@ -2884,6 +2884,13 @@ void KitPage::stepMenu (int r, int st)
         m.addSeparator();
         m.addSubMenu (juce::String (inBox (r, st) ? "Pitch of the steps in the box" : "Pitch of this step") + " (" + signedNum (cur) + ")", pm);
         m.addItem (5, "Give every step that plays slice " + juce::String (kit.hitAt (ep, r, st)) + " this pitch (" + signedNum (cur) + ")");
+        // SLICE EDIT for the slice this note plays
+        if (auto kd = kit.getKitForGui(); kd != nullptr)
+            if (const int h = kit.hitAt (ep, r, st) - 1; h >= 0 && h < (int) kd->rows[r].size())
+            {
+                m.addSeparator();
+                m.addItem (7, "Edit slice " + juce::String (h + 1) + " " + kd->rows[r][(size_t) h].name + " (start, length, frequencies)...");
+            }
     }
     int pitched = 0;
     for (int s = 0; s < totalSteps(); ++s) pitched += kit.hitAt (ep, r, s) > 0 && kit.semisAt (ep, r, s) != 0 ? 1 : 0;
@@ -2896,6 +2903,20 @@ void KitPage::stepMenu (int r, int st)
                          if (safe == nullptr || res <= 0) return;
                          auto& k = safe->proc.getKit (safe->deck);
                          const int p = k.editPat.load();
+                         if (res == 7)
+                         {
+                             // the note's slice in SLICE EDIT (as the slice name's menu opens it), by the note
+                             const int h = k.hitAt (p, r, st) - 1;
+                             auto kd = k.getKitForGui();
+                             if (h < 0 || kd == nullptr || h >= (int) kd->rows[r].size()) return;
+                             auto* kp = safe.getComponent();
+                             const int d = kp->deck;
+                             auto panel = std::make_unique<SliceStartPanel> (kp->proc, d, r, h, kitRowCol[r],
+                                 [kp, d, r, h] { if (kp != nullptr) kp->proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, d, r * 256 + h); });
+                             auto area = kp->localAreaToGlobal (kp->cellRect (r, st - kp->pageFirst()).toNearestInt());
+                             juce::CallOutBox::launchAsynchronously (std::move (panel), area, nullptr);
+                             return;
+                         }
                          if (res == 1)
                          {
                              if (k.hitAt (p, r, st) <= 0) k.setStep (p, r, st, k.rs[r].sel.load() + 1, bd::defVel);
@@ -5029,10 +5050,12 @@ void KitPage::paint (juce::Graphics& g)
         if (has)
         {
             const int sel = juce::jlimit (0, (int) k->rows[r].size() - 1, kit.rs[r].sel.load());
-            g.setColour (ck::phos);
-            fitText (g, k->rows[r][(size_t) sel].name, lcd.reduced (4.f, 0.f), juce::Justification::centredLeft);
-            g.setColour (ck::phos.withAlpha (0.5f));
+            // the slice number always shows: the name gets the room left of it (and of the bank mark)
             const auto cnt = juce::String (sel + 1) + "/" + juce::String (k->rows[r].size());
+            const float cw = ck::mono (9.5f).getStringWidthFloat (cnt);
+            g.setColour (ck::phos);
+            fitText (g, k->rows[r][(size_t) sel].name, lcd.reduced (4.f, 0.f).withTrimmedRight (cw + 12.f), juce::Justification::centredLeft);
+            g.setColour (ck::phos.withAlpha (0.85f));
             fitText (g, cnt, lcd.reduced (4.f, 0.f), juce::Justification::centredRight);
             // SLICE BANK marks, left of the count: a star = favourite, a dot = in the bank
             const float mx = lcd.getRight() - 6.f - ck::mono (9.5f).getStringWidthFloat (cnt) - 6.f, my = lcd.getCentreY();
