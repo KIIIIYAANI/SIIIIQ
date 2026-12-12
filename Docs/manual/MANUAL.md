@@ -43,7 +43,7 @@ From top to bottom:
 
 This is the default. You can move every container, change its size, or give it its own window. See [section 18](#18-your-layout).
 
-**Right-click = menus only.** A right-click (or Ctrl-click) never presses a button, turns a knob, plays a pad or changes a step. This is also true in the pop-up windows (SLICE EDIT, TAKES, the duck shape, KIT DRAG OUT and the colour pickers): a right-click on the slice title opens the slice menu and never steps to the next slice. It opens a menu with more features and settings for that part:
+**Right-click = menus only.** A right-click (or Ctrl-click) never presses a button, turns a knob, plays a pad or changes a step. This is also true in the pop-up windows (SLICE EDIT, TAKES, the duck shape, KIT DRAG OUT and the colour pickers): a right-click on the slice title opens the slice menu and never steps to the next slice. On the KIT, a right-click on a rank also never moves the bottom strip (its knobs keep editing the rank you clicked last). It opens a menu with more features and settings for that part:
 
 - A knob: **Type a value...** and **Back to default**.
 - A switch: **Switch on / off** and **Back to default**.

@@ -2965,6 +2965,54 @@ int main (int argc, char** argv)
                 check (panel != nullptr && shown == 8 && okSide && okUp,
                        "MACROS panel " + (panel != nullptr ? panel->getBounds().toString() : juce::String ("missing")) + ": on the open deck, " + juce::String (shown) + " of 16 on screen, SIDE scroll shows 9-16 " + (okSide ? "ok" : "NO") + ", UP / DOWN " + (okUp ? "ok" : "NO"));
             }
+            {
+                // RIGHT-CLICK SWEEP over the kit page's slice names, arrows and bottom strip: nothing may change
+                ui::RightClickGuard* g2 = nullptr;
+                for (auto* c : ed->getChildren()) if (auto* g = dynamic_cast<ui::RightClickGuard*> (c)) g2 = g;
+                std::function<ui::KitPage* (juce::Component*)> fk = [&] (juce::Component* c) -> ui::KitPage*
+                { if (auto* k = dynamic_cast<ui::KitPage*> (c); k != nullptr && k->isVisible() && k->getWidth() > 0) return k;
+                  for (auto* ch : c->getChildren()) if (ch->isVisible()) if (auto* r = fk (ch)) return r; return nullptr; };
+                auto* kq = fk (ed.get());
+                auto& kt2 = proc.getKit (0);
+                int bad = 0, tried = 0; juce::String where;
+                if (g2 != nullptr && kq != nullptr)
+                {
+                    auto snap = [&] { juce::String st; for (int r = 0; r < bd::numRows; ++r) st << kt2.rs[r].sel.load() << ","; st << "i" << kq->inspRank(); return st; };
+                    const int H = kq->getHeight(), W = kq->getWidth();
+                    for (int y = 2; y < H; y += 6)
+                        for (int x = 2; x < juce::jmin (W, 420); x += 6)
+                        {
+                            const auto edp = ed->getLocalPoint (kq, juce::Point<int> (x, y));
+                            const auto before = snap();
+                            juce::ModifierKeys rm (juce::ModifierKeys::rightButtonModifier);
+                            juce::ModifierKeys::currentModifiers = rm;
+                            if (g2->takes (edp))
+                            {
+                                juce::MouseEvent me (juce::Desktop::getInstance().getMainMouseSource(), edp.toFloat(), rm, 1.f, 0.f, 0.f, 0.f, 0.f, g2, g2, juce::Time::getCurrentTime(), edp.toFloat(), juce::Time::getCurrentTime(), 1, false);
+                                g2->mouseDown (me);
+                            }
+                            else if (auto* t = g2->targetAt (edp))
+                            {
+                                const auto lp = t->getLocalPoint (ed.get(), edp).toFloat();
+                                juce::MouseEvent me (juce::Desktop::getInstance().getMainMouseSource(), lp, rm, 1.f, 0.f, 0.f, 0.f, 0.f, t, t, juce::Time::getCurrentTime(), lp, juce::Time::getCurrentTime(), 1, false);
+                                juce::Component::SafePointer<juce::Component> st (t);
+                                t->mouseDown (me);
+                                if (st != nullptr) t->mouseUp (me);
+                            }
+                            juce::ModifierKeys::currentModifiers = juce::ModifierKeys();
+                            juce::PopupMenu::dismissAllActiveMenus();
+                            pump (2);
+                            ++tried;
+                            if (snap() != before)
+                            {
+                                if (bad < 15) where << " (" << x << "," << y << " " << before << " -> " << snap() << ")";
+                                ++bad;
+                                // put it back
+                            }
+                        }
+                }
+                check (kq != nullptr && tried > 100 && bad == 0, "RIGHT-CLICK SWEEP: no slice / rank change from a right-click on the kit page (" + juce::String (bad) + " of " + juce::String (tried) + ")" + where);
+            }
             // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
             std::function<ui::KitPage* (juce::Component*)> findKp = [&] (juce::Component* c) -> ui::KitPage*
             {

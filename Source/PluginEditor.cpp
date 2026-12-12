@@ -5507,7 +5507,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
     if (r < 0) { if (e.mods.isPopupMenu()) RightClickGuard::toParent (*this, e); return; }
     auto k = kit.getKitForGui();
     const bool has = k != nullptr && ! k->rows[r].empty();
-    setInsp (r);
+    if (! e.mods.isPopupMenu()) setInsp (r);   // a right-click never picks the rank the bottom strip edits
     if (p.x >= c.grip - 2.f && p.x < c.name && ! padView && ! e.mods.isPopupMenu())
     {
         if (ui::prefs().locked) { note = "LAYOUT IS LOCKED (LAYOUT > Lock)"; noteUntil = juce::Time::getMillisecondCounter() + 3000; return; }
