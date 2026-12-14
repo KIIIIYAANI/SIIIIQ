@@ -1965,6 +1965,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
                 restoredKitFile[i] = dx->getStringAttribute ("kitFile");
                 savedCut[i] = apvts.state.getProperty (kitCutKey (i)).toString();
                 savedHits[i] = apvts.state.getProperty ("kitHits" + juce::String (i)).toString();
+                oldCutFile[i] = savedCut[i].isEmpty() ? restoredKitFile[i] : juce::String();
                 kit.bands.store (dx->getIntAttribute ("kitBands", 1) != 0);
                 const int ver = dx->getIntAttribute ("kitV");
                 const bool v2 = ver >= 2;
@@ -2224,7 +2225,7 @@ void MeltdeckProcessor::breakDown (int deck, bool asSaved)
     const int source = kit.sliceSrc.load();
     // the session's kit for this file was cut with (or without) the stems / the full-range bass stems: cut it the same way again,
     // or the slices land elsewhere (the pattern's notes and the slice edits would point at other sounds)
-    int kitStems = -1; bool mixOnly = false;
+    int kitStems = -1; bool mixOnly = false; int version = bd::cutVersion;
     if (asSaved)
     {
         auto f = juce::StringArray::fromTokens (savedCut[deck], "|", {});
@@ -2232,16 +2233,28 @@ void MeltdeckProcessor::breakDown (int deck, bool asSaved)
         {
             mixOnly = f[1].getIntValue() == 0;
             kitStems = f[2].getIntValue() != 0 ? 1 : 0;
+            version = f.size() >= 4 ? f[3].getIntValue() : 1;
         }
+        else if (oldCutFile[deck] == s->file.getFullPathName()) version = 1;   // an older session: cut as it was then
     }
-    else { savedCut[deck].clear(); savedHits[deck].clear(); }   // RESCAN: a new cut, from what is there now
+    else { savedCut[deck].clear(); savedHits[deck].clear(); oldCutFile[deck].clear(); }   // RESCAN: a new cut, from what is there now
     juce::String hitsBack;
     if (asSaved && savedHits[deck].upToFirstOccurrenceOf ("#", false, false) == s->file.getFullPathName())
         hitsBack = savedHits[deck].fromFirstOccurrenceOf ("#", false, false);
+    else if (asSaved)
+        if (auto cur = kit.getKitForGui(); cur != nullptr && cur->src != nullptr && cur->src->file == s->file)
+        {
+            // cut again by itself (the stems came): you have notes or slice edits on this cut, so every slice stays where it is
+            bool used = false;
+            for (int q = 0; q < bd::numPats && ! used; ++q) used = kit.patternHasNotes (q);
+            for (int r = 0; r < bd::numRows && ! used; ++r) for (auto& h : cur->rows[r]) used |= h.edited();
+            if (used) hitsBack = hitsToString (*cur);
+        }
     std::weak_ptr<std::atomic<bool>> alive = aliveFlag;
-    juce::Thread::launch ([this, deck, s, grid, alive, source, kitStems, mixOnly, hitsBack]
+    juce::Thread::launch ([this, deck, s, grid, alive, source, kitStems, mixOnly, hitsBack, version]
     {
-        auto result = bd::analyse (s, grid, source, kitStems, mixOnly);
+        auto result = bd::analyse (s, grid, source, kitStems, mixOnly, version);
+        if (result != nullptr) result->cutVersion = version;
         // a reopened session: its slices exactly as they were (once the stems it was cut from are here)
         if (result != nullptr && hitsBack.isNotEmpty() && (result->fromStems || ! s->hasStems || mixOnly))
             hitsFromString (hitsBack, *result);
@@ -2256,7 +2269,7 @@ void MeltdeckProcessor::breakDown (int deck, bool asSaved)
             for (int q = 0; q < bd::numPats && ! anyPattern; ++q) anyPattern = k.patternHasNotes (q);
             if (result != nullptr) applySliceEdits (deck, *result);   // moved slice starts, kept with the session
             if (result != nullptr && (result->fromStems || ! s->hasStems || s->stemProgress.load() >= 0.999f))   // (not the quick cut before the stems are ready)
-                apvts.state.setProperty (kitCutKey (deck), s->file.getFullPathName() + "|" + juce::String (result->fromStems ? 1 : 0) + "|" + juce::String (result->usedKitStems ? 1 : 0), nullptr);
+                apvts.state.setProperty (kitCutKey (deck), s->file.getFullPathName() + "|" + juce::String (result->fromStems ? 1 : 0) + "|" + juce::String (result->usedKitStems ? 1 : 0) + "|" + juce::String (result->cutVersion), nullptr);
             k.setKit (result, sameFile || (restoredKitFile[deck] == s->file.getFullPathName() && anyPattern));
             restoredKitFile[deck].clear();
             k.sourceFile = s->file.getFullPathName();
@@ -2639,6 +2652,7 @@ void MeltdeckProcessor::freshDeck (int deck)
     restoredKitFile[deck].clear();
     savedCut[deck].clear();
     savedHits[deck].clear();
+    oldCutFile[deck].clear();
     decks[(size_t) deck]->clearSeq (true, true);
     const auto prefix = Params::d (deck, "");
     for (auto* prm : getParameters())

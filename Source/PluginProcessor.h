@@ -403,6 +403,7 @@ private:
     void autoBreakDown();
     juce::String restoredKitFile[Params::numDecks];   // a saved session's kit pattern belongs to this file
     juce::String savedCut[Params::numDecks];          // a reopened session: how its kit was cut (kitCutKey), for the cuts of that file
+    juce::String oldCutFile[Params::numDecks];        // a session from before cut versions: its file is cut the old way
     juce::String savedHits[Params::numDecks];         // a reopened session: its kit's slices (kitHits), put back as they were
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MeltdeckProcessor)

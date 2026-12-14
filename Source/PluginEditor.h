@@ -401,6 +401,12 @@ private:
     // STEMS: how much of each stem this slice plays (VOCALS, DRUMS, BASS, MUSIC). RANK SOURCE = its rank's own stem again
     Knob stemK[4];
     juce::TextButton stemsOffBtn { "RANK SOURCE" }, takesBtn { "TAKE LANES" };
+    juce::TextButton stemsGetBtn { "SEPARATE STEMS" };   // no stems yet: split the track (the STEMS knobs need them)
+    int shownCan = -1;   // (the STEMS row is made again when the stems come)
+public:
+    bool stemsKnobsOn() const { return stemK[0].isEnabled(); }
+    juce::TextButton& separateStemsButton() { return stemsGetBtn; }
+private:
     void applyStems();
     juce::TextButton b10L { "< 10ms" }, b1L { "< 1ms" }, b1R { "1ms >" }, b10R { "10ms >" }, snapBtn { "SNAP TO HIT" }, hearBtn { "HEAR" },
                      resetBtn { "BACK TO CUT" }, bandOffBtn { "RANK BAND" }, setStartBtn { "SET START" }, setEndBtn { "SET END" };

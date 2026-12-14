@@ -600,7 +600,7 @@ Lead leadLine (const juce::AudioBuffer<float>& b, double sr)
 }
 } // namespace
 
-std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source, int kitStems, bool mixOnly)
+std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source, int kitStems, bool mixOnly, int version)
 {
     auto kit = std::make_shared<KitData>();
     kit->src = s;
@@ -1076,6 +1076,21 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
             if (secs < 0.07) continue;
             (secs < 0.9 ? shouts : phrases).push_back ({ toPos (t), lvl, secs < 0.9 ? adlib : vox, (float) secs });
         }
+        // only real voice: the vocal stem also holds a little of the rest (hats, synths, reverb) -- a slice is a vocal when the
+        // vocal stem is a good part of the track there (at least 30% of the voice band, 200 Hz - 5 kHz) and loud next to the song's own singing
+        std::vector<float> lv;
+        for (auto* v : { &phrases, &shouts }) for (auto& x : *v) lv.push_back (x.level);
+        float loud = 0.f;
+        if (! lv.empty()) { std::sort (lv.begin(), lv.end()); loud = lv[(size_t) ((lv.size() - 1) * 9 / 10)]; }
+        const auto& vb = buf (voxStem);
+        auto voice = [&] (const Cand& x)
+        {
+            const double secs = juce::jlimit (0.25, 0.6, (double) x.hz);   // (at least a quarter second: a short burst of bleed does not pass)
+            const float ev = bandE (vb, x.start, secs, 200.f, 5000.f, sr), em = bandE (s->buffer, x.start, secs, 200.f, 5000.f, sr);
+            const float fv = bandE (vb, x.start, secs, 0.f, 0.f, sr), fm = bandE (s->buffer, x.start, secs, 0.f, 0.f, sr);
+            return x.level >= loud * 0.18f && ev >= 0.3f * em && fv >= 0.15f * fm;   // (and a fair part of the whole sound)
+        };
+        if (version >= 2) for (auto* v : { &phrases, &shouts }) v->erase (std::remove_if (v->begin(), v->end(), [&] (const Cand& x) { return ! voice (x); }), v->end());
         for (auto& x : phrases) { x.hz = 0.f; x.level = presence (vox, x.start, 0.3); }
         addHits (vox, phrases, false, 2.5f, 0.25f, "VOX ");
         for (auto& x : shouts) { x.hz = 0.f; x.level = presence (adlib, x.start, 0.2); }

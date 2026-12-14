@@ -144,6 +144,7 @@ struct KitData
     std::shared_ptr<SampleData> src;            // keeps the audio (and stems) alive
     bool fromStems = false;
     bool usedKitStems = false;   // the full-range bass / other stems shaped this cut (the session keeps it)
+    int cutVersion = 2;          // which way it was cut (see analyse)
     std::vector<Hit> rows[numRows];
     int stemOf[numRows] {};                     // -1 = the full mix
     int8_t groove[numRows][grooveSteps] {};     // hit index + 1 per step, 0 = rest
@@ -187,7 +188,9 @@ struct KitData
 constexpr int numSliceSources = 6;
 inline const char* sliceSourceNames[numSliceSources] { "Auto (each rank its own stem)", "Vocals stem", "Drums stem", "Bass stem", "Music stem", "Full mix" };
 // kitStems / mixOnly: as a saved session's kit was cut (-1 = use what is there now), so its slices come back the same
-std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source = -1, int kitStems = -1, bool mixOnly = false);
+// version: 1 = as before 2026-12-14 (an old session cut again keeps its slices), 2 = VOX / ADLIB keep only real voice
+constexpr int cutVersion = 2;
+std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid, int source = -1, int kitStems = -1, bool mixOnly = false, int version = cutVersion);
 // SLICE BANK: one slice as it sounds raw from its stem (bands = through the row's band, like BANDS on),
 // 0.5 ms fade in, 5 ms fade out, at the source rate (stereo). False if the row has no such hit.
 bool renderSlice (const KitData& kit, int row, int hit, bool bands, juce::AudioBuffer<float>& out, int range = 0);

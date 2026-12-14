@@ -235,6 +235,8 @@ Each step can have its own pitch, from -24 to +24 semitones. The length of the s
 
 Right-click a rank name, its slice name, or a note in the grid, and pick **Edit slice ... (start, length, frequencies)** (from a note: the slice that note plays). A window opens.
 
+With stems, the big view shows **one lane per stem** in its own colour: VOCALS (green), DRUMS (yellow), BASS (red), MUSIC (blue), all on the same scale. The slice part is bright, so you can see which stems are really in it before you set START and END. A stem at OFF is dim. Without stems the **STEMS** knobs are off (dim, "--"); click **SEPARATE STEMS** there. Your slices stay where they are when the stems come.
+
 - **Go to another slice** without closing the window: **◀ ▶** (top left) step to the slice before / after in this rank, **▲ ▼** to the rank above / below (only ranks with slices). Click the title (rank / slice name, with "▾") for a menu of every slice, by rank. The arrow keys do the same (click in the window first). Each new slice plays once.
 - **The strip at the top** shows the whole track through the slice's band. This is everything on those frequencies, from start to end. The lime mark is the slice. The light box is the part that the big view shows. Click the strip to look at that part.
 - **The big view** shows the sound through the band. The lit part is the slice. Drag the green line (START) or the orange line (END). The dim dashed lines are where the analysis cut it.
@@ -663,6 +665,7 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 ## 17. Sessions and files
 
 - The session saves by itself within 5 seconds of a change, and backups are kept. After a crash, the next start offers the last autosave.
+- **VOX / ADLIB slices are real voice only** (new cuts and Rescan): a slice must be loud in the vocal stem and a fair part of the sound there, so bleed (hats, synths, reverb in the vocal stem) is left out. Sessions you already have keep their slices.
 - The session keeps every kit slice where it was cut. When you open it again, the slices (and the notes and slice edits on them) are the same, even if the app would now cut the track a little differently. Only **Rescan** cuts it again. A slice edit that no longer fits a slice is kept in the session; it is never deleted.
 - **MENU > Session**: New, Save, Save as, Open, Recent, Restore a backup.
 - Stems are written to `~/Music/SIIIIQ/Stems/<track>/`. They are deleted after 24 hours by default (**MENU > Stem auto-delete**). A split made before the full-range bass existed is made again once, when you load the track.

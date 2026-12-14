@@ -3207,6 +3207,10 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
         auto panel = std::make_unique<TakeLanesPanel> (proc, deck, row, hit, col);
         juce::CallOutBox::launchAsynchronously (std::move (panel), takesBtn.getScreenBounds(), nullptr);
     };
+    addChildComponent (stemsGetBtn);
+    stemsGetBtn.setTooltip ("This track has no stems yet, so the STEMS knobs are off. Click to separate it into vocals, drums, bass and music. "
+                            "Your slices stay where they are; when the stems are ready the knobs come on");
+    stemsGetBtn.onClick = [this] { proc.requestStems (deck); stemsGetBtn.setEnabled (false); };
     stemsOffBtn.setTooltip ("The slice plays from its rank's own stem again (no stem mix of its own)");
     stemsOffBtn.onClick = [this] { proc.setSliceStems (deck, row, hit, nullptr); syncKnobs(); filtKeyHp = -9.f; refilterDue = juce::Time::getMillisecondCounter() + 60; if (hear) hear(); repaint(); };
     syncKnobs();
@@ -3277,7 +3281,12 @@ void SliceStartPanel::syncKnobs()
             stemK[i].setDoubleClickReturnValue (true, d[i]);
             stemK[i].defaultValue = d[i];
             stemK[i].setEnabled (can);
+            stemK[i].setAlpha (can ? 1.f : 0.3f);   // off: they look off
         }
+        shownCan = can ? 1 : 0;
+        stemsGetBtn.setVisible (! can);
+        stemsOffBtn.setVisible (can);
+        takesBtn.setVisible (can);
         stemsOffBtn.setEnabled (x->mixed());
         takesBtn.setEnabled (can);
         takesBtn.setButtonText (x->takes.on() ? "TAKES (" + juce::String ((int) x->takes.starts.size()) + ")" : juce::String ("TAKE LANES"));
@@ -3334,6 +3343,23 @@ void SliceStartPanel::applyBand()
 
 void SliceStartPanel::timerCallback()
 {
+    // the stems: their progress on the button, and the knobs on as soon as they are here
+    if (auto k = proc.getKit (deck).getKitForGui(); k != nullptr && (k->canMix() ? 1 : 0) != shownCan) syncKnobs();
+    if (stemsGetBtn.isVisible())
+    {
+        auto& sep = proc.getStemSeparator();
+        const int st = sep.getState (deck);
+        auto s = proc.getDeck (deck).getSampleForGui();
+        juce::String t = "SEPARATE STEMS";
+        if (s != nullptr && s->hasStems) t = "STEMS " + juce::String (juce::roundToInt (s->stemProgress.load() * 100.f)) + "%...";
+        else if (st == StemSeparator::queued) t = "WAITING...";
+        else if (st == StemSeparator::running) t = "SEPARATING " + juce::String (juce::roundToInt (sep.getProgress (deck) * 100.f)) + "%";
+        else if (st == StemSeparator::building) t = "BUILDING STEMS...";
+        else if (st == StemSeparator::failed) t = "RETRY STEMS";
+        const bool idle = t == "SEPARATE STEMS" || t == "RETRY STEMS";
+        if (stemsGetBtn.getButtonText() != t) stemsGetBtn.setButtonText (t);
+        if (stemsGetBtn.isEnabled() != idle) stemsGetBtn.setEnabled (idle);
+    }
     if (refilterDue != 0 && juce::Time::getMillisecondCounter() >= refilterDue) { refilterDue = 0; refilter(); repaint(); }
     // the playhead: repaint while it moves, and once when it stops
     const double p = playPos();
@@ -3883,6 +3909,7 @@ void SliceStartPanel::resized()
     auto st = r.removeFromBottom (54);
     stemsOffBtn.setBounds (st.removeFromRight (110).withSizeKeepingCentre (106, 22));
     takesBtn.setBounds (st.removeFromRight (110).withSizeKeepingCentre (106, 22));
+    stemsGetBtn.setBounds (takesBtn.getBounds().getUnion (stemsOffBtn.getBounds()).withSizeKeepingCentre (200, 26));
     st.removeFromLeft (64);
     const int sw = st.getWidth() / 4;
     for (auto& k : stemK) k.setBounds (st.removeFromLeft (sw).withSizeKeepingCentre (44, 44).translated (-sw / 2 + 30, 0));
@@ -3943,8 +3970,52 @@ void SliceStartPanel::paint (juce::Graphics& g)
     }
     auto v = view();
     g.setColour (ck::screen); g.fillRoundedRectangle (v, 3.f);
-    // the view: the sound through the band (min / max per column), the slice part lit
-    const int n = (int) filt.size();
+    // the view: with stems, one lane per stem in its own colour (the same scale for all, so bleed looks small); the slice part lit
+    if (k->canMix())
+    {
+        static const char* laneNm[4] { "VOCALS", "DRUMS", "BASS", "MUSIC" };
+        const int W = (int) v.getWidth();
+        std::vector<float> lo[4], hi[4];
+        float pk = 1.0e-4f;
+        for (int s = 0; s < 4; ++s)
+        {
+            const auto& b = k->mixStem (s);
+            const int n = b.getNumSamples(), chs = b.getNumChannels();
+            lo[s].assign ((size_t) W + 1, 0.f); hi[s].assign ((size_t) W + 1, 0.f);
+            if (n <= 0 || chs <= 0) continue;
+            const float* c0 = b.getReadPointer (0);
+            const float* c1 = b.getReadPointer (juce::jmin (1, chs - 1));
+            for (int px = 0; px < W; ++px)
+            {
+                const double a = v0 + vLen * px / W, e = v0 + vLen * (px + 1) / W;
+                const int i0 = juce::jlimit (0, n, (int) a), i1 = juce::jlimit (0, n, juce::jmax ((int) a + 1, (int) e));
+                float l = 0.f, h = 0.f;
+                const int step = juce::jmax (1, (i1 - i0) / 96);
+                for (int i = i0; i < i1; i += step) { const float y = 0.5f * (c0[i] + c1[i]); l = juce::jmin (l, y); h = juce::jmax (h, y); }
+                lo[s][(size_t) px] = l; hi[s][(size_t) px] = h; pk = juce::jmax (pk, h, -l);
+            }
+        }
+        const float lh = v.getHeight() / 4.f;
+        for (int s = 0; s < 4; ++s)
+        {
+            const float top = v.getY() + lh * s, mid = top + lh * 0.5f, hh = lh * 0.46f / pk;
+            const float lvl = (float) stemK[s].getValue();
+            const auto c = stemCol[s];
+            if (s > 0) { g.setColour (ck::paper.withAlpha (0.08f)); g.fillRect (v.getX(), top, v.getWidth(), 1.f); }
+            for (int px = 0; px < W; ++px)
+            {
+                const double a = v0 + vLen * px / W;
+                const bool in = a >= x->start && a < x->start + x->len;
+                g.setColour (c.withAlpha (in ? (lvl > 0.005f ? 0.95f : 0.3f) : 0.22f));
+                g.drawVerticalLine ((int) v.getX() + px, mid - hi[s][(size_t) px] * hh, mid - lo[s][(size_t) px] * hh + 1.f);
+            }
+            g.setFont (ck::mono (8.5f));
+            g.setColour (c.withAlpha (0.9f));
+            g.drawText (juce::String (laneNm[s]) + (lvl > 0.005f ? "  " + juce::String (juce::roundToInt (lvl * 100.f)) + "%" : juce::String ("  OFF")),
+                        juce::Rectangle<float> (v.getX() + 6.f, top + 2.f, 120.f, 11.f), juce::Justification::left);
+        }
+    }
+    const int n = k->canMix() ? 0 : (int) filt.size();
     if (n > 0)
     {
         float pk = 1.0e-4f;
@@ -4018,13 +4089,21 @@ void SliceStartPanel::paint (juce::Graphics& g)
         g.drawText ("STEMS", juce::Rectangle<float> (12.f, k0.getY() + 8.f, 60.f, 14.f), juce::Justification::left);
         g.setFont (ck::mono (7.5f));
         g.drawText (k->canMix() ? (x->mixed() ? "OWN MIX" : "AS RANK") : "NO STEMS", juce::Rectangle<float> (12.f, k0.getY() + 22.f, 60.f, 12.f), juce::Justification::left);
+        if (! k->canMix())
+        {
+            // why the knobs are off, where the knobs' values would be
+            g.setColour (ck::paper.withAlpha (0.85f)); g.setFont (ck::mono (9.5f));
+            g.drawText ("Off: this track has no stems yet. Separate it to mix vocals, drums, bass and music into this slice.",
+                        juce::Rectangle<float> (k0.getX(), k0.getBottom() + 1.f, (float) stemsGetBtn.getX() - k0.getX() - 8.f, 12.f), juce::Justification::left);
+        }
         g.setFont (ck::mono (9.f));
     }
     for (auto* kn : { &zoomK, &centreK, &radiusK, &lenK, &stemK[0], &stemK[1], &stemK[2], &stemK[3] })
     {
         auto lr = labelOf (*kn);
-        g.setColour (ck::stencil); g.drawText (kn->popupName, lr.removeFromTop (14.f), juce::Justification::left);
-        g.setColour (ck::paper); g.drawText (kn->getTextFromValue (kn->getValue()), lr, juce::Justification::topLeft);
+        const float a = kn->isEnabled() ? 1.f : 0.35f;
+        g.setColour (ck::stencil.withMultipliedAlpha (a)); g.drawText (kn->popupName, lr.removeFromTop (14.f), juce::Justification::left);
+        g.setColour (ck::paper.withMultipliedAlpha (a)); g.drawText (kn->isEnabled() ? kn->getTextFromValue (kn->getValue()) : juce::String ("--"), lr, juce::Justification::topLeft);
     }
 }
 

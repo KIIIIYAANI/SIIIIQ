@@ -98,7 +98,7 @@ int main (int argc, char** argv)
             const auto v = proc.apvts.state.getProperty ("sliceEdits" + juce::String (d)).toString();
             auto items = juce::StringArray::fromTokens (v.fromFirstOccurrenceOf ("|", false, false), ";", {});
             items.removeEmptyStrings();
-            std::cout << "   slices edited in the kit: " << ed << " of " << items.size() << " saved\n";
+            std::cout << "   slices edited in the kit: " << ed << " of " << items.size() << " saved; fromStems " << k->fromStems << " canMix " << k->canMix() << " kitStems " << k->usedKitStems << "\n";
             for (auto& it : items)
             {
                 auto f = juce::StringArray::fromTokens (it, ":", {});
@@ -109,6 +109,52 @@ int main (int argc, char** argv)
             }
         }
         return ok ? 0 : 1;
+    }
+    if (argc >= 4 && juce::String (argv[1]) == "voxprobe")
+    {
+        // VOX / ADLIB slices before and after the voice check (on a copy of a session), and the slice editor's stem lanes as a picture
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (44100.0, 512);
+        auto cp = testHome.getChildFile ("probe.siiq");
+        testHome.createDirectory();
+        juce::File (juce::String::fromUTF8 (argv[2])).copyFileTo (cp);
+        if (! proc.loadSession (cp)) { std::cout << "can't load\n"; return 1; }
+        for (int i = 0; i < 500; ++i) { rms (proc, 2); pump (50); }
+        for (int d = 0; d < Params::numDecks; ++d)
+        {
+            auto s = proc.getDeck (d).getSampleForGui();
+            auto k = proc.getKit (d).getKitForGui();
+            if (s == nullptr || k == nullptr || ! k->canMix()) continue;
+            std::cout << "deck " << d + 1 << ": " << s->file.getFileName() << "\n";
+            const auto grid = proc.getDeck (d).gridFor (*s);
+            for (int ver : { 1, 2 })
+            {
+                auto a = bd::analyse (s, grid, -1, -1, false, ver);
+                for (int r : { (int) bd::vox, (int) bd::adlib })
+                {
+                    juce::String line;
+                    for (auto& h : a->rows[r])
+                    {
+                        const double secs = juce::jlimit (0.08, 0.6, h.len / s->sampleRate);
+                        auto en = [&] (const juce::AudioBuffer<float>& b) { double e = 0; const int i0 = (int) h.start, i1 = juce::jmin (b.getNumSamples(), i0 + (int) (secs * s->sampleRate));
+                                                                            for (int c = 0; c < b.getNumChannels(); ++c) { auto* p = b.getReadPointer (c); for (int i = i0; i < i1; ++i) e += p[i] * p[i]; } return (float) e; };
+                        const float ev = en (a->bufferOf (0)), em = en (s->buffer);
+                        line << juce::String (h.start / s->sampleRate, 1) << "s:" << juce::String (ev / (em + 1e-12f), 2) << " ";
+                    }
+                    std::cout << "   v" << ver << " " << bd::rowNames[r] << " (" << (int) a->rows[r].size() << ") " << line << "\n";
+                }
+            }
+            if (! k->rows[bd::vox].empty())
+            {
+                ui::SliceStartPanel se (proc, d, bd::vox, 0, juce::Colours::lightblue, nullptr);
+                se.setVisible (true);
+                pump (100);
+                auto img = se.createComponentSnapshot (se.getLocalBounds(), true, 2.f);
+                juce::File out (juce::String::fromUTF8 (argv[3]) + "_d" + juce::String (d + 1) + ".png");
+                out.deleteFile(); juce::FileOutputStream os (out); juce::PNGImageFormat().writeImageToStream (img, os);
+            }
+        }
+        return 0;
     }
     if (argc >= 3 && juce::String (argv[1]) == "mixprobe")
     {
@@ -2367,6 +2413,12 @@ int main (int argc, char** argv)
                         se.mouseDown (re); se.mouseUp (re);
                         const bool stayed = std::abs (kit.getKitForGui()->rows[r0][0].start - st0) < 0.5 && se.currentHit() == 0;
                         check (guarded && stayed, "slice edit: a right-click never acts (the arrows are guarded, the view keeps the start)");
+                    }
+                    {
+                        // STEMS knobs: on with stems; without them they look off and SEPARATE STEMS shows instead
+                        const bool can = kit.getKitForGui()->canMix();
+                        const bool ok = se.stemsKnobsOn() == can && se.separateStemsButton().isVisible() == ! can;
+                        check (ok, juce::String ("SLICE EDIT STEMS: knobs ") + (se.stemsKnobsOn() ? "on" : "off") + " with" + (can ? "" : "out") + " stems, SEPARATE STEMS " + (se.separateStemsButton().isVisible() ? "shown" : "hidden"));
                     }
                     {
                         // a reopened session gets its slices back exactly as saved (not cut again a little elsewhere)
