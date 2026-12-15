@@ -240,7 +240,17 @@ public:
     // The links are session state (the "MACROS" child of the state). A timer (60 Hz, message thread) moves the targets
     // when a macro moves, and moves a macro to follow its first target when that is changed some other way.
     struct MacroLink { juce::String pid; float lo = 0.f, hi = 1.f; };
-    struct MacroDef { juce::String name; bool toggle = false; std::vector<MacroLink> links; };
+    // The ON / OFF key under a macro's knob: its "switch" links jump to MIN (off) or MAX (on), e.g. REPEAT's own on / off.
+    // A macro with no switch link uses the key as a bypass: off = what the knob moves goes back to its default.
+    // fx = the effect picked for it in EDIT (empty = links set by hand)
+    struct MacroDef { juce::String name; bool toggle = false; std::vector<MacroLink> links, sw; bool off = false; juce::String fx; };
+    void macroAddSwitch (int deck, int m, const juce::String& pid, float lo = 0.f, float hi = 1.f);
+    void macroClearLinks (int deck, int m);            // knob and switch links (the name stays)
+    void macroSetFx (int deck, int m, const juce::String& fx);
+    bool macroIsOn (int deck, int m);                  // the ON / OFF key's state
+    bool macroHasKey (int deck, int m);                // it has something to switch
+    void macroPress (int deck, int m);                 // the ON / OFF key
+    void macroMigrate();                               // the old 12 default macros (toggles in their own boxes) -> the new ones
     MacroDef macroDef (int deck, int m);
     void macroAddLink (int deck, int m, const juce::String& pid, float lo = 0.f, float hi = 1.f);
     void macroRemoveLink (int deck, int m, int index);

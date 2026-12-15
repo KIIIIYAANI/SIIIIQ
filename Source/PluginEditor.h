@@ -1132,6 +1132,7 @@ public:
     bool isMacroShown (int m) const;              // fully on screen now (tests)
     void showLinkMenu (int m, juce::Component* at);
     void showMacroMenu (int m, juce::Component* at);
+    void showEdit (int m, juce::Component* at);   // MACRO EDIT pop-up
     std::function<void()> onOpenRack;
     struct Cell : public juce::Component
     {
@@ -1142,7 +1143,7 @@ public:
         MacroPanel& owner;
         int m;
         Knob knob;
-        juce::TextButton toggle, linkBtn { "+" };
+        juce::TextButton toggle, linkBtn { "EDIT" }, keyBtn { "OFF" };   // keyBtn: ON / OFF under the knob
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sa;
         juce::String name;
         bool isToggle = false;
@@ -1163,6 +1164,43 @@ private:
     int axis = 0, target = 0;
     float pos = 0.f, wheelAcc = 0.f;
     juce::Rectangle<int> head;
+};
+
+// MACRO EDIT (the EDIT key on a macro): its name, the effect it plays (a deck effect, a mixer control or a device in this
+// deck's FX RACK), which control the knob turns, its range, and which audio the effect cuts (LOOP / KIT / BOTH)
+struct MacroFx
+{
+    juce::String key, name, onPid;                                  // onPid: the effect's own on / off (empty = the key bypasses)
+    std::vector<std::pair<juce::String, juce::String>> knobs;       // pid, label
+    juce::String loopPid, kitPid, audioNote;                        // AUDIO: the effect's LOOP / KIT switches, or a note on where it runs
+    juce::String group;
+};
+std::vector<MacroFx> macroFxList (MeltdeckProcessor&, int deck);
+
+class MacroEditPanel : public juce::Component
+{
+public:
+    MacroEditPanel (MeltdeckProcessor&, int deck, int m, juce::Colour);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void sync();
+    void pickFx (int index);                 // (tests) an entry of fxList
+    void pickKnob (int index);               // (tests) a control of the picked effect
+    void setAudio (int which);               // 0 LOOP, 1 KIT, 2 BOTH
+    int audioNow() const;                    // -1 = no choice for this effect
+    std::function<void()> onChange, onMoreLinks;
+    std::vector<MacroFx> fxList;
+    juce::ComboBox fxBox, knobBox;
+    juce::TextEditor nameEd;
+    juce::TextButton audB[3] { juce::TextButton ("LOOP"), juce::TextButton ("KIT"), juce::TextButton ("BOTH") };
+    juce::TextButton moreB { "MORE LINKS..." }, clearB { "CLEAR" };
+    juce::Slider minS, maxS;
+private:
+    int fxIndex() const;
+    MeltdeckProcessor& proc;
+    int deck, m;
+    juce::Colour col;
+    juce::String keyText, audText;
 };
 
 class DeckStrip : public Plate, public juce::FileDragAndDropTarget, public juce::DragAndDropTarget

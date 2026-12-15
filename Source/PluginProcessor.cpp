@@ -1908,6 +1908,7 @@ void MeltdeckProcessor::setStateInformation (const void* data, int size)
     rackSyncFromState();
     migrateOldFx();
     if (! apvts.state.getChildWithName ("MACROS").isValid()) for (int d = 0; d < Params::numDecks; ++d) macroDefaults (d);   // (an older session)
+    else macroMigrate();
     macroResync();
     for (int i = 0; i < Params::numDecks; ++i)
         duckRowMask[i].store ((uint32_t) (int) apvts.state.getProperty ("duckRows" + juce::String (i), 0));
@@ -2787,9 +2788,71 @@ MeltdeckProcessor::MacroDef MeltdeckProcessor::macroDef (int deck, int m)
     if (! n.isValid()) return d;
     if (n.getProperty ("name").toString().isNotEmpty()) d.name = n.getProperty ("name").toString();
     d.toggle = (bool) n.getProperty ("toggle", false);
+    d.off = (bool) n.getProperty ("off", false);
+    d.fx = n.getProperty ("fx").toString();
     for (auto l : n)
+    {
         if (l.hasType ("LINK")) d.links.push_back ({ l.getProperty ("pid").toString(), (float) l.getProperty ("lo", 0.f), (float) l.getProperty ("hi", 1.f) });
+        if (l.hasType ("SW")) d.sw.push_back ({ l.getProperty ("pid").toString(), (float) l.getProperty ("lo", 0.f), (float) l.getProperty ("hi", 1.f) });
+    }
     return d;
+}
+
+void MeltdeckProcessor::macroAddSwitch (int deck, int m, const juce::String& pid, float lo, float hi)
+{
+    if (apvts.getParameter (pid) == nullptr) return;
+    auto n = macroNode (deck, m, true);
+    for (auto l : n) if (l.hasType ("SW") && l.getProperty ("pid").toString() == pid) return;
+    juce::ValueTree l ("SW");
+    l.setProperty ("pid", pid, nullptr); l.setProperty ("lo", lo, nullptr); l.setProperty ("hi", hi, nullptr);
+    n.appendChild (l, nullptr);
+}
+
+void MeltdeckProcessor::macroClearLinks (int deck, int m)
+{
+    auto n = macroNode (deck, m, false);
+    if (! n.isValid()) return;
+    for (int i = n.getNumChildren(); --i >= 0;)
+        if (n.getChild (i).hasType ("LINK") || n.getChild (i).hasType ("SW")) n.removeChild (i, nullptr);
+    n.removeProperty ("off", nullptr);
+}
+
+void MeltdeckProcessor::macroSetFx (int deck, int m, const juce::String& fx) { macroNode (deck, m, true).setProperty ("fx", fx, nullptr); }
+
+bool MeltdeckProcessor::macroHasKey (int deck, int m)
+{
+    const auto d = macroDef (deck, m);
+    return ! d.sw.empty() || ! d.links.empty();
+}
+
+bool MeltdeckProcessor::macroIsOn (int deck, int m)
+{
+    const auto d = macroDef (deck, m);
+    if (! d.sw.empty())
+    {
+        auto* tp = apvts.getParameter (d.sw[0].pid);
+        return tp != nullptr && std::abs (tp->getValue() - d.sw[0].hi) < std::abs (tp->getValue() - d.sw[0].lo);
+    }
+    return ! d.links.empty() && ! d.off;
+}
+
+void MeltdeckProcessor::macroPress (int deck, int m)
+{
+    const auto d = macroDef (deck, m);
+    const bool on = macroIsOn (deck, m);
+    auto set = [this] (const juce::String& pid, float v)
+    {
+        if (auto* tp = apvts.getParameter (pid)) { tp->beginChangeGesture(); tp->setValueNotifyingHost (juce::jlimit (0.f, 1.f, v)); tp->endChangeGesture(); }
+    };
+    if (! d.sw.empty())
+    {
+        for (auto& l : d.sw) set (l.pid, on ? l.lo : l.hi);
+        return;
+    }
+    if (d.links.empty()) return;
+    macroNode (deck, m, true).setProperty ("off", on, nullptr);
+    if (on) { for (auto& l : d.links) if (auto* tp = apvts.getParameter (l.pid)) set (l.pid, tp->getDefaultValue()); }   // bypass: back to default
+    else macroLast[deck][m] = -1.f;   // on again: the knob's place is pushed to its targets at the next tick
 }
 
 void MeltdeckProcessor::macroAddLink (int deck, int m, const juce::String& pid, float lo, float hi)
@@ -2845,18 +2908,40 @@ void MeltdeckProcessor::macroClear (int deck, int m)
 void MeltdeckProcessor::macroDefaults (int deck)
 {
     for (int m = 0; m < Params::numMacros; ++m) macroClear (deck, m);
-    // 1-12: the deck effects that had their own panel under the screen (REPEAT, STUTTER, CHOP, GLITCH, TIME), 13-16 free
-    struct Def { const char* name; bool toggle; const char* id; };
-    const Def defs[] { { "REPEAT", true, "repeat" }, { "REPEAT LEN", false, "repLen" }, { "STUTTER", true, "stutter" }, { "STUT RATE", false, "stutRate" },
-                       { "CHOP", true, "chop" }, { "CHOP STEP", false, "chopRate" }, { "GLITCH", true, "glitch" }, { "CHANCE", false, "glitchAmt" },
-                       { "TIME", true, "tdist" }, { "TIME DEPTH", false, "tdDepth" }, { "TIME MODE", false, "tdMode" }, { "MASH", false, "mash" } };
+    // 1-8: one macro per effect, its knob plus its ON / OFF key (REPEAT ... TIME, MASH, FILTER); 9-16 free. EDIT changes any of them
+    struct Def { const char* name; const char* fx; const char* knob; const char* sw; };
+    const Def defs[] { { "REPEAT", "repeat", "repLen", "repeat" }, { "STUTTER", "stutter", "stutRate", "stutter" }, { "CHOP", "chop", "chopRate", "chop" },
+                       { "GLITCH", "glitch", "glitchAmt", "glitch" }, { "TIME", "tdist", "tdDepth", "tdist" }, { "TIME MODE", "tdist", "tdMode", "tdist" },
+                       { "MASH", "mash", "mash", "" }, { "FILTER", "filter", "filter", "" } };
     int m = 0;
     for (auto& d : defs)
     {
         macroSetName (deck, m, d.name);
-        macroSetToggle (deck, m, d.toggle);
-        macroAddLink (deck, m, Params::d (deck, d.id));
+        macroSetFx (deck, m, d.fx);
+        macroAddLink (deck, m, Params::d (deck, d.knob));
+        if (*d.sw) macroAddSwitch (deck, m, Params::d (deck, d.sw));
         ++m;
+    }
+}
+
+void MeltdeckProcessor::macroMigrate()
+{
+    // a deck whose macros are still the old defaults (12 macros, the effects' on / off in boxes of their own) gets the new ones;
+    // a deck whose macros were changed keeps them as they are
+    const char* old[][2] { { "REPEAT", "repeat" }, { "REPEAT LEN", "repLen" }, { "STUTTER", "stutter" }, { "STUT RATE", "stutRate" },
+                           { "CHOP", "chop" }, { "CHOP STEP", "chopRate" }, { "GLITCH", "glitch" }, { "CHANCE", "glitchAmt" },
+                           { "TIME", "tdist" }, { "TIME DEPTH", "tdDepth" }, { "TIME MODE", "tdMode" }, { "MASH", "mash" } };
+    for (int dk = 0; dk < Params::numDecks; ++dk)
+    {
+        bool same = true;
+        for (int m = 0; m < Params::numMacros && same; ++m)
+        {
+            const auto d = macroDef (dk, m);
+            if (m >= 12) { same = d.links.empty() && d.sw.empty() && d.name == "MACRO " + juce::String (m + 1); continue; }
+            same = d.name == old[m][0] && d.sw.empty() && d.links.size() == 1 && d.links[0].pid == Params::d (dk, old[m][1])
+                   && d.links[0].lo == 0.f && d.links[0].hi == 1.f;
+        }
+        if (same) macroDefaults (dk);
     }
 }
 
@@ -2896,6 +2981,7 @@ void MeltdeckProcessor::macroTick()
         const float v = mp->getValue();
         const bool tog = (bool) n.getProperty ("toggle", false);
         float& last = macroLast[d][m];
+        if ((bool) n.getProperty ("off", false)) { last = v; continue; }   // bypassed: the knob moves nothing
         juce::ValueTree l0;
         for (auto l : n) if (l.hasType ("LINK")) { l0 = l; break; }
         if (! l0.isValid()) { last = v; continue; }

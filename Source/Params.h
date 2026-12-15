@@ -177,6 +177,11 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         bl (d (i, "stutKit"), p + "Stutter Cuts Kit", true);
         bl (d (i, "chopKit"), p + "Chop Cuts Kit", true);
         bl (d (i, "glitchKit"), p + "Glitch Cuts Kit", true);
+        // ... and the loop (track) part: off = the effect only cuts the kit (MACROS AUDIO: LOOP / KIT / BOTH)
+        bl (d (i, "repLoop"),  p + "Repeat Cuts Loop", true);
+        bl (d (i, "stutLoop"), p + "Stutter Cuts Loop", true);
+        bl (d (i, "chopLoop"), p + "Chop Cuts Loop", true);
+        bl (d (i, "glitchLoop"), p + "Glitch Cuts Loop", true);
         beats (d (i, "repLen"), p + "Repeat Length", 1.f / 16, 4.f, 0.25f);
         bl (d (i, "chop"),    p + "Chop", false);
         beats (d (i, "chopRate"), p + "Chop Step", 1.f / 16, 4.f, 0.5f);

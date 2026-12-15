@@ -2046,6 +2046,43 @@ int main (int argc, char** argv)
             setParam (proc, Params::d (0, "repeat"), 0.f);
             rms (proc, 4);
             check (! dk.kitTapUsed, "the kit goes live again when Repeat is off");
+            {
+                // AUDIO LOOP / KIT: Repeat with its LOOP switch off leaves the loop (track) playing on; on, the loop repeats
+                const bool kitWas = proc.apvts.getRawParameterValue (Params::d (0, "kit"))->load() > 0.5f;
+                setParam (proc, Params::d (0, "kit"), 0.f);
+                setParam (proc, Params::d (0, "loopAud"), 1.f);
+                setParam (proc, Params::d (0, "repLen"), 1.f);
+                const float lvWas = proc.apvts.getParameter (Params::d (0, "loopVol"))->getValue();
+                proc.apvts.getParameter (Params::d (0, "loopVol"))->setValueNotifyingHost (0.5f);
+                double lastE = 0;
+                auto period = [&] (bool loopToo)
+                {
+                    setParam (proc, Params::d (0, "repLoop"), loopToo ? 1.f : 0.f);
+                    if (! dk.uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+                    proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 0, 0.2);
+                    rms (proc, 2);
+                    setParam (proc, Params::d (0, "repeat"), 1.f);
+                    std::vector<float> c2;
+                    for (int i = 0; i < 200; ++i) { b.clear(); proc.processBlock (b, mm); if (i >= 100) for (int k = 0; k < 512; ++k) c2.push_back (b.getSample (0, k)); }
+                    const int L2 = (int) std::lround (dk.kitLoop[511]);
+                    setParam (proc, Params::d (0, "repeat"), 0.f);
+                    rms (proc, 4);
+                    double a = 0, x2 = 0, y2 = 0;
+                    if (L2 > 0 && L2 < (int) c2.size() / 2)
+                        for (size_t t = 0; t + (size_t) L2 < c2.size(); ++t) { a += c2[t] * c2[t + (size_t) L2]; x2 += c2[t] * c2[t]; y2 += c2[t + (size_t) L2] * c2[t + (size_t) L2]; }
+                    lastE = x2 / (double) juce::jmax (1, (int) c2.size());
+                    return std::pair<double, int> (a / std::sqrt (juce::jmax (1e-12, x2 * y2)), L2);
+                };
+                const auto on = period (true); const double eOn = lastE;
+                const auto off = period (false); const double eOff = lastE;
+                check (on.second > 0 && on.first > 0.5 && off.first < on.first - 0.3 && eOff > eOn * 0.2, "AUDIO: Repeat on LOOP repeats the loop (match " + juce::String (on.first, 3)
+                       + "), on KIT only the loop plays on (match " + juce::String (off.first, 3) + ", loop " + juce::String (on.second) + ", energy " + juce::String (eOn, 6) + " / " + juce::String (eOff, 6) + ")");
+                setParam (proc, Params::d (0, "repLoop"), 1.f);
+                proc.apvts.getParameter (Params::d (0, "loopVol"))->setValueNotifyingHost (lvWas);
+                setParam (proc, Params::d (0, "repLen"), 1.f);
+                setParam (proc, Params::d (0, "kit"), kitWas ? 1.f : 0.f);
+                rms (proc, 2);
+            }
         }
         // the kit replaces the track: an empty pattern is (near) silent
         std::vector<int8_t> saved;
@@ -3048,8 +3085,9 @@ int main (int argc, char** argv)
             {
                 proc.macroTick();
                 const auto d0 = proc.macroDef (0, 0);
-                check (d0.name == "REPEAT" && d0.toggle && d0.links.size() == 1 && proc.macroDef (0, 11).name == "MASH" && proc.macroDef (0, 12).links.empty(),
-                       "MACROS: the old effects panel is on macros 1-12 (" + d0.name + ", " + proc.macroDef (0, 11).name + "), 13-16 are free");
+                check (d0.name == "REPEAT" && ! d0.toggle && d0.links.size() == 1 && d0.links[0].pid == Params::d (0, "repLen") && d0.sw.size() == 1
+                       && d0.sw[0].pid == Params::d (0, "repeat") && proc.macroDef (0, 7).name == "FILTER" && proc.macroDef (0, 8).links.empty() && proc.macroDef (0, 12).links.empty(),
+                       "MACROS: one macro per effect, knob + ON / OFF key, on 1-8 (" + d0.name + " ... " + proc.macroDef (0, 7).name + "), 9-16 are free");
                 auto* mp = proc.apvts.getParameter (Params::macroID (0, 12));
                 auto* fp = proc.apvts.getParameter (Params::d (0, "filter"));
                 auto* pp = proc.apvts.getParameter (Params::d (0, "pan"));
@@ -3063,11 +3101,88 @@ int main (int argc, char** argv)
                 fp->setValueNotifyingHost (0.6f); proc.macroTick();   // the first target moved by hand: the macro follows, the pan stays
                 const bool follow = std::abs (mp->getValue() - 0.2f) < 0.01f && std::abs (pp->getValue() - 0.5f) < 0.01f;
                 auto* rp = proc.apvts.getParameter (Params::d (0, "repeat"));
-                auto* m1 = proc.apvts.getParameter (Params::macroID (0, 0));
+                // a toggle macro (still possible, e.g. in an older session): jumps REPEAT on / off
+                proc.macroSetToggle (0, 14, true);
+                proc.macroAddLink (0, 14, Params::d (0, "repeat"));
+                auto* m1 = proc.apvts.getParameter (Params::macroID (0, 14));
                 m1->setValueNotifyingHost (1.f); proc.macroTick();
                 const bool togOn = rp->getValue() > 0.5f;
                 m1->setValueNotifyingHost (0.f); proc.macroTick();
                 const bool togOff = rp->getValue() < 0.5f;
+                proc.macroClear (0, 14);
+                // the ON / OFF key under REPEAT's knob switches REPEAT itself; the knob still sets the length
+                const bool k0 = ! proc.macroIsOn (0, 0);
+                proc.macroPress (0, 0);
+                const bool k1 = rp->getValue() > 0.5f && proc.macroIsOn (0, 0);
+                proc.macroPress (0, 0);
+                const bool k2 = rp->getValue() < 0.5f && ! proc.macroIsOn (0, 0);
+                check (k0 && k1 && k2, "MACROS: the ON / OFF key under REPEAT turns REPEAT on and off");
+                {
+                    // a macro with no on / off of its own (FILTER): the key is a bypass, OFF = back to its default, the knob moves nothing
+                    auto* m8 = proc.apvts.getParameter (Params::macroID (0, 7));
+                    proc.macroResync(); proc.macroTick();
+                    m8->setValueNotifyingHost (0.9f); proc.macroTick();
+                    const float atOn = fp->getValue();
+                    proc.macroPress (0, 7);
+                    const bool offOk = ! proc.macroIsOn (0, 7) && std::abs (fp->getValue() - fp->getDefaultValue()) < 0.01f;
+                    m8->setValueNotifyingHost (0.2f); proc.macroTick();
+                    const bool still = std::abs (fp->getValue() - fp->getDefaultValue()) < 0.01f;
+                    proc.macroPress (0, 7); proc.macroTick();
+                    const bool back = proc.macroIsOn (0, 7) && std::abs (fp->getValue() - 0.2f) < 0.02f;
+                    check (std::abs (atOn - 0.9f) < 0.02f && offOk && still && back, "MACROS: a bypass key (FILTER): OFF = default and the knob moves nothing, ON = the knob again ("
+                           + juce::String (fp->getValue(), 2) + ")");
+                    m8->setValueNotifyingHost (fp->getDefaultValue()); proc.macroTick();
+                }
+                {
+                    // the old 12 defaults move to the new ones; macros the user changed stay as they are
+                    auto oldSet = [&] (int dk)
+                    {
+                        for (int m = 0; m < Params::numMacros; ++m) proc.macroClear (dk, m);
+                        const char* od[][3] { { "REPEAT", "repeat", "1" }, { "REPEAT LEN", "repLen", "" }, { "STUTTER", "stutter", "1" }, { "STUT RATE", "stutRate", "" },
+                                              { "CHOP", "chop", "1" }, { "CHOP STEP", "chopRate", "" }, { "GLITCH", "glitch", "1" }, { "CHANCE", "glitchAmt", "" },
+                                              { "TIME", "tdist", "1" }, { "TIME DEPTH", "tdDepth", "" }, { "TIME MODE", "tdMode", "" }, { "MASH", "mash", "" } };
+                        for (int m = 0; m < 12; ++m) { proc.macroSetName (dk, m, od[m][0]); proc.macroSetToggle (dk, m, *od[m][2] != 0); proc.macroAddLink (dk, m, Params::d (dk, od[m][1])); }
+                    };
+                    oldSet (1);
+                    proc.macroMigrate();
+                    const bool moved = proc.macroDef (1, 0).sw.size() == 1 && proc.macroDef (1, 1).name == "STUTTER";
+                    oldSet (1);
+                    proc.macroSetName (1, 3, "MY RATE");
+                    proc.macroMigrate();
+                    const bool kept = proc.macroDef (1, 3).name == "MY RATE" && proc.macroDef (1, 0).toggle;
+                    check (moved && kept, juce::String ("MACROS: old default macros become the new ones ") + (moved ? "ok" : "NO") + ", changed ones are kept " + (kept ? "ok" : "NO"));
+                    proc.macroDefaults (1);
+                }
+                {
+                    // MACRO EDIT: pick an effect (name, knob link, on / off), pick what the knob turns, LOOP / KIT / BOTH
+                    ui::MacroEditPanel ep (proc, 0, 13, juce::Colours::orange);
+                    int chopIx = -1, rackIx = -1;
+                    for (int i = 0; i < (int) ep.fxList.size(); ++i) { if (ep.fxList[(size_t) i].key == "chop") chopIx = i; if (ep.fxList[(size_t) i].key.startsWith ("rk:")) rackIx = i; }
+                    ep.pickFx (chopIx);
+                    auto d13 = proc.macroDef (0, 13);
+                    const bool picked = d13.name == "CHOP" && d13.links.size() == 1 && d13.links[0].pid == Params::d (0, "chopRate") && d13.sw.size() == 1 && d13.sw[0].pid == Params::d (0, "chop");
+                    ep.pickKnob (1);
+                    d13 = proc.macroDef (0, 13);
+                    const bool knobOk = d13.links.size() == 1 && d13.links[0].pid == Params::d (0, "chopLen") && d13.sw.size() == 1;
+                    ep.setAudio (1);
+                    auto P = [&] (const char* id) { return proc.apvts.getRawParameterValue (Params::d (0, id))->load() > 0.5f; };
+                    const bool kitOnly = ep.audioNow() == 1 && ! P ("chopLoop") && P ("chopKit");
+                    ep.setAudio (0);
+                    const bool loopOnly = ep.audioNow() == 0 && P ("chopLoop") && ! P ("chopKit");
+                    ep.setAudio (2);
+                    const bool both = ep.audioNow() == 2 && P ("chopLoop") && P ("chopKit");
+                    ep.setVisible (true);
+                    {
+                        auto img = ep.createComponentSnapshot (ep.getLocalBounds(), true, 2.f);
+                        juce::File out (png.getSiblingFile (png.getFileNameWithoutExtension() + "_macroedit.png"));
+                        out.deleteFile(); juce::FileOutputStream os (out); juce::PNGImageFormat().writeImageToStream (img, os);
+                    }
+                    ep.clearB.triggerClick(); pump (5);
+                    const bool cleared = proc.macroDef (0, 13).links.empty() && proc.macroDef (0, 13).name == "MACRO 14";
+                    check (chopIx >= 0 && picked && knobOk && kitOnly && loopOnly && both && cleared,
+                           juce::String ("MACRO EDIT: pick CHOP ") + (picked ? "ok" : "NO") + ", knob = LENGTH " + (knobOk ? "ok" : "NO") + ", AUDIO KIT / LOOP / BOTH "
+                           + (kitOnly && loopOnly && both ? "ok" : "NO") + ", CLEAR " + (cleared ? "ok" : "NO") + " (" + juce::String ((int) ep.fxList.size()) + " effects, rack " + juce::String (rackIx) + ")");
+                }
                 check (full && half && follow && togOn && togOff, juce::String ("MACROS: a knob sweeps each link's range (inverted too) ") + (full && half ? "ok" : "NO")
                        + ", follows its first target " + (follow ? "ok" : "NO") + ", a toggle macro switches REPEAT " + (togOn && togOff ? "ok" : "NO"));
                 juce::MemoryBlock mb; proc.getStateInformation (mb);
@@ -3110,6 +3225,11 @@ int main (int argc, char** argv)
                     out.deleteFile();
                     juce::FileOutputStream os (out);
                     juce::PNGImageFormat().writeImageToStream (img, os);
+                    {
+                        auto pimg = panel->createComponentSnapshot (panel->getLocalBounds(), true, 2.f);
+                        juce::File po (png.getSiblingFile (png.getFileNameWithoutExtension() + "_macropanel.png"));
+                        po.deleteFile(); juce::FileOutputStream pos (po); juce::PNGImageFormat().writeImageToStream (pimg, pos);
+                    }
                 }
                 check (panel != nullptr && shown == 8 && okSide && okUp,
                        "MACROS panel " + (panel != nullptr ? panel->getBounds().toString() : juce::String ("missing")) + ": on the open deck, " + juce::String (shown) + " of 16 on screen, SIDE scroll shows 9-16 " + (okSide ? "ok" : "NO") + ", UP / DOWN " + (okUp ? "ok" : "NO"));

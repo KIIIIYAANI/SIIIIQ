@@ -444,7 +444,7 @@ Deck::Deck (int i, juce::AudioProcessorValueTreeState& s) : index (i), apvts (s)
     pGlitchMode = p ("glitchMode"); pGlitchGrid = p ("glitchGrid"); pGlitchSize = p ("glitchSize");
     pGlitchLen = p ("glitchLen"); pGlitchPos = p ("glitchPos"); pMash = p ("mash");
     pTd = p ("tdist"); pTdMode = p ("tdMode"); pTdDepth = p ("tdDepth");
-    pRepKit = p ("repKit"); pStutKit = p ("stutKit"); pChopKit = p ("chopKit"); pGlitchKit = p ("glitchKit"); pKitOn = p ("kit");
+    pRepKit = p ("repKit"); pStutKit = p ("stutKit"); pChopKit = p ("chopKit"); pGlitchKit = p ("glitchKit"); pRepLoop = p ("repLoop"); pStutLoop = p ("stutLoop"); pChopLoop = p ("chopLoop"); pGlitchLoop = p ("glitchLoop"); pKitOn = p ("kit");
     pFilter = p ("filter"); pStutter = p ("stutter"); pStutRate = p ("stutRate"); pStutRoll = p ("stutRoll");
     pStutDecay = p ("stutDecay"); pSeq = p ("seq"); pSeqRate = p ("seqRate");
     pPads = p ("pads"); pSliceMode = p ("sliceMode"); pSliceGrid = p ("sliceGrid"); pHitLen = p ("hitLen");
@@ -1602,8 +1602,15 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
             tdApplyToPitch = true;
         }
 
-        Head& h = over.active ? over : main;
-        const double headStep = headSpeed * dirNow * tdSpeed * h.speedMul;
+        // the loop part reads the effect's head only when the effect cuts the loop (AUDIO: KIT = the loop plays on as normal)
+        const bool overLoop = over.active && (over.kind == okRepeat ? pRepLoop->load() > 0.5f
+                                              : over.kind == okStutter && stutActive ? pStutLoop->load() > 0.5f
+                                              : over.kind == okChop ? pChopLoop->load() > 0.5f
+                                              : over.kind == okStutter || over.kind == okReverse || over.kind == okOctUp || over.kind == okOctDown
+                                                || over.kind == okDropout || over.kind == okJump || over.kind == okMash ? pGlitchLoop->load() > 0.5f : true);
+        if (overLoop != lastOverLoop) { lastOverLoop = overLoop; markJump(); }
+        Head& h = overLoop ? over : main;
+        const double headStep = headSpeed * dirNow * tdSpeed * (over.active ? over.speedMul : main.speedMul);
 
         // ---- The kit follows Repeat / Stutter / Chop / Glitch: read its own output this far back ----
         if ((size_t) i < kitTap.size())
@@ -1633,7 +1640,7 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
         klTdPitch = tdApplyToPitch;
         l *= h.gain; r *= h.gain;
         if (mashLit && ! (glitchHolding && mashNow > 0.001f)) { mashNow = juce::jmax (0.8f, pMash->load()); mashSample (l, r); }
-        else if (glitchHolding && mashNow > 0.001f) mashSample (l, r);
+        else if (glitchHolding && mashNow > 0.001f && pGlitchLoop->load() > 0.5f) mashSample (l, r);
 
         // ---- De-click after discontinuities ----
         if (declickCount > 0)

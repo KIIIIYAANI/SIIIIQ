@@ -7667,12 +7667,15 @@ MacroPanel::Cell::Cell (MacroPanel& o, int mm) : owner (o), m (mm)
         sync();
     };
     addChildComponent (toggle);
-    linkBtn.setTooltip ("Link a parameter to this macro: a deck effect, a mixer control, or any knob of a device in the FX RACK. "
-                        "Pick a linked one again to unlink it. Right-click the macro: name, knob / toggle, each link's range");
+    linkBtn.setTooltip ("EDIT this macro: its name, the effect it plays (a deck effect, a mixer control or a device in the FX RACK), "
+                        "what the knob turns, its range, and LOOP / KIT / BOTH. Right-click the macro for more links");
     linkBtn.setColour (juce::TextButton::buttonOnColourId, owner.col);
-    linkBtn.onClick = [this] { owner.showLinkMenu (m, &linkBtn); };
+    linkBtn.onClick = [this] { owner.showEdit (m, &linkBtn); };
     addAndMakeVisible (linkBtn);
-    for (juce::Component* c : { (juce::Component*) this, (juce::Component*) &knob, (juce::Component*) &toggle, (juce::Component*) &linkBtn })
+    keyBtn.setColour (juce::TextButton::buttonOnColourId, owner.col);
+    keyBtn.onClick = [this] { owner.proc.macroPress (owner.deck, m); sync(); };
+    addAndMakeVisible (keyBtn);
+    for (juce::Component* c : { (juce::Component*) this, (juce::Component*) &knob, (juce::Component*) &toggle, (juce::Component*) &linkBtn, (juce::Component*) &keyBtn })
         rclick::setMenu (*c, [this] { owner.showMacroMenu (m, this); });
     sync();
 }
@@ -7697,6 +7700,16 @@ void MacroPanel::Cell::sync()
     }
     knob.setVisible (! isToggle);
     toggle.setVisible (isToggle);
+    {
+        // the ON / OFF key under the knob: the effect's own on / off, or a bypass of what the knob moves
+        const bool has = ! isToggle && owner.proc.macroHasKey (owner.deck, m), on = has && owner.proc.macroIsOn (owner.deck, m);
+        keyBtn.setVisible (! isToggle);
+        keyBtn.setEnabled (has);
+        keyBtn.setToggleState (on, juce::dontSendNotification);
+        keyBtn.setButtonText (on ? "ON" : "OFF");
+        keyBtn.setTooltip (! has ? juce::String ("Nothing to switch yet: press EDIT and pick an effect")
+                         : ! d.sw.empty() ? name + " on / off" : name + ": ON = the knob works, OFF = what it moves goes back to its default");
+    }
     toggle.setToggleState (v > 0.5f, juce::dontSendNotification);
     toggle.setButtonText (v > 0.5f ? "ON" : "OFF");
     knob.setTooltip (name + (numLinks == 0 ? juce::String (": nothing linked yet (press +)") : ": " + juce::String (numLinks) + (numLinks == 1 ? " link" : " links")));
@@ -7706,12 +7719,16 @@ void MacroPanel::Cell::sync()
 
 void MacroPanel::Cell::resized()
 {
+    // top: number, name, EDIT  /  the knob  /  ON / OFF under it
     auto r = getLocalBounds().reduced (3);
-    r.removeFromBottom (12);
-    linkBtn.setBounds (getWidth() - 19, 3, 16, 16);
-    const int side = juce::jmin (r.getWidth(), r.getHeight());
-    const int ks = juce::jmin (side, getWidth() - 22);   // beside the + key, not under it
-    knob.setBounds (r.withSizeKeepingCentre (ks, ks).withX (juce::jmin (r.getCentreX() - ks / 2, getWidth() - 19 - ks)));
+    auto top = r.removeFromTop (14);
+    linkBtn.setBounds (top.removeFromRight (30));
+    r.removeFromTop (12);   // the name (paint)
+    auto key = r.removeFromBottom (juce::jlimit (12, 16, r.getHeight() / 4));
+    keyBtn.setBounds (key.withSizeKeepingCentre (juce::jmin (key.getWidth() - 6, 56), key.getHeight()));
+    r.removeFromBottom (1);
+    const int ks = juce::jmax (8, juce::jmin (r.getWidth(), r.getHeight()));
+    knob.setBounds (r.withSizeKeepingCentre (ks, ks));
     toggle.setBounds (r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 8, 64), juce::jmin (24, r.getHeight())));
 }
 
@@ -7721,13 +7738,13 @@ void MacroPanel::Cell::paint (juce::Graphics& g)
     const auto c = owner.col.interpolatedWith (crt::phos, 0.35f);
     g.setColour (c.withAlpha (0.05f + 0.22f * act)); g.fillRoundedRectangle (r, 7.f);
     g.setColour (c.withAlpha (numLinks > 0 ? 0.35f + 0.5f * act : 0.15f)); g.drawRoundedRectangle (r, 7.f, 1.f);
-    g.setFont (ck::mono (9.f));
-    g.setColour (numLinks > 0 ? c : crt::phosDim.brighter (0.3f));
-    fitText (g, name, r.removeFromBottom (14.f).reduced (4.f, 0.f), juce::Justification::centred);
     g.setColour (crt::phosDim.brighter (0.5f));
     g.setFont (ck::mono (8.f));
-    fitText (g, juce::String (m + 1), juce::Rectangle<float> (5.f, 3.f, 20.f, 12.f), juce::Justification::centredLeft);
-    if (numLinks == 0) fitText (g, "+ LINK", getLocalBounds().toFloat().reduced (4.f).withTrimmedBottom (14.f), juce::Justification::centred);
+    fitText (g, juce::String (m + 1), juce::Rectangle<float> (5.f, 3.f, 16.f, 14.f), juce::Justification::centredLeft);
+    g.setFont (ck::mono (9.f));
+    g.setColour (numLinks > 0 ? c : crt::phosDim.brighter (0.3f));
+    fitText (g, name, juce::Rectangle<float> (4.f, 17.f, (float) getWidth() - 8.f, 12.f), juce::Justification::centred);
+    if (numLinks == 0 && ! isToggle) { g.setFont (ck::mono (8.f)); fitText (g, "EDIT: PICK AN EFFECT", getLocalBounds().toFloat().reduced (4.f).withTrimmedTop (28.f).withTrimmedBottom (18.f), juce::Justification::centred); }
 }
 
 MacroPanel::MacroPanel (MeltdeckProcessor& p, int d, juce::Colour c) : proc (p), deck (d), col (c)
@@ -7864,6 +7881,256 @@ void MacroPanel::paint (juce::Graphics& g)
 void MacroPanel::paintOverChildren (juce::Graphics& g)
 {
     crt::glassOver (g, getLocalBounds().toFloat(), 0.f, 8.f);
+}
+
+std::vector<MacroFx> ui::macroFxList (MeltdeckProcessor& proc, int deck)
+{
+    std::vector<MacroFx> out;
+    auto D = [deck] (const char* id) { return Params::d (deck, id); };
+    struct E { const char* key; const char* name; const char* on; std::vector<std::pair<const char*, const char*>> knobs; const char* loop; const char* kit; const char* note; const char* group; };
+    const E es[] {
+        { "repeat",  "REPEAT",  "repeat",  { { "repLen", "LENGTH" } }, "repLoop", "repKit", "", "DECK EFFECTS" },
+        { "stutter", "STUTTER", "stutter", { { "stutRate", "RATE" }, { "stutRoll", "ROLL" }, { "stutDecay", "DECAY" } }, "stutLoop", "stutKit", "", "DECK EFFECTS" },
+        { "chop",    "CHOP",    "chop",    { { "chopRate", "STEP" }, { "chopLen", "LENGTH" }, { "chopPos", "POSITION" } }, "chopLoop", "chopKit", "", "DECK EFFECTS" },
+        { "glitch",  "GLITCH",  "glitch",  { { "glitchAmt", "CHANCE" }, { "glitchSize", "SIZE" }, { "glitchLen", "LENGTH" }, { "glitchPos", "POSITION" },
+                                             { "glitchGrid", "GRID" }, { "mash", "MASH" }, { "glitchMode", "MODE" } }, "glitchLoop", "glitchKit", "", "DECK EFFECTS" },
+        { "tdist",   "TIME",    "tdist",   { { "tdDepth", "DEPTH" }, { "tdMode", "MODE" } }, "", "", "TIME bends the loop only", "DECK EFFECTS" },
+        { "loop",    "LOOP",    "loop",    { { "loopLen", "LENGTH" } }, "", "", "LOOP loops the track (the loop audio)", "DECK EFFECTS" },
+        { "mash",    "MASH",    "",        { { "mash", "AMOUNT" } }, "", "", "MASH works on the loop only", "DECK EFFECTS" },
+        { "filter",  "FILTER",  "",        { { "filter", "CUTOFF" } }, "", "", "On all of this deck's sound", "DECK MIXER" },
+        { "pitch",   "PITCH",   "",        { { "pitch", "PITCH" } }, "", "", "On all of this deck's sound", "DECK MIXER" },
+        { "gain",    "GAIN",    "",        { { "gain", "GAIN" } }, "", "", "On all of this deck's sound", "DECK MIXER" },
+        { "pan",     "PAN",     "",        { { "pan", "PAN" } }, "", "", "On all of this deck's sound", "DECK MIXER" },
+        { "loopVol", "LOOP VOL","loopAud", { { "loopVol", "LEVEL" } }, "", "", "The loop audio only", "DECK MIXER" },
+        { "kitVol",  "KIT VOL", "kit",     { { "kitVol", "LEVEL" } }, "", "", "The kit audio only", "DECK MIXER" },
+    };
+    for (auto& e : es)
+    {
+        MacroFx f;
+        f.key = e.key; f.name = e.name; f.group = e.group; f.audioNote = e.note;
+        if (*e.on) f.onPid = D (e.on);
+        for (auto& k : e.knobs) if (proc.apvts.getParameter (D (k.first)) != nullptr) f.knobs.push_back ({ D (k.first), k.second });
+        if (*e.loop) { f.loopPid = D (e.loop); f.kitPid = D (e.kit); }
+        if (! f.knobs.empty()) out.push_back (f);
+    }
+    // the devices in this deck's FX RACK chains: TRACK (the loop, and the kit with FX > KIT on) and KIT A - D (kit ranks)
+    std::vector<int> buses { deck + 1 };
+    for (int k = 0; k < rk::kitBusesPerDeck; ++k) buses.push_back (rk::kitBus (deck, k));
+    buses.push_back (0);
+    for (int b : buses)
+        for (int q = 0; q < rk::numSlots; ++q)
+        {
+            const int t = proc.rack.typeAt (b, q);
+            if (t < 0) continue;
+            MacroFx f;
+            const juce::String bus = b == deck + 1 ? juce::String ("TRACK") : rk::busName (b);
+            f.key = "rk:" + juce::String (b) + ":" + juce::String (q);
+            f.name = juce::String (rk::types[t].name);
+            f.group = "FX RACK";
+            f.onPid = rk::id (b, q, "on");
+            for (int k = 0; k < rk::numKnobs; ++k)
+                if (juce::String (rk::types[t].knob[k]).isNotEmpty()) f.knobs.push_back ({ rk::id (b, q, ("k" + juce::String (k + 1)).toRawUTF8()), rk::types[t].knob[k] });
+            f.knobs.push_back ({ rk::id (b, q, "mix"), t == rk::delay || t == rk::reverb ? "SEND" : "MIX" });
+            f.audioNote = b == deck + 1 ? "On the TRACK chain: the loop (and the kit, with FX > KIT on). Move it in the FX RACK to change"
+                        : b == 0 ? "On the MAIN chain: all decks" : "On the " + bus + " chain: the kit ranks sent to it";
+            f.name = bus + " " + juce::String (q + 1) + " " + f.name;
+            out.push_back (f);
+        }
+    return out;
+}
+
+MacroEditPanel::MacroEditPanel (MeltdeckProcessor& p, int d, int mm, juce::Colour c) : proc (p), deck (d), m (mm), col (c)
+{
+    rclick::flag (*this);
+    fxList = ui::macroFxList (proc, deck);
+    for (auto* cb : { &fxBox, &knobBox }) addAndMakeVisible (cb);
+    nameEd.setFont (ck::mono (12.f));
+    nameEd.setInputRestrictions (16);
+    nameEd.onTextChange = [this] { proc.macroSetName (deck, m, nameEd.getText().toUpperCase()); if (onChange) onChange(); };
+    addAndMakeVisible (nameEd);
+    fxBox.onChange = [this] { const int id = fxBox.getSelectedId(); if (id >= 1 && id <= (int) fxList.size() && id - 1 != fxIndex()) pickFx (id - 1); };
+    knobBox.onChange = [this] { if (knobBox.getSelectedId() >= 1) pickKnob (knobBox.getSelectedId() - 1); };
+    for (int a = 0; a < 3; ++a)
+    {
+        audB[a].setClickingTogglesState (false);
+        audB[a].setColour (juce::TextButton::buttonOnColourId, col);
+        audB[a].onClick = [this, a] { setAudio (a); };
+        addAndMakeVisible (audB[a]);
+    }
+    audB[0].setTooltip ("The effect cuts the loop (track) audio only; the kit plays on");
+    audB[1].setTooltip ("The effect cuts the kit only; the loop plays on");
+    audB[2].setTooltip ("The effect cuts the loop and the kit");
+    for (auto* sl : { &minS, &maxS })
+    {
+        sl->setSliderStyle (juce::Slider::LinearHorizontal);
+        sl->setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 16);
+        sl->setRange (0.0, 100.0, 1.0);
+        sl->setTextValueSuffix ("%");
+        sl->setColour (juce::Slider::trackColourId, col);
+        sl->onValueChange = [this]
+        {
+            const auto dd = proc.macroDef (deck, m);
+            if (dd.links.empty()) return;
+            proc.macroSetRange (deck, m, 0, (float) minS.getValue() / 100.f, (float) maxS.getValue() / 100.f);
+            if (onChange) onChange();
+        };
+        addAndMakeVisible (sl);
+    }
+    minS.setTooltip ("Where the knob's control sits with the knob all the way left");
+    maxS.setTooltip ("Where it sits with the knob all the way right (MAX under MIN turns it backwards)");
+    moreB.setTooltip ("More links: one macro can move several controls at once, each over its own range");
+    moreB.onClick = [this] { if (onMoreLinks) onMoreLinks(); };
+    clearB.setTooltip ("Empty this macro (pick a new effect for it)");
+    clearB.onClick = [this] { proc.macroClear (deck, m); sync(); if (onChange) onChange(); };
+    for (auto* b : { &moreB, &clearB }) addAndMakeVisible (b);
+    setSize (380, 252);
+    sync();
+}
+
+int MacroEditPanel::fxIndex() const
+{
+    const auto d = proc.macroDef (deck, m);
+    for (int i = 0; i < (int) fxList.size(); ++i)
+    {
+        if (d.fx.isNotEmpty() && fxList[(size_t) i].key == d.fx) return i;
+        if (d.fx.isEmpty() && ! d.links.empty())   // (macros made before EDIT): the effect its first link belongs to
+            for (auto& k : fxList[(size_t) i].knobs) if (k.first == d.links[0].pid && (d.sw.empty() || d.sw[0].pid == fxList[(size_t) i].onPid)) return i;
+    }
+    return -1;
+}
+
+void MacroEditPanel::sync()
+{
+    const auto d = proc.macroDef (deck, m);
+    if (! nameEd.hasKeyboardFocus (true)) nameEd.setText (d.name, juce::dontSendNotification);
+    fxBox.clear (juce::dontSendNotification);
+    juce::String grp;
+    for (int i = 0; i < (int) fxList.size(); ++i)
+    {
+        if (fxList[(size_t) i].group != grp) { grp = fxList[(size_t) i].group; fxBox.addSectionHeading (grp); }
+        fxBox.addItem (fxList[(size_t) i].name, i + 1);
+    }
+    const int fi = fxIndex();
+    if (fi >= 0) fxBox.setSelectedId (fi + 1, juce::dontSendNotification);
+    else fxBox.setText (d.links.empty() ? juce::String ("(pick an effect)") : juce::String ("CUSTOM LINKS"), juce::dontSendNotification);
+    knobBox.clear (juce::dontSendNotification);
+    knobBox.setEnabled (fi >= 0);
+    if (fi >= 0)
+    {
+        const auto& f = fxList[(size_t) fi];
+        for (int k = 0; k < (int) f.knobs.size(); ++k) knobBox.addItem (f.knobs[(size_t) k].second, k + 1);
+        for (int k = 0; k < (int) f.knobs.size(); ++k) if (! d.links.empty() && f.knobs[(size_t) k].first == d.links[0].pid) knobBox.setSelectedId (k + 1, juce::dontSendNotification);
+        keyText = f.onPid.isNotEmpty() ? f.name.fromLastOccurrenceOf (" ", false, false) + " on / off" : juce::String ("bypass (OFF = back to its default)");
+        if (! d.sw.empty() && f.onPid.isEmpty()) keyText = proc.linkLabel (d.sw[0].pid) + " on / off";
+    }
+    else keyText = d.sw.empty() ? (d.links.empty() ? juce::String ("-") : juce::String ("bypass (OFF = back to its default)")) : proc.linkLabel (d.sw[0].pid) + " on / off";
+    const int au = audioNow();
+    for (int a = 0; a < 3; ++a) { audB[a].setVisible (au >= 0); audB[a].setToggleState (a == au, juce::dontSendNotification); }
+    audText = fi >= 0 && au < 0 ? fxList[(size_t) fi].audioNote : juce::String();
+    const bool hasL = ! d.links.empty();
+    minS.setEnabled (hasL); maxS.setEnabled (hasL);
+    minS.setValue (hasL ? juce::roundToInt (d.links[0].lo * 100.f) : 0, juce::dontSendNotification);
+    maxS.setValue (hasL ? juce::roundToInt (d.links[0].hi * 100.f) : 100, juce::dontSendNotification);
+    repaint();
+}
+
+void MacroEditPanel::pickFx (int index)
+{
+    if (index < 0 || index >= (int) fxList.size()) return;
+    const auto& f = fxList[(size_t) index];
+    const auto d = proc.macroDef (deck, m);
+    // a new name only if the old one was the default or the old effect's own
+    const int old = fxIndex();
+    const bool rename = d.name.startsWith ("MACRO ") || (old >= 0 && d.name == fxList[(size_t) old].name) || d.links.empty();
+    proc.macroClearLinks (deck, m);
+    proc.macroSetFx (deck, m, f.key);
+    if (rename) proc.macroSetName (deck, m, f.name.fromLastOccurrenceOf (" ", false, false).isNotEmpty() && f.group == "FX RACK" ? f.name.fromLastOccurrenceOf (" ", false, false) : f.name);
+    proc.macroAddLink (deck, m, f.knobs[0].first);
+    if (f.onPid.isNotEmpty()) proc.macroAddSwitch (deck, m, f.onPid);
+    sync();
+    if (onChange) onChange();
+}
+
+void MacroEditPanel::pickKnob (int index)
+{
+    const int fi = fxIndex();
+    if (fi < 0 || index < 0 || index >= (int) fxList[(size_t) fi].knobs.size()) return;
+    const auto d = proc.macroDef (deck, m);
+    if (! d.links.empty() && d.links[0].pid == fxList[(size_t) fi].knobs[(size_t) index].first) return;
+    for (int i = (int) d.links.size(); --i >= 0;) proc.macroRemoveLink (deck, m, i);
+    proc.macroAddLink (deck, m, fxList[(size_t) fi].knobs[(size_t) index].first);
+    sync();
+    if (onChange) onChange();
+}
+
+int MacroEditPanel::audioNow() const
+{
+    const int fi = fxIndex();
+    if (fi < 0 || fxList[(size_t) fi].loopPid.isEmpty()) return -1;
+    auto P = [this] (const juce::String& id) { auto* v = proc.apvts.getRawParameterValue (id); return v != nullptr && v->load() > 0.5f; };
+    const bool l = P (fxList[(size_t) fi].loopPid), k = P (fxList[(size_t) fi].kitPid);
+    return l && k ? 2 : k ? 1 : 0;
+}
+
+void MacroEditPanel::setAudio (int which)
+{
+    const int fi = fxIndex();
+    if (fi < 0 || fxList[(size_t) fi].loopPid.isEmpty()) return;
+    auto set = [this] (const juce::String& id, bool on)
+    { if (auto* prm = proc.apvts.getParameter (id)) { prm->beginChangeGesture(); prm->setValueNotifyingHost (on ? 1.f : 0.f); prm->endChangeGesture(); } };
+    set (fxList[(size_t) fi].loopPid, which != 1);
+    set (fxList[(size_t) fi].kitPid, which != 0);
+    sync();
+    if (onChange) onChange();
+}
+
+void MacroEditPanel::resized()
+{
+    auto r = getLocalBounds().reduced (10);
+    r.removeFromTop (20);
+    auto row = [&r] (int h) { auto x = r.removeFromTop (h); r.removeFromTop (6); return x.withTrimmedLeft (70); };
+    nameEd.setBounds (row (22));
+    fxBox.setBounds (row (22));
+    knobBox.setBounds (row (22));
+    row (16);   // the key's text (paint)
+    {
+        auto a = row (22);
+        const int w = a.getWidth() / 3;
+        for (int i = 0; i < 3; ++i) audB[i].setBounds (a.removeFromLeft (w).reduced (2, 0));
+    }
+    minS.setBounds (row (20));
+    maxS.setBounds (row (20));
+    auto b = r.removeFromBottom (24);
+    clearB.setBounds (b.removeFromRight (80));
+    b.removeFromRight (6);
+    moreB.setBounds (b.removeFromRight (130));
+}
+
+void MacroEditPanel::paint (juce::Graphics& g)
+{
+    g.fillAll (ck::screen);
+    auto r = getLocalBounds().reduced (10);
+    g.setColour (col); g.setFont (ck::mono (11.f));
+    g.drawText ("EDIT MACRO " + juce::String (m + 1), r.removeFromTop (20), juce::Justification::centredLeft);
+    g.setFont (ck::mono (10.f));
+    const char* labels[] { "NAME", "EFFECT", "KNOB", "ON / OFF", "AUDIO", "MIN", "MAX" };
+    const int hs[] { 22, 22, 22, 16, 22, 20, 20 };
+    for (int i = 0; i < 7; ++i)
+    {
+        auto x = r.removeFromTop (hs[i]); r.removeFromTop (6);
+        g.setColour (ck::stencil.withAlpha (0.8f));
+        g.drawText (labels[i], x.removeFromLeft (70), juce::Justification::centredLeft);
+        if (i == 3) { g.setColour (ck::paper.withAlpha (0.85f)); g.drawText (keyText, x, juce::Justification::centredLeft); }
+        if (i == 4 && audText.isNotEmpty()) { g.setColour (ck::paper.withAlpha (0.7f)); g.setFont (ck::mono (9.f)); g.drawFittedText (audText, x, juce::Justification::centredLeft, 2); g.setFont (ck::mono (10.f)); }
+    }
+}
+
+void MacroPanel::showEdit (int m, juce::Component* at)
+{
+    auto panel = std::make_unique<MacroEditPanel> (proc, deck, m, col);
+    panel->onChange = [safe = juce::Component::SafePointer<MacroPanel> (this), m] { if (safe != nullptr) safe->cells[m]->sync(); };
+    panel->onMoreLinks = [safe = juce::Component::SafePointer<MacroPanel> (this), m] { if (safe != nullptr) safe->showMacroMenu (m, safe->cells[m]); };
+    juce::CallOutBox::launchAsynchronously (guardedPopup (std::move (panel)), at->getScreenBounds(), nullptr);
 }
 
 void MacroPanel::showLinkMenu (int m, juce::Component* at)

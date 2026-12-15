@@ -145,7 +145,7 @@ The tall tabs on the left of the deck pick what the KIT container shows.
 | **LOOP** | The track itself: the 8 cue pads, the step sequencer, the stem knobs, the loop controls, the mixer knobs and **DRAG LOOP**. |
 | **MORE** | Settings for the cue pads and for slice finger-drumming (how the track is cut into slices, how a hit plays). |
 
-The effects (Repeat, Stutter, Chop, Glitch, Time) are not under these tabs. They are on the **MACROS** in the SCREEN container, under **VIS + MACROS**. See [section 10](#10-the-screen-section).
+The effects (Repeat, Stutter, Chop, Glitch, Time) are not under these tabs. They are on the **MACROS** (each one a knob with an ON / OFF key under it) in the SCREEN container, under **VIS + MACROS**. See [section 10](#10-the-screen-section).
 
 ---
 
@@ -400,7 +400,14 @@ Record audio into a deck: **SOURCE** (the app input, or computer audio), **TO DE
 
 The signal monitor, with the deck's **MACROS** under it. A new deck opens on this screen.
 
-**What a macro is.** One knob (or one toggle) that moves one or more parameters together. Each deck has **16 macros**. **8** are on the screen at a time (4 across, 2 down).
+**What a macro is.** One effect on one knob. Each macro has:
+
+- its **number** and an **EDIT** key at the top,
+- its **name**,
+- a **knob** that sets the effect (for example REPEAT's length),
+- an **ON / OFF** key under the knob that turns the effect on and off.
+
+Each deck has **16 macros**. **8** are on the screen at a time (4 across, 2 down).
 
 **Scroll.** The macros scroll one way only. The **SCROLL** key at the top switches the way:
 
@@ -409,38 +416,44 @@ The signal monitor, with the deck's **MACROS** under it. A new deck opens on thi
 
 The header shows which macros are on screen (for example **MACROS 1-8**).
 
-**The default macros** hold the deck effects that had their own panel here before:
+**The default macros:**
 
-| Macro | Name | Moves |
+| Macro | Knob | ON / OFF |
 |---|---|---|
-| 1 | REPEAT (toggle) | Repeat on / off |
-| 2 | REPEAT LEN | Repeat length |
-| 3 | STUTTER (toggle) | Stutter on / off |
-| 4 | STUT RATE | Stutter rate |
-| 5 | CHOP (toggle) | Chop on / off |
-| 6 | CHOP STEP | Chop step |
-| 7 | GLITCH (toggle) | Glitch on / off |
-| 8 | CHANCE | Glitch chance |
-| 9 | TIME (toggle) | Time on / off |
-| 10 | TIME DEPTH | Time depth |
-| 11 | TIME MODE | Tape stop, wobble, half time, warp, rewind |
-| 12 | MASH | Glitch mash |
-| 13-16 | (free) | Link what you like |
+| 1 REPEAT | Repeat length | Repeat |
+| 2 STUTTER | Stutter rate | Stutter |
+| 3 CHOP | Chop step | Chop |
+| 4 GLITCH | Glitch chance | Glitch |
+| 5 TIME | Time depth | Time |
+| 6 TIME MODE | Tape stop, wobble, half time, warp, rewind | Time |
+| 7 MASH | Glitch mash | Bypass |
+| 8 FILTER | Deck filter | Bypass |
+| 9-16 | (free) | Press EDIT to pick an effect |
 
-**Link a parameter.** Click **+** on a macro. Pick from:
+**Bypass:** when an effect has no on / off of its own (MASH, FILTER, a mixer control), OFF puts what the knob moves back to its default. While it is OFF, the knob moves nothing. ON gives the knob back.
 
-- **DECK EFFECTS**: every setting of LOOP, REPEAT, STUTTER, CHOP, GLITCH and TIME (also each **KIT TOO**).
-- **DECK MIXER**: volume, pan, pitch, filter, rate, gain, loop / kit volume, EQ out, kit on, duck amount.
-- **TRACK RACK**, **KIT A-D RACK**, **MAIN RACK**: every knob, MIX and ON of each device in those FX RACK chains.
+A session made before this change that still has the old 12 default macros gets the new ones. If you changed your macros, they stay as you made them.
 
-Pick a linked item again to unlink it. A new macro takes the name of the first thing you link. Link as many parameters as you want to one macro.
+**EDIT a macro.** Click **EDIT** on a macro. A panel opens:
 
-**Right-click a macro** for its menu:
+- **NAME**: type a name (16 letters at most).
+- **EFFECT**: pick what the macro plays:
+  - **DECK EFFECTS**: REPEAT, STUTTER, CHOP, GLITCH, TIME, LOOP, MASH.
+  - **DECK MIXER**: FILTER, PITCH, GAIN, PAN, LOOP VOL, KIT VOL.
+  - **FX RACK**: each device in this deck's chains (TRACK, KIT A-D) and on MAIN. Add your own devices in the FX RACK first, then pick them here.
+- **KNOB**: which control of that effect the knob turns (for example CHOP: STEP, LENGTH or POSITION; a rack device: each of its knobs, or MIX / SEND).
+- **ON / OFF**: shows what the key switches (the effect's own on / off, or bypass).
+- **AUDIO**: which audio the effect cuts: **LOOP** (the track only, the kit plays on), **KIT** (the kit only, the track plays on) or **BOTH**. This is for REPEAT, STUTTER, CHOP and GLITCH. TIME and MASH work on the loop only. A rack device works on the audio of its own chain (move it in the FX RACK to change that).
+- **MIN / MAX**: where the control sits with the knob all the way left and all the way right. MAX under MIN turns it backwards.
+- **MORE LINKS...**: one macro can move more controls at once, each over its own range (the menu below).
+- **CLEAR**: empties the macro.
+
+**Right-click a macro** for the full menu:
 
 - **Rename...**
-- **Knob** (sweeps each link from its MIN to its MAX) or **Toggle** (jumps between MIN and MAX).
-- **Link / unlink a parameter**.
-- Each link: **MIN = where it is now**, **MAX = where it is now**, **Invert**, **Full range**, **Unlink**. To set a range: move the target to the low place, pick MIN; move it to the high place, pick MAX.
+- **Knob** (sweeps each link from its MIN to its MAX) or **Toggle** (one big key that jumps between MIN and MAX).
+- **Link / unlink a parameter**: every setting of the deck effects (also each effect's KIT TOO), the deck mixer, and every knob, MIX and ON in the FX RACK.
+- Each link: **MIN = where it is now**, **MAX = where it is now**, **Invert**, **Full range**, **Unlink**.
 - **Unlink all**, **Back to the default macros**.
 
 **The macro follows its first link.** If you move that parameter some other way (its own knob, MIDI, a session), the macro moves with it. The other links stay where they are.

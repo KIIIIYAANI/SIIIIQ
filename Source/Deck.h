@@ -275,7 +275,7 @@ private:
     std::atomic<float> *pGain, *pTrim, *pPan, *pPitch, *pRate, *pSync, *pSbpm, *pKeylock, *pRev, *pWrap,
         *pCueMode, *pSlices, *pLoop, *pLoopLen, *pRepeat, *pRepLen, *pChop, *pChopRate, *pChopLen, *pChopPos, *pHp, *pLp, *pQuant, *pJumpQ,
         *pGlitch, *pGlitchAmt, *pGlitchMode, *pGlitchGrid, *pGlitchSize, *pGlitchLen, *pGlitchPos, *pMash, *pTd, *pTdMode, *pTdDepth,
-        *pRepKit = nullptr, *pStutKit = nullptr, *pChopKit = nullptr, *pGlitchKit = nullptr, *pKitOn = nullptr,
+        *pRepKit = nullptr, *pStutKit = nullptr, *pChopKit = nullptr, *pGlitchKit = nullptr, *pRepLoop = nullptr, *pStutLoop = nullptr, *pChopLoop = nullptr, *pGlitchLoop = nullptr, *pKitOn = nullptr,
         *pFilter, *pStutter, *pStutRate, *pStutRoll, *pStutDecay, *pSeq, *pSeqRate,
         *pPads, *pSliceMode, *pSliceGrid, *pHitLen, *pHitMode, *pHitQ, *pHitVoices, *pHitVel,
         *pSeqLen, *pSeqRec, *pSeqTrack, *pSliceSnap, *pSliceRange, *pStretch;
@@ -315,7 +315,7 @@ private:
     void renderHits (float* L, float* R, int n, double pitchSpeed, double adv, float gl, float gr);
 
     // Stutter: retriggers a slice captured on the grid, optionally rolling faster and fading each repeat
-    bool stutWas = false, stutActive = false;
+    bool stutWas = false, stutActive = false, lastOverLoop = false;
     double stutBaseLen = 0.0;
     int stutCount = 0;
     float stutRollNow = 0.f, stutDecayNow = 0.f;
