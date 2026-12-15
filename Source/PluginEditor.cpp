@@ -3995,7 +3995,8 @@ void SliceStartPanel::paint (juce::Graphics& g)
                 lo[s][(size_t) px] = l; hi[s][(size_t) px] = h; pk = juce::jmax (pk, h, -l);
             }
         }
-        const float lh = v.getHeight() / 4.f;
+        const float lh = (v.getHeight() - 14.f) / 4.f;   // the help line under the lanes keeps its own strip (it hid the MUSIC lane)
+        g.setColour (ck::paper.withAlpha (0.08f)); g.fillRect (v.getX(), v.getY() + lh * 4.f, v.getWidth(), 1.f);
         for (int s = 0; s < 4; ++s)
         {
             const float top = v.getY() + lh * s, mid = top + lh * 0.5f, hh = lh * 0.46f / pk;
