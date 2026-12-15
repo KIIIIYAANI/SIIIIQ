@@ -110,6 +110,28 @@ int main (int argc, char** argv)
         }
         return ok ? 0 : 1;
     }
+    if (argc >= 3 && juce::String (argv[1]) == "melrow")
+    {
+        // per deck: the session's slices with the MELODY rank cut as chops (v3), as the session keeps them (kitHits)
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (44100.0, 512);
+        auto cp = testHome.getChildFile ("probe.siiq");
+        testHome.createDirectory();
+        juce::File (juce::String::fromUTF8 (argv[2])).copyFileTo (cp);
+        if (! proc.loadSession (cp)) { std::cout << "can't load\n"; return 1; }
+        for (int i = 0; i < 500; ++i) { rms (proc, 2); pump (50); }
+        for (int d = 0; d < Params::numDecks; ++d)
+        {
+            auto s = proc.getDeck (d).getSampleForGui();
+            auto k = proc.getKit (d).getKitForGui();
+            if (s == nullptr || k == nullptr) continue;
+            auto a = bd::analyse (s, proc.getDeck (d).gridFor (*s), -1, -1, false, 3);
+            bd::KitData nk (*k);
+            nk.rows[bd::notes] = a->rows[bd::notes];
+            std::cout << "MELROW " << d << " " << (int) a->rows[bd::notes].size() << " " << MeltdeckProcessor::hitsToString (nk) << "\n";
+        }
+        return 0;
+    }
     if (argc >= 3 && juce::String (argv[1]) == "melprobe")
     {
         // MELODY: the old cut (v2) and the chops (v3) on a copy of a session
