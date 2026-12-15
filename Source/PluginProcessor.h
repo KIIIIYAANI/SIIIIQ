@@ -202,6 +202,10 @@ public:
     // a copy of the session as it is now, in Sessions/Backups/<session>/ (the newest 40 are kept per session).
     // rateLimited: skipped when the last backup is under 20 s old (for quick repeated edits like DICE)
     bool backup (const juce::String& why, bool rateLimited = false);
+    // RESCAN ONE RANK: cut the track again (as new tracks are cut now) and take only this rank's slices; every other rank,
+    // the patterns and the other slice edits stay. The rank's old slice edits are kept in the session (unmatched)
+    void rescanRank (int deck, int row);
+    std::atomic<int> rankScanBusy { -1 };   // the rank being cut again (-1 = none)
     static juce::File backupsFolder();
     static juce::File runningMarker();   // exists while the standalone app runs
     static inline juce::File backupsRootOverride;   // tests: keep backups out of the real Sessions folder

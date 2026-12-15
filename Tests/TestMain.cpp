@@ -4270,6 +4270,46 @@ int main (int argc, char** argv)
                 check (exact && mx - mn < 0.05 * mx + 2.0, "MELODY CHOPS: 16 equal chops of one phrase, joined, no overlap (" + juce::String ((int) m.size()) + ")");
             }
             else check (false, "MELODY CHOPS: a new cut (v3) names the melody slices CHOP 1..16 (version " + juce::String (kd2->cutVersion) + ", " + m[0].name + ")");
+            {
+                // RESCAN ONE RANK: only MELODY is cut again; the other ranks, the pattern and the other slice edits stay
+                const auto keepKit = std::make_shared<bd::KitData> (*kd2);
+                const auto keepEdits = proc.apvts.state.getProperty (proc.sliceEditsKey (0)).toString();
+                auto fake = std::make_shared<bd::KitData> (*kd2);
+                fake->rows[bd::notes].resize (2);
+                fake->rows[bd::notes][1].cutStart = fake->rows[bd::notes][1].start; fake->rows[bd::notes][1].start += 100.0;   // an edit on the old melody
+                const bool hasKick = ! fake->rows[bd::kick].empty();
+                if (hasKick) { fake->rows[bd::kick][0].cutStart = fake->rows[bd::kick][0].start; fake->rows[bd::kick][0].start += 50.0; }   // an edit elsewhere
+                kit.setKit (fake, true);
+                proc.saveSliceEdits (0, *fake);
+                const int pat = kit.editPat.load();
+                std::vector<int> stepsBefore;
+                for (int r = 0; r < bd::numRows; ++r) for (int st = 0; st < 16; ++st) stepsBefore.push_back (kit.pat[pat][r][st].load());
+                proc.rescanRank (0, bd::notes);
+                for (int i = 0; i < 400 && proc.rankScanBusy.load() >= 0; ++i) pump (25);
+                pump (20);
+                auto after = kit.getKitForGui();
+                bool othersSame = after != nullptr, melNew = false, kickEdit = false, stepsSame = true, oldKept = false;
+                if (after != nullptr)
+                {
+                    melNew = (int) after->rows[bd::notes].size() == (int) keepKit->rows[bd::notes].size() && after->rows[bd::notes][0].name == keepKit->rows[bd::notes][0].name;
+                    for (int r = 0; r < bd::numRows; ++r)
+                    {
+                        if (r == bd::notes) continue;
+                        othersSame &= after->rows[r].size() == fake->rows[r].size();
+                        for (size_t i = 0; othersSame && i < after->rows[r].size(); ++i) othersSame &= std::abs (after->rows[r][i].start - fake->rows[r][i].start) < 0.5 && std::abs (after->rows[r][i].len - fake->rows[r][i].len) < 0.5;
+                    }
+                    kickEdit = ! hasKick || after->rows[bd::kick][0].cutStart >= 0.0;
+                    int q = 0;
+                    for (int r = 0; r < bd::numRows; ++r) for (int st = 0; st < 16; ++st) stepsSame &= kit.pat[pat][r][st].load() == stepsBefore[(size_t) q++];
+                    const auto ev = proc.apvts.state.getProperty (proc.sliceEditsKey (0)).toString();
+                    oldKept = ev.contains (";" + juce::String (bd::notes) + ":1:") || ev.contains ("|" + juce::String (bd::notes) + ":1:");
+                }
+                check (othersSame && melNew && kickEdit && stepsSame && oldKept, juce::String ("RESCAN ONE RANK: MELODY cut again ") + (melNew ? "ok" : "NO") + ", other ranks same " + (othersSame ? "ok" : "NO")
+                       + ", their edits stay " + (kickEdit ? "ok" : "NO") + ", pattern same " + (stepsSame ? "ok" : "NO") + ", old melody edit kept in the session " + (oldKept ? "ok" : "NO"));
+                kit.setKit (keepKit, true);
+                proc.apvts.state.setProperty (proc.sliceEditsKey (0), keepEdits, nullptr);
+                proc.applySliceEdits (0, *keepKit);
+            }
             const int slot = 2 * bd::numPads;   // bank 3 pad 1 = NEXT
             check (kit.padHit[slot].load() == bd::KitPlayer::padNextHit, "bank 3 pad 1 is a NEXT pad");
             setParam (proc, Params::d (0, "kit"), 1.f);

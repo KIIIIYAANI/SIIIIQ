@@ -2033,6 +2033,14 @@ KitPage::KitPage (MeltdeckProcessor& p, int d, juce::Colour c, const SkinState& 
         const bool stemsReady = smp != nullptr && smp->hasStems && smp->stemProgress.load() >= 0.999f;
         juce::PopupMenu m;
         m.addItem ("Rescan (" + juce::String (bd::sliceSourceNames[juce::jlimit (0, 5, k.sliceSrc.load() + 1)]) + ")", smp != nullptr, false, [this] { proc.breakDown (deck); });
+        {
+            // one rank only: the other ranks, the patterns and the other slice edits stay
+            const bool can = smp != nullptr && k.getKitForGui() != nullptr && proc.rankScanBusy.load() < 0;
+            m.addItem ("Rescan MELODY only (16 chops of a phrase)", can, false, [this] { proc.rescanRank (deck, bd::notes); });
+            juce::PopupMenu one;
+            for (int r = 0; r < bd::numRows; ++r) one.addItem (bd::rowNames[r], can, false, [this, r] { proc.rescanRank (deck, r); });
+            m.addSubMenu ("Rescan one rank only (the others stay)", one, can);
+        }
         m.addSeparator();
         m.addSectionHeader ("Slice every rank from:");
         for (int src = -1; src <= 4; ++src)
@@ -4559,6 +4567,12 @@ void KitPage::addLookItems (juce::PopupMenu& m, int r)
 void KitPage::rankMenu (int r)
 {
     juce::PopupMenu m;
+    {
+        auto k = proc.getKit (deck).getKitForGui();
+        const bool can = k != nullptr && proc.getDeck (deck).getSampleForGui() != nullptr && proc.rankScanBusy.load() < 0;
+        m.addItem ("Rescan " + juce::String (bd::rowNames[r]) + " only (the other ranks stay)", can, false, [this, r] { proc.rescanRank (deck, r); });
+        m.addSeparator();
+    }
     addLookItems (m, r);
     m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
 }

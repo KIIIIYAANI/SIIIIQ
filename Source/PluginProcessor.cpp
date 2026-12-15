@@ -2279,6 +2279,43 @@ void MeltdeckProcessor::breakDown (int deck, bool asSaved)
     });
 }
 
+void MeltdeckProcessor::rescanRank (int deck, int row)
+{
+    if (row < 0 || row >= bd::numRows) return;
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    auto cur = kits[(size_t) deck].getKitForGui();
+    if (s == nullptr || cur == nullptr || cur->src == nullptr || cur->src->file != s->file || rankScanBusy.load() >= 0) return;
+    backup ("before rescan " + juce::String (bd::rowNames[row]));
+    rankScanBusy.store (row);
+    const auto grid = decks[(size_t) deck]->gridFor (*s);
+    const int source = kits[(size_t) deck].sliceSrc.load(), kitStems = cur->usedKitStems ? 1 : 0;
+    const bool mixOnly = ! cur->fromStems;
+    std::weak_ptr<std::atomic<bool>> alive = aliveFlag;
+    juce::Thread::launch ([this, deck, row, s, grid, source, kitStems, mixOnly, alive]
+    {
+        auto fresh = bd::analyse (s, grid, source, kitStems, mixOnly, bd::cutVersion);
+        juce::MessageManager::callAsync ([this, deck, row, s, fresh, alive]
+        {
+            auto a = alive.lock();
+            if (a == nullptr || ! a->load()) return;
+            rankScanBusy.store (-1);
+            auto& k = kits[(size_t) deck];
+            auto now = k.getKitForGui();
+            if (fresh == nullptr || now == nullptr || now->src == nullptr || now->src->file != s->file) return;
+            // the rank's old slice edits: kept in the session as unmatched (a later cut may match them again)
+            saveSliceEdits (deck, *now);
+            const auto v = apvts.state.getProperty (sliceEditsKey (deck)).toString();
+            if (v.isNotEmpty())
+                for (auto& it : juce::StringArray::fromTokens (v.fromFirstOccurrenceOf ("|", false, false), ";", {}))
+                    if (it.upToFirstOccurrenceOf (":", false, false).getIntValue() == row && ! unmatchedEdits[deck].contains (it)) unmatchedEdits[deck].add (it);
+            auto nk = std::make_shared<bd::KitData> (*now);
+            nk->rows[row] = fresh->rows[row];
+            k.setKit (nk, true);
+            saveSliceEdits (deck, *nk);
+        });
+    });
+}
+
 juce::File MeltdeckProcessor::renderKitToFile (int deck, int rowMask, const juce::String& label)
 {
     juce::AudioBuffer<float> buf;
