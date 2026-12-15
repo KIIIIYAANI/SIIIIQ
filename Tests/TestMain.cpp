@@ -110,6 +110,33 @@ int main (int argc, char** argv)
         }
         return ok ? 0 : 1;
     }
+    if (argc >= 3 && juce::String (argv[1]) == "melprobe")
+    {
+        // MELODY: the old cut (v2) and the chops (v3) on a copy of a session
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (44100.0, 512);
+        auto cp = testHome.getChildFile ("probe.siiq");
+        testHome.createDirectory();
+        juce::File (juce::String::fromUTF8 (argv[2])).copyFileTo (cp);
+        if (! proc.loadSession (cp)) { std::cout << "can't load\n"; return 1; }
+        for (int i = 0; i < 500; ++i) { rms (proc, 2); pump (50); }
+        for (int d = 0; d < Params::numDecks; ++d)
+        {
+            auto s = proc.getDeck (d).getSampleForGui();
+            auto k = proc.getKit (d).getKitForGui();
+            if (s == nullptr || k == nullptr) continue;
+            std::cout << "deck " << d + 1 << ": " << s->file.getFileName() << " (" << juce::String (s->length() / s->sampleRate, 1) << " s, stems " << (int) k->fromStems << ")\n";
+            const auto grid = proc.getDeck (d).gridFor (*s);
+            for (int ver : { 2, 3 })
+            {
+                auto a = bd::analyse (s, grid, -1, -1, false, ver);
+                juce::String line;
+                for (auto& h : a->rows[bd::notes]) line << juce::String (h.start / s->sampleRate, 2) << "+" << juce::String (h.len / s->sampleRate, 2) << " ";
+                std::cout << "   v" << ver << " MELODY (" << (int) a->rows[bd::notes].size() << ") " << line << "\n";
+            }
+        }
+        return 0;
+    }
     if (argc >= 4 && juce::String (argv[1]) == "voxprobe")
     {
         // VOX / ADLIB slices before and after the voice check (on a copy of a session), and the slice editor's stem lanes as a picture
@@ -1678,7 +1705,7 @@ int main (int argc, char** argv)
                 for (int a = 0; a < bd::numRows; ++a)
                     for (int b = a + 1; b < bd::numRows; ++b)
                     {
-                        if (a == bd::fill || a == bd::brk || b == bd::fill || b == bd::brk || a == bd::bass || b == bd::bass) continue;
+                        if (a == bd::fill || a == bd::brk || b == bd::fill || b == bd::brk || a == bd::bass || b == bd::bass || a == bd::notes || b == bd::notes) continue;   // MELODY chops a whole phrase
                         for (auto& x : k->rows[a]) for (auto& y : k->rows[b])
                             if (std::abs (x.start - y.start) < 0.02 * k->src->sampleRate) { ++shared; std::cout << "    shared: " << bd::rowNames[a] << " / " << bd::rowNames[b] << "\n"; }
                     }
@@ -4086,6 +4113,21 @@ int main (int argc, char** argv)
             bool joined = true;
             for (size_t i = 0; i + 1 < m.size(); ++i) joined &= m[i].start < m[i + 1].start && (std::abs (m[i].start + m[i].len - m[i + 1].start) < 0.051 * 44100.0 + 1.0 || m[i].len >= 1.0 * 44100.0);
             check (joined, "melody slices are one phrase: in time order, each ends where the next starts (" + juce::String ((int) m.size()) + " slices)");
+            if (kd2->cutVersion >= 3 && m[0].name.startsWith ("CHOP"))
+            {
+                // MELODY CHOPS: one phrase cut into 16 equal parts that join exactly and never overlap
+                bool exact = (int) m.size() == bd::maxHits;
+                double mn = 1e18, mx = 0.0;
+                for (size_t i = 0; i < m.size(); ++i)
+                {
+                    mn = juce::jmin (mn, m[i].len); mx = juce::jmax (mx, m[i].len);
+                    if (i + 1 < m.size()) exact &= std::abs (m[i].start + m[i].len - m[i + 1].start) < 2.0;
+                }
+                const double secs = (m.back().start + m.back().len - m.front().start) / kd2->src->sampleRate;
+                std::cout << "    MELODY CHOPS: " << m.size() << " chops over " << secs << " s, " << mn / kd2->src->sampleRate << " .. " << mx / kd2->src->sampleRate << " s each\n";
+                check (exact && mx - mn < 0.05 * mx + 2.0, "MELODY CHOPS: 16 equal chops of one phrase, joined, no overlap (" + juce::String ((int) m.size()) + ")");
+            }
+            else check (false, "MELODY CHOPS: a new cut (v3) names the melody slices CHOP 1..16 (version " + juce::String (kd2->cutVersion) + ", " + m[0].name + ")");
             const int slot = 2 * bd::numPads;   // bank 3 pad 1 = NEXT
             check (kit.padHit[slot].load() == bd::KitPlayer::padNextHit, "bank 3 pad 1 is a NEXT pad");
             setParam (proc, Params::d (0, "kit"), 1.f);

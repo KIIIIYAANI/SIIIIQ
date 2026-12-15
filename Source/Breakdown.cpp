@@ -1011,6 +1011,51 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
             m.start = attackStart (mb, m.start, sr, 0.04);
             c.push_back ({ m.start, m.level * m.tonal, notes, (float) (440.0 * std::pow (2.0, (m.note - 69) / 12.0)) });
         }
+        // version 3: the melody as CHOPS: the phrase where the music sounds most fully (8 bars, or 4 in a short track),
+        // cut on the grid into 16 equal parts that join up and never overlap (pads 1, 2, 3 ... play the phrase back)
+        const double cb0 = std::ceil (grid.beat (0.0)), cb1 = std::floor (grid.beat ((double) s->length()));
+        if (version >= 3 && cb1 - cb0 >= 16.0)
+        {
+            const double span = cb1 - cb0 >= 40.0 ? 32.0 : 16.0;
+            auto rms = [&] (double p0, double p1)
+            {
+                const int a = juce::jlimit (0, mb.getNumSamples(), (int) p0), e = juce::jlimit (0, mb.getNumSamples(), (int) p1);
+                if (e <= a) return 0.f;
+                double sum = 0.0;
+                for (int ch = 0; ch < mb.getNumChannels(); ++ch) { const float* d = mb.getReadPointer (ch); for (int i = a; i < e; i += 4) sum += (double) d[i] * d[i]; }
+                return (float) std::sqrt (sum / (((e - a) / 4 + 1) * juce::jmax (1, mb.getNumChannels())));
+            };
+            std::vector<float> beatLv;
+            for (double b = cb0; b < cb1; b += 1.0) beatLv.push_back (rms (grid.pos (b), grid.pos (b + 1.0)));
+            float ref = 0.f;
+            { auto v = beatLv; std::nth_element (v.begin(), v.begin() + (long) (v.size() * 9 / 10), v.end()); ref = v[v.size() * 9 / 10]; }
+            // a full phrase: loud, and sounding on (nearly) every beat, so each chop holds a whole part of the wave
+            const int firstBar = (int) (std::ceil (cb0 / 4.0) * 4.0 - cb0);
+            int best = -1; float bestSc = 0.f;
+            for (int k = firstBar; k + (int) span <= (int) beatLv.size(); k += 4)
+            {
+                float sum = 0.f; int full = 0;
+                for (int j = 0; j < (int) span; ++j) { const float l = beatLv[(size_t) (k + j)]; sum += juce::jmin (l, ref); if (l >= 0.35f * ref) ++full; }
+                const float cover = (float) full / (float) span;
+                const float sc = sum / (float) span * cover * cover;
+                if (sc > bestSc * 1.02f) { bestSc = sc; best = k; }
+            }
+            if (best >= 0 && bestSc > 0.f)
+            {
+                const double b0 = cb0 + best, step = span / (double) maxHits;
+                for (int k = 0; k < maxHits; ++k)
+                {
+                    const double p0 = grid.pos (b0 + k * step), p1 = juce::jmin ((double) s->length(), grid.pos (b0 + (k + 1) * step));
+                    if (p1 - p0 < 0.03 * sr) break;
+                    Hit h;
+                    h.start = p0; h.len = p1 - p0;
+                    h.level = rms (p0, p1);
+                    h.hz = detectPitch (mb, p0 + 0.02 * sr, sr, 80.f, 2000.f);
+                    h.name = "CHOP " + juce::String (k + 1);
+                    kit->rows[notes].push_back (h);
+                }
+            }
+        }
         // the melody as a PHRASE: the 4 bars that are most a tune (clear, present notes that move over several pitches), cut
         // from note to note, in time order, so the slices join up (pads 1, 2, 3 ... play the melody back)
         std::sort (c.begin(), c.end(), [] (const Cand& x, const Cand& y) { return x.start < y.start; });
@@ -1034,7 +1079,8 @@ std::shared_ptr<KitData> analyse (std::shared_ptr<SampleData> s, Deck::Grid grid
             return sum / (float) n * std::sqrt ((float) n) * (0.3f + juce::jmin (5.f, (float) pit.size())) * (0.5f + (float) moves / (float) n);
         };
         for (double b = fb; b + 16.0 <= lb; b += 4.0) if (const float sc = tune (b); sc > bestS) { bestS = sc; bestB = b; }
-        if (bestS > 0.f)
+        if (! kit->rows[notes].empty()) {}   // cut as chops (above)
+        else if (bestS > 0.f)
         {
             const double p1 = grid.pos (bestB + 16.0);
             std::vector<const Cand*> in;
