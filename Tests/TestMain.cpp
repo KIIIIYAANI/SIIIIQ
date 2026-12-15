@@ -7,8 +7,125 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include "../Source/Updater.h"
+#include "../Source/RightClick.h"
 
 static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+
+
+// A RIGHT-CLICK IS NOT A CLICK, with real mouse events (NSEvents through the app's queue, as a mouse or trackpad makes them):
+// over the whole window JUCE must see no press, drag or release at all, nothing may change, and the menus must still open
+static juce::String rightClickReal (MeltdeckProcessor& proc, juce::AudioProcessorEditor& ed, int step, juce::String& info)
+{
+    using rightclick::Phase;
+    struct Spy : juce::MouseListener
+    {
+        int downs = 0, drags = 0, ups = 0;
+        void mouseDown (const juce::MouseEvent&) override { ++downs; }
+        void mouseDrag (const juce::MouseEvent&) override { ++drags; }
+        void mouseUp (const juce::MouseEvent&) override { ++ups; }
+        int all() const { return downs + drags + ups; }
+    } spy;
+    auto menuWin = [] { for (int i = 0; i < juce::Desktop::getInstance().getNumComponents(); ++i) if (auto* c = juce::Desktop::getInstance().getComponent (i); c->getName() == "menu" && c->isVisible()) return c; return (juce::Component*) nullptr; };
+    auto closeAll = [&] { juce::PopupMenu::dismissAllActiveMenus(); juce::ModalComponentManager::getInstance()->cancelAllModalComponents(); pump (8); };
+    auto click = [&] (juce::Component& c, juce::Point<int> p, bool ctrl)
+    {
+        rightclick::post (c, p, Phase::down, ctrl); rightclick::post (c, p.translated (6, 4), Phase::drag, ctrl);
+        rightclick::post (c, p.translated (6, 4), Phase::up, ctrl);
+        pump (12);
+    };
+    juce::StringArray bad;
+    closeAll();
+    // 1: a plain button in a window that has no guard: left = 1 click (so the events do arrive), right and Ctrl = none
+    {
+        struct Box : juce::Component { juce::TextButton b { "x" }; } box;
+        int clicks = 0;
+        box.b.onClick = [&] { ++clicks; };
+        box.addAndMakeVisible (box.b); box.setBounds (200, 200, 100, 60); box.setAlwaysOnTop (true); box.b.setBounds (0, 0, 100, 60);
+        box.addToDesktop (0); box.setVisible (true); pump (60);
+        juce::Desktop::getInstance().addGlobalMouseListener (&spy);
+        click (box, { 50, 30 }, false); pump (40);
+        click (box, { 50, 30 }, true); pump (40);
+        if (clicks != 0 || spy.all() != 0) bad.add ("button got " + juce::String (clicks) + " clicks, " + juce::String (spy.all()) + " events");
+        // the control: the same events with the layer off do reach JUCE (and click the button)
+        rightclick::testOff = true;
+        click (box, { 50, 30 }, false);
+        for (int i = 0; i < 200 && spy.ups == 0; ++i) pump (5);
+        rightclick::testOff = false;
+        info << "control without the fix: " << spy.all() << " events, " << clicks << " click(s); ";
+        if (spy.downs == 0 || spy.ups == 0) bad.add ("control: the events never reach JUCE, so the test proves nothing");
+        closeAll();
+        // 2: a menu: opens on release only; a right-click on an item picks nothing and closes it
+        int picked = -1, opens = 0;
+        ui::rclick::setMenu (box.b, [&] { ++opens; juce::PopupMenu m; m.addItem (1, "ITEM ONE"); m.addItem (2, "ITEM TWO"); m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&box), [&] (int r) { picked = r; }); });
+        spy = Spy();
+        rightclick::post (box, { 50, 30 }, Phase::down); pump (400);
+        if (opens != 0) bad.add ("menu opened while the button was held");
+        rightclick::post (box, { 50, 30 }, Phase::up);
+        for (int i = 0; i < 20 && menuWin() == nullptr; ++i) pump (3);
+        if (opens != 1) bad.add ("menu did not open on release (" + juce::String (opens) + ")");
+        if (auto* mw = menuWin())
+        {
+            info << "menu item right-clicked; "; click (*mw, { mw->getWidth() / 2, 14 }, false); pump (300);
+            if (picked > 0) bad.add ("right-click picked menu item " + juce::String (picked));
+            if (menuWin() != nullptr) bad.add ("menu still open");
+        }
+        else bad.add ("no menu window to right-click");
+        if (spy.all() != 0) bad.add ("menu test: " + juce::String (spy.all()) + " events got through");
+        closeAll();
+    }
+    // 3: the whole main window
+    spy = Spy();
+    ed.setTopLeftPosition (-6000, 100);
+    ed.addToDesktop (0); ed.setVisible (true); pump (200);
+    auto state = [&]
+    {
+        juce::String s;
+        for (auto* p : proc.getParameters()) s << juce::String (p->getValue(), 4) << ",";
+        for (int d = 0; d < Params::numDecks; ++d)
+        {
+            auto& k = proc.getKit (d);
+            s << "|" << k.editPat.load() << "," << k.padBank.load() << "," << k.padLearn.load() << "," << (int) proc.getDeck (d).uiPlaying.load() << ":";
+            for (int r = 0; r < bd::numRows; ++r) { s << k.rs[r].sel.load() << "," << (int) k.rs[r].mute.load() << "," << k.rs[r].duckSrc.load() << ","; for (int st = 0; st < 32; ++st) s << (int) k.pat[k.editPat.load()][r][st].load(); }
+        }
+        return s;
+    };
+    for (int i = 0; i < 100; ++i)   // wait until the new window takes events
+    {
+        const int t0 = rightclick::taken;
+        click (ed, { 400, 300 }, false); pump (30); closeAll();
+        if (rightclick::taken - t0 == 3) { info << "window ready after " << i + 1 << "; "; break; }
+    }
+    int tried = 0, opened = 0, changed = 0, missed = 0;
+    const int passed0 = rightclick::passed;
+    auto before = state();
+    for (int y = 14; y < ed.getHeight() - 14; y += step)
+        for (int x = 14; x < ed.getWidth() - 14; x += step)
+        {
+            const int t0 = rightclick::taken;
+            click (ed, { x, y }, (tried & 3) == 3);   // every 4th one is a Ctrl-click
+            for (int i = 0; i < 200 && rightclick::taken - t0 < 3; ++i) pump (5);   // (a busy moment: the queue comes later)
+            if (rightclick::taken - t0 < 3) ++missed;   // never sent on at all (a window was still closing): no control got it either
+            ++tried;
+            if (menuWin() != nullptr || juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0) ++opened;
+            closeAll();
+            if (const auto now = state(); now != before) { if (changed++ < 8) bad.add ("changed at " + juce::String (x) + "," + juce::String (y)); before = now; }
+        }
+    if (spy.all() != 0) bad.add (juce::String (spy.downs) + " presses, " + juce::String (spy.drags) + " drags, " + juce::String (spy.ups) + " releases got through");
+    // the corners once more, by themselves
+    for (auto c : { juce::Point<int> (3, 3), juce::Point<int> (ed.getWidth() - 12, 3), juce::Point<int> (3, ed.getHeight() - 9), juce::Point<int> (3, 3), juce::Point<int> (12, 3) })
+    {
+        const int t0 = rightclick::taken;
+        click (ed, c, false); pump (60); closeAll();
+        if (rightclick::taken - t0 < 3) bad.add ("corner " + c.toString() + " taken " + juce::String (rightclick::taken - t0));
+    }
+    if (rightclick::passed != passed0) bad.add (juce::String (rightclick::passed - passed0) + " events were let through");
+    if (missed > 3) bad.add (juce::String (missed) + " right-clicks never arrived");
+    if (opened < tried / 10) bad.add ("only " + juce::String (opened) + " menus opened");
+    juce::Desktop::getInstance().removeGlobalMouseListener (&spy);
+    ed.removeFromDesktop();
+    info << tried << " right-clicks, " << opened << " menus, " << (rightclick::passed - passed0) << " let through, " << missed << " never arrived, " << spy.all() << " events got through, " << changed << " changes";
+    return bad.joinIntoString ("; ");
+}
 
 static double sinePhase = 0.0;
 static bool feedSine = false;
@@ -109,6 +226,20 @@ int main (int argc, char** argv)
             }
         }
         return ok ? 0 : 1;
+    }
+    if (argc >= 3 && juce::String (argv[1]) == "rightclick")
+    {
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (44100.0, 512);
+        proc.loadFile (0, juce::File (juce::String::fromUTF8 (argv[2])));
+        for (int i = 0; i < 200; ++i) { rms (proc, 1); pump (20); }
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        ed->setSize (MeltdeckEditor::designW, MeltdeckEditor::designH);
+        pump (500);
+        juce::String info;
+        const auto bad = rightClickReal (proc, *ed, argc >= 4 ? juce::String (argv[3]).getIntValue() : 26, info);
+        std::cout << (bad.isEmpty() ? "PASS " : "FAIL ") << info << "\n" << bad << "\n";
+        return bad.isEmpty() ? 0 : 1;
     }
     if (argc >= 3 && juce::String (argv[1]) == "melrow")
     {
@@ -3282,6 +3413,7 @@ int main (int argc, char** argv)
                 }
                 check (kq != nullptr && tried > 100 && bad == 0, "RIGHT-CLICK SWEEP: no slice / rank change from a right-click on the kit page (" + juce::String (bad) + " of " + juce::String (tried) + ")" + where);
             }
+            // (real mouse events over the whole window: its own run, MeltdeckTest rightclick <audio file> [step])
             // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
             std::function<ui::KitPage* (juce::Component*)> findKp = [&] (juce::Component* c) -> ui::KitPage*
             {

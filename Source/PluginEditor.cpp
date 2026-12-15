@@ -1,6 +1,7 @@
 #include <typeinfo>
 #include "PluginEditor.h"
 #include "Pressure.h"
+#include "RightClick.h"
 #include "BinaryData.h"
 #include "Metadata.h"
 #include "AudioPanel.h"
@@ -496,7 +497,7 @@ bool RightClickGuard::takes (juce::Point<int> p)
 
 bool RightClickGuard::hitTest (int x, int y)
 {
-    if (probing || ! juce::ModifierKeys::currentModifiers.isPopupMenu()) return false;
+    if (probing || resolving || ! juce::ModifierKeys::currentModifiers.isPopupMenu()) return false;
     return takes (juce::Point<int> (x, y) + getPosition());
 }
 
@@ -514,6 +515,32 @@ void RightClickGuard::mouseDown (const juce::MouseEvent& e)
         if (rclick::callMenu (*c)) return;
         if (dynamic_cast<Knob*> (c) != nullptr || dynamic_cast<ParamControl*> (c) != nullptr) { controlMenu (*c); return; }
         if (c->getProperties().contains ("rclick")) { c->mouseDown (e.getEventRelativeTo (c)); return; }
+    }
+}
+
+void ui::rclick::open (juce::Component& top, juce::Point<int> p)
+{
+    const juce::ModifierKeys right (juce::ModifierKeys::rightButtonModifier);
+    const auto was = juce::ModifierKeys::currentModifiers;
+    juce::ModifierKeys::currentModifiers = right;   // (a cable only takes the mouse for a right-click)
+    RightClickGuard::resolving = true;
+    auto* t = top.getComponentAt (p);
+    RightClickGuard::resolving = false;
+    juce::ModifierKeys::currentModifiers = was;
+    if (t == nullptr || t->isCurrentlyBlockedByAnotherModalComponent()) return;
+    for (auto* c = t; c != nullptr; c = c->getParentComponent())
+    {
+        if (callMenu (*c)) return;
+        const bool text = dynamic_cast<juce::TextEditor*> (c) != nullptr;   // its own cut / copy / paste menu
+        if (! text && (dynamic_cast<Knob*> (c) != nullptr || dynamic_cast<ParamControl*> (c) != nullptr)) { controlMenu (*c); return; }
+        if (text || c->getProperties().contains ("rclick"))
+        {
+            // only the press, marked as a right-click: no drag, no release, no double-click ever follows
+            const auto lp = c->getLocalPoint (&top, p).toFloat();
+            const auto now = juce::Time::getCurrentTime();
+            c->mouseDown (juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), lp, right, 0.f, 0.f, 0.f, 0.f, 0.f, c, c, now, lp, now, 1, false));
+            return;
+        }
     }
 }
 
@@ -1242,6 +1269,7 @@ void Waveform::mouseMove (const juce::MouseEvent& e)
 void Waveform::mouseDown (const juce::MouseEvent& e)
 {
     sliceDrag = -1;
+    ignoreClick = false;
     if (! proc.learnMode.load())
         if (const int k = sliceLineAt ((float) e.x, (float) e.y); k >= 0)
         {
@@ -4197,7 +4225,7 @@ struct BankBrowser::Row : public juce::Component
     BankBrowser& owner;
     int idx = -1;   // into owner.all
     bool sel = false;
-    explicit Row (BankBrowser& o) : owner (o) {}
+    explicit Row (BankBrowser& o) : owner (o) { rclick::flag (*this); }
     juce::Rectangle<float> star() const { return { 4.f, 0.f, 22.f, (float) getHeight() }; }
     void paint (juce::Graphics& g) override
     {
@@ -4228,9 +4256,8 @@ struct BankBrowser::Row : public juce::Component
     }
     void mouseDown (const juce::MouseEvent& e) override
     {
-        const int row = owner.list.getRowNumberOfComponent (this);
-        owner.list.selectRow (row);
         if (e.mods.isPopupMenu()) { owner.rowMenu (idx); return; }
+        owner.list.selectRow (owner.list.getRowNumberOfComponent (this));
         if (star().contains (e.position)) { owner.toggleFav (idx); return; }
         owner.hear (idx);
     }
@@ -5607,9 +5634,9 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         for (int pd = 0; pd < bd::numPads; ++pd)
             if (padRect (pd).contains (p))
             {
+                if (e.mods.isPopupMenu()) { padMenu (pd); return; }   // (it does not pick the pad or learn it)
                 padSel = pd;
                 if (kit.padLearn.load() >= 0) kit.padLearn.store (slotOf (pd));
-                if (e.mods.isPopupMenu()) { padMenu (pd); return; }
                 auto b = padRect (pd);
                 const int v = juce::jlimit (1, 127, (int) std::round (127.f - 87.f * (p.y - b.getY()) / b.getHeight()));
                 proc.sendCommand (MeltdeckProcessor::CmdType::KitPad, deck, slotOf (pd) * 256 + v);
@@ -5639,7 +5666,7 @@ void KitPage::mouseDown (const juce::MouseEvent& e)
         if (p.x < c.name || (p.x >= c.name && p.x < c.hitR + 14.f && ! has)) { rankMenu (r); return; }
         if (p.x >= c.name && p.x < c.hitR + 14.f) { sliceMenu (r); return; }
         if (! padView && p.x >= c.grid && p.x < c.grid + c.gridW)
-            if (const int st = stepAt (p.x); st >= 0 && st < totalSteps()) { cursorR = r; cursorSt = st; stepMenu (r, st); }
+            if (const int st = stepAt (p.x); st >= 0 && st < totalSteps()) stepMenu (r, st);
         return;
     }
     if (p.x >= c.dk && p.x < c.dk + 21.f)   // DUCK whip: drag onto another rank; right-click for depth / release
@@ -6530,6 +6557,31 @@ void EqScreen::mouseMove (const juce::MouseEvent& e)
 void EqScreen::mouseDown (const juce::MouseEvent& e)
 {
     dragBand = -1; dragTag = -1;
+    if (e.mods.isPopupMenu())
+    {
+        // right-click: menus only. A band's handle: the band's menu; the tabs, tags and the rest: the deck menu
+        float best = 12.f; int b = -1;
+        if (mode == 0)
+        {
+            bool onTag = false;
+            for (int m = 0; m < 3; ++m) onTag |= modeTag (m).contains (e.position);
+            for (auto& t : tags) onTag |= t.r.contains (e.position);
+            if (! onTag) for (int q = 0; q < Params::numEqBands; ++q) if (const float d = handle (q).getDistanceFrom (e.position); d < best) { best = d; b = q; }
+        }
+        if (b < 0) { RightClickGuard::toParent (*this, e); return; }
+        juce::PopupMenu m;
+        m.addSectionHeader ("EQ BAND " + juce::String (b + 1));
+        m.addItem (1, val (eqId (b, "On").toRawUTF8()) > 0.5f ? "Switch this band off" : "Switch this band on");
+        juce::Component::SafePointer<EqScreen> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, b] (int res)
+        {
+            if (safe == nullptr || res != 1) return;
+            const auto id = eqId (b, "On");
+            safe->set (id.toRawUTF8(), safe->val (id.toRawUTF8()) > 0.5f ? 0.f : 1.f);
+            safe->repaint();
+        });
+        return;
+    }
     for (int m = 0; m < 3; ++m)
         if (modeTag (m).contains (e.position)) { mode = m; takeOut.setVisible (m == 1); if (onModeChange) onModeChange(); repaint(); return; }
     if (mode == 2) return;
@@ -6569,24 +6621,6 @@ void EqScreen::mouseDown (const juce::MouseEvent& e)
     if (dragBand >= 0)
     {
         const auto onId = eqId (dragBand, "On");
-        if (e.mods.isPopupMenu())
-        {
-            // right-click: the band's menu (on / off)
-            const int b = dragBand;
-            dragBand = -1;
-            juce::PopupMenu m;
-            m.addSectionHeader ("EQ BAND " + juce::String (b + 1));
-            m.addItem (1, val (onId.toRawUTF8()) > 0.5f ? "Switch this band off" : "Switch this band on");
-            juce::Component::SafePointer<EqScreen> safe (this);
-            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe, b] (int res)
-            {
-                if (safe == nullptr || res != 1) return;
-                const auto id = eqId (b, "On");
-                safe->set (id.toRawUTF8(), safe->val (id.toRawUTF8()) > 0.5f ? 0.f : 1.f);
-                safe->repaint();
-            });
-            return;
-        }
         if (val (onId.toRawUTF8()) < 0.5f) set (onId.toRawUTF8(), 1.f);   // grabbing an off band switches it on
         for (const char* w : { "Hz", "Db" }) if (auto* p = prm (eqId (dragBand, w).toRawUTF8())) p->beginChangeGesture();
     }
@@ -10138,6 +10172,7 @@ MeltdeckEditor::MeltdeckEditor (MeltdeckProcessor& p)
     layoutBoard();
     applySkin();
     addAndMakeVisible (rcGuard);
+    rightclick::start ([] (juce::Component& top, juce::Point<int> p) { ui::rclick::open (top, p); });   // every window: a right-click is never a click
     addMouseListener (this, true); // MIDI learn catches clicks on any control; mouse position tilts the hologram
 
     // Fit the screen (the old fixed 1480x920 window was taller than a 1280x800 display and broke the layout)
@@ -11156,7 +11191,7 @@ void MeltdeckEditor::mouseMove (const juce::MouseEvent& e)
 
 void MeltdeckEditor::mouseDown (const juce::MouseEvent& e)
 {
-    if (! proc.learnMode.load()) return;
+    if (! proc.learnMode.load() || e.mods.isPopupMenu()) return;
     for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
     {
         if (c->getProperties().contains ("lt"))
@@ -11979,6 +12014,13 @@ void MeltdeckEditor::timerCallback()
             return -1;
         };
         cableHit.cut = [this] (int i)
+        {
+            juce::PopupMenu m;
+            m.addSectionHeader ("CABLE FROM DECK " + juce::String (i + 1));
+            m.addItem ("Unplug this cable (the deck goes to the master again)", [safe = juce::Component::SafePointer<MeltdeckEditor> (this), i] { if (safe != nullptr) safe->unplugDeck (i); });
+            m.showMenuAsync (juce::PopupMenu::Options().withMousePosition());
+        };
+        unplugDeck = [this] (int i)
         {
             if (auto* prm = proc.apvts.getParameter (Params::d (i, "route"))) prm->setValueNotifyingHost (prm->convertTo0to1 (0.f));
             status.setText ("Deck " + juce::String (i + 1) + " unplugged: it goes to the master again", juce::dontSendNotification);

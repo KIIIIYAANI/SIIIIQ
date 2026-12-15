@@ -43,7 +43,7 @@ From top to bottom:
 
 This is the default. You can move every container, change its size, or give it its own window. See [section 18](#18-your-layout).
 
-**Right-click = menus only.** A right-click (or Ctrl-click) never presses a button, turns a knob, plays a pad or changes a step. This is also true in the pop-up windows (SLICE EDIT, TAKES, the duck shape, KIT DRAG OUT and the colour pickers): a right-click on the slice title opens the slice menu and never steps to the next slice. On the KIT, a right-click on a rank also never moves the bottom strip (its knobs keep editing the rank you clicked last). It opens a menu with more features and settings for that part:
+**Right-click = menus only.** A right-click is never a click. This is the same for a right button, a Ctrl-click and a two-finger click, in every SIIIIQ window. It never presses a button, turns a knob, plays a pad, picks a rank or a step, drags, or unplugs a cable. It only opens the menu of the part under the pointer (or nothing, if that part has no menu). The menu opens when you **let go** of the button, so the release can never pick an item. To pick an item, left-click it. A right-click while a menu is open closes that menu and picks nothing. The menus hold more features and settings for each part:
 
 - A knob: **Type a value...** and **Back to default**.
 - A switch: **Switch on / off** and **Back to default**.
@@ -495,7 +495,7 @@ Each macro glows while what it moves is working (for example a DISTORT in the ra
 
 - Each card has the volume, **PLAY** and **STOP** on the left, then **M**, **S**, the title, **OUT**, **OPEN**, then the 8 pads (above the waveform), the art, the waveform and the tempo. When the container is tall, the cards are one under the other at full width, and also show the LOOP CLOCK.
 - **CUES / SEQ** (left of the pads on a card, above the waveform): switch the pad row between the 8 hot cues and the kit's sequence tabs **A B C D**. Click a tab to play that sequence (KIT ON goes on if it was off). While the kit plays, it takes over at the kit's CUE timing. **Right-click a tab** to set the CUE timing: END, next BAR, 1/2, beat, 1/8, 1/16, or **NOW**. Lit = playing, blinking = cued, dim = empty.
-- **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). Cables bend away from the mouse, so you can see and use the controls under them. The DUCK tag leans toward the mouse when you come near it. **To unplug:** hold **Shift** (the cable comes back) and right-click it, or right-click the DUCK tag > Unplug.
+- **Routing**: drag a cable from a deck's **OUT** socket onto another deck. The first deck then plays through the second deck's effects and volume. The cable has the colour of the deck it comes from, and glows when that deck is ducked (**DUCK** tag). Cables bend away from the mouse, so you can see and use the controls under them. The DUCK tag leans toward the mouse when you come near it. **To unplug:** hold **Shift** (the cable comes back) and right-click it > **Unplug this cable**, or right-click the DUCK tag > Unplug.
 - Kit duck whips (the DK column) also take the colour of the rank they come from; right-click a whip for its menu (Unhook this duck cable).
 - Drop a track on a card to load it. Click a card to open it.
 

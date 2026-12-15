@@ -50,7 +50,8 @@ target_sources(Meltdeck PRIVATE
     Source/Breakdown.cpp
     Source/StemEngine.mm
     Source/SystemAudio.mm
-    Source/Pressure.mm)
+    Source/Pressure.mm
+    Source/RightClick.mm)
 
 target_include_directories(Meltdeck PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
 
@@ -84,7 +85,7 @@ if(MELTDECK_TESTS)
     juce_add_console_app(MeltdeckTest PRODUCT_NAME "MeltdeckTest")
     target_sources(MeltdeckTest PRIVATE
         Tests/TestMain.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/Deck.cpp
-        Source/ExternalIO.cpp Source/Metadata.mm Source/StemSeparator.cpp Source/Breakdown.cpp Source/StemEngine.mm Source/SystemAudio.mm Source/Pressure.mm)
+        Source/ExternalIO.cpp Source/Metadata.mm Source/StemSeparator.cpp Source/Breakdown.cpp Source/StemEngine.mm Source/SystemAudio.mm Source/Pressure.mm Source/RightClick.mm)
     target_include_directories(MeltdeckTest PRIVATE ThirdParty/signalsmith-stretch ThirdParty)
     target_compile_definitions(MeltdeckTest PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
         JucePlugin_Name="SIIIIQ" JUCE_MODAL_LOOPS_PERMITTED=1 SIIIIQ_VERSION="${PROJECT_VERSION}")

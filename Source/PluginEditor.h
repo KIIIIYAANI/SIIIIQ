@@ -44,6 +44,8 @@ namespace rclick
 inline void flag (juce::Component& c) { c.getProperties().set ("rclick", true); }
 void setMenu (juce::Component& c, std::function<void()> fn);
 bool callMenu (juce::Component& c);
+// the one way in for a right-click in any window: opens the menu of the part at p, and does nothing else
+void open (juce::Component& top, juce::Point<int> p);
 }
 std::unique_ptr<juce::Component> guardedPopup (std::unique_ptr<juce::Component>);   // a pop-up's content, right-click guarded
 class RightClickGuard : public juce::Component
@@ -57,6 +59,7 @@ public:
     juce::Component* targetAt (juce::Point<int> p);   // the part under p (without the guard)
     bool takes (juce::Point<int> p);                  // (tests) a right-click at p is taken by the guard
     std::function<void (juce::Component&)> onParamMenu;
+    static inline bool resolving = false;             // rclick::open looks for the part: every guard is out of the way
 private:
     juce::Component& root;
     bool probing = false;
@@ -1728,6 +1731,7 @@ private:
         void mouseDown (const juce::MouseEvent& e) override { if (const int i = at (e.position); i >= 0 && cut != nullptr) cut (i); }
     };
     CableHit cableHit;
+    std::function<void (int)> unplugDeck;   // (the cable's menu)
     ui::RightClickGuard rcGuard { *this };   // right-click = menus only (over the whole window)
     juce::Path cablePath[Params::numDecks];
     // cables bend away from the mouse (a ring of repelR px) so you can see and use what is under them. Hold SHIFT to
