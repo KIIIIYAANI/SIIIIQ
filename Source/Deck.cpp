@@ -490,6 +490,7 @@ void Deck::jumpTo (double pos)
     if (repeatWasOn) { kitOff = 0.0; repeatStart = main.pos; over.pos = main.pos; over.loopStart = main.pos; over.active = true; }
     lastChopStep = -1;
     markJump();
+    holdHead();
 }
 
 double Deck::srcPerBeat() const
@@ -566,6 +567,7 @@ void Deck::setSample (std::shared_ptr<SampleData> newSample)
     {
         const juce::SpinLock::ScopedLockType sl (lock);
         sample = newSample.get();
+        loopComps.clear(); compNow = nullptr;
         main = {}; over = {};
         playing = false;
         loopLen = 0.0; loopWasOn = false; repeatWasOn = false;
@@ -600,9 +602,31 @@ float Deck::readInterp (const float* d, int len, double pos)
     return interp::read ([d, len] (int k) { k %= len; if (k < 0) k += len; return d[k]; }, pos);
 }
 
+void Deck::setLoopComps (LoopComps c)
+{
+    {
+        const juce::SpinLock::ScopedLockType sl (lock);
+        loopComps.swap (c);
+        compNow = nullptr;
+    }
+}   // (the old ones are freed here, never while the audio thread holds the lock)
+
 void Deck::readFrame (double pos, float& l, float& r)
 {
     const int len = sample->length();
+    if (compNow != nullptr && pos >= compNow->start && pos < compNow->start + compNow->len)
+    {
+        l = r = 0.f;
+        const double at = pos - compNow->start;
+        for (int s = 0; s < Params::numStems; ++s)
+        {
+            const auto& b = compNow->stems[(size_t) s];
+            if (stemGain[s] < 1.0e-4f || b.getNumSamples() < 4) continue;
+            l += stemGain[s] * readInterp (b.getReadPointer (0), b.getNumSamples(), at);
+            r += stemGain[s] * readInterp (b.getReadPointer (1), b.getNumSamples(), at);
+        }
+        return;
+    }
     if (! useStems || ! sample->stemReadyAt (pos))
     {
         l = readInterp (sample->buffer.getReadPointer (0), len, pos);
@@ -1090,6 +1114,7 @@ void Deck::launchAt (double masterBeat, const BeatContext& ctxIn)
     over.active = false;
     main.pos = startPos();
     markJump();
+    holdHead();
     const double f = Params::stretchFactor[juce::jlimit (0, 6, (int) pStretch->load())];
     pendingPlay = true;
     pendingPlayBeat = masterBeat * f;
@@ -1102,12 +1127,15 @@ void Deck::togglePlay (const BeatContext& ctxIn)
     if (! sl.isLocked() || sample == nullptr) return;
     if (pendingPlay) { pendingPlay = false; return; }   // pressed again while waiting: cancel
     if (playing) { pauseDeck(); return; }
+    const bool ahead = pKeylock->load() > 0.5f || pitchKl;   // the engine runs klLatency ahead of what you hear
+    // TO START: PLAY always begins at START (or the loop's start), also right after a load or a jump while stopped
+    if (pauseToStart || main.pos >= sample->length() - 1 || main.pos < 0) main.pos = (loopWasOn && loopLen > 0.0) ? loopStart : startPos();
+    holdHead();
     if (launchBeats > 0.0)
     {
         // launch magnet: start from START on the next boundary of the launch grid (master clock)
-        const double nowBeat = ctxIn.beatPos + (pKeylock->load() > 0.5f ? klLatency * ctxIn.beatsPerSample : 0.0);
+        const double nowBeat = ctxIn.beatPos + (ahead ? klLatency * ctxIn.beatsPerSample : 0.0);
         const double next = std::ceil (nowBeat / launchBeats - 1.0e-6) * launchBeats;
-        if (pauseToStart || main.pos >= sample->length() - 1 || main.pos < 0) main.pos = (loopWasOn && loopLen > 0.0) ? loopStart : startPos();
         markJump();
         if (next - nowBeat > 1.0e-3)
         {
@@ -1124,9 +1152,8 @@ void Deck::togglePlay (const BeatContext& ctxIn)
     {
         // start from the start marker exactly: a synced deck waits for the next master beat (at most one beat), so the
         // marker lands on the beat (moving the playhead to the master's phase would start it somewhere else)
-        const double nowBeat = ctxIn.beatPos;
+        const double nowBeat = ctxIn.beatPos + (ahead ? klLatency * ctxIn.beatsPerSample : 0.0);   // (else a press just before a beat started late and lost its first part)
         const double next = std::ceil (nowBeat - 1.0e-6);
-        if (pauseToStart || main.pos >= sample->length() - 1 || main.pos < 0) main.pos = (loopWasOn && loopLen > 0.0) ? loopStart : startPos();
         markJump();
         if (next - nowBeat > 1.0e-3)
         {
@@ -1141,10 +1168,10 @@ void Deck::togglePlay (const BeatContext& ctxIn)
     }
     playing = true;
     if (playing) { seqAnchor = true; lastSeqStepAbs = LLONG_MIN; }
-    if (playing && (main.pos >= sample->length() - 1 || main.pos < 0)) main.pos = 0.0;
     // starting a synced deck lines its grid up with the master beat
     if (playing && pSync->load() > 0.5f) main.pos = quantizeJump (main.pos, ctx);
     markJump();
+    holdHead();
 }
 
 void Deck::stop()
@@ -1309,6 +1336,17 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     else loopLen = 0.0;
     if (loopOn != loopWasOn) loopUnwrap = 0.0;
     loopWasOn = loopOn;
+    {
+        // TAKE LANES on this very loop: play its comp
+        int ci = compForced;
+        if (loopLen > 0.0)
+            for (int i = 0; i < (int) loopComps.size() && ci < 0; ++i)
+                if (std::abs (loopComps[(size_t) i]->start - loopStart) < 64.0 && std::abs (loopComps[(size_t) i]->len - loopLen) < 0.02 * loopLen) ci = i;
+        const auto* was = compNow;
+        compNow = ci >= 0 && ci < (int) loopComps.size() ? loopComps[(size_t) ci].get() : nullptr;
+        if (compNow != was) markJump();
+        uiComp = compNow != nullptr ? ci : -1;
+    }
 
     // ---- Repeat (beat repeat with slip) ----
     const bool repeatParam = pRepeat->load() > 0.5f;
@@ -1768,7 +1806,11 @@ void Deck::render (juce::AudioBuffer<float>& out, int numSamples, const BeatCont
     // (the scope is fed by the processor with the deck's whole output: track + kit + inserts)
     // what you hear lags the engine by the keylock latency
     const double klBack = keylock ? klLatency * headSpeed * dir * tdSpeed : 0.0;
-    uiPos = over.active ? wrapPos (over.pos - klBack) : wrapPos (main.pos - klBack);
+    if (over.active) { uiPos = wrapPos (over.pos - klBack); uiHoldLeft = 0; }
+    else if (! playing) uiPos = wrapPos (main.pos);                          // stopped or waiting: PLAY begins exactly here
+    else if (keylock && uiHoldLeft > 0) uiPos = wrapPos (uiHoldPos);         // started, but not heard yet
+    else uiPos = wrapPos (main.pos - klBack);
+    if (playing) uiHoldLeft = juce::jmax (0, uiHoldLeft - numSamples);
     {
         const double sm = over.active ? over.speedMul : 1.0;
         uiOverKind = over.active ? (over.gain < 0.01f ? (int) okDropout : over.kind) : (int) okNone;
@@ -1797,6 +1839,8 @@ void Deck::bounceFrom (const Deck& live, double startPos, int outLen, double out
     if (smp == nullptr || outLen <= 0) return;
     setSample (smp);
     prepare (outRate, 512);
+    setLoopComps (live.loopComps);
+    compForced = live.uiComp.load();
     gridAnchor.store (live.gridAnchor.load());
     for (int c = 0; c < Params::numCues; ++c) cues[c].store (live.cues[c].load());
     for (int st = 0; st < Params::maxSeqSteps; ++st)

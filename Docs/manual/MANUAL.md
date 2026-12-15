@@ -96,8 +96,9 @@ The top bar is in labelled groups, left to right: **PLAY**, **MASTER**, **RECORD
 
 **Waveform**: the whole track, coloured by frequency (red = bass, green = mids, blue = highs).
 
-- Click or drag on it to jump. Alt-click sets the **START** marker (green flag): PLAY starts there.
+- Click or drag on it to jump. Alt-click sets the **START** marker (green flag): PLAY starts there. When the deck is stopped, the playhead line is exactly where PLAY begins.
 - The **ZOOM** knob (left column) zooms it: ALL (the whole track), 32, 16, 8, 4 or 1 bar.
+- **Zoom with gestures**: put the pointer on the waveform. **Pinch** (fingers apart = closer), or move two fingers **up** (closer) or **down** (wider). A mouse wheel works too. This zoom is smooth and can stop between two steps; the knob shows the nearest step. The zoom is around the playhead. A side-to-side scroll does nothing, so the track never moves by accident.
 - At ALL you can drag along the track to scrub. Zoomed in, the view follows the playhead.
 
 - **Precise jumps**: Shift-click jumps to exactly that point (no jump-grid snap). Zoomed in, drag the waveform left / right to move the track under the playhead, like moving a record.
@@ -242,19 +243,16 @@ With stems, the big view shows **one lane per stem** in its own colour: VOCALS (
 - **The big view** shows the sound through the band. The lit part is the slice. Drag the green line (START) or the orange line (END). The dim dashed lines are where the analysis cut it.
 - **SET START** (green) and **SET END** (orange): click one to light it. While it is lit, a click in the view puts that marker there, and the **< 10ms** ... **10ms >** buttons move that marker. Click it again to turn it off. Only one is lit at a time. With both off, a click or drag moves the nearer marker. The markers have flags: **START** and **END**. The start can not go past the end.
 - **Playhead**: a white line shows where the slice plays now, in the close view and on the strip above. It moves when you click **HEAR**, hit the pad, or the kit plays this slice. It goes away when the sound stops.
-- **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel over the view zooms too.
+- **ZOOM**: how much of the track the view shows (10 ms to 30 s). The mouse wheel or a pinch over the view zooms too, around the pointer.
 - **Type a value:** click a wheel, or its name or value (ZOOM, CENTRE, RADIUS, LENGTH). Type, then press Return. Esc cancels. Examples: "250 ms" or "4.5 s" (ZOOM, LENGTH), "1.2k" or "700" (CENTRE, Hz), "1.5" (RADIUS, octaves).
 - **STEMS (a mix of stems per slice):** the row of 4 knobs **VOCALS, DRUMS, BASS, MUSIC** sets how much of each stem this slice plays (OFF to 200%). They start where the rank is (MID BASS starts at BASS 100%, the rest OFF). Turn up **MUSIC** to bring in the growl and the synth layers that the bass stem does not have. Then CENTRE / RADIUS filter the mix. BASS is the full-range bass (sub, body, growl, pluck); MUSIC is everything else that is not vocals or drums. **RANK SOURCE** puts the slice back on its rank's own stem. Double-click a knob: back to where it started. Click its name or value to type, for example "150%" or "off". The session keeps the mix. Needs stems (the knobs are off without them).
-- **TAKE LANES (build a slice from takes, stem by stem):** click **TAKE LANES** in the STEMS row. A new window opens:
-  - **The strip on top** shows the track around the takes. Each take is a coloured box (T1 = the slice). Drag a box to move that take (it snaps to the cell grid from T1; hold Alt for free). Click an empty place, or **+ TAKE**, to add a take (up to 6). All takes have the slice's length (set it with LENGTH in SLICE EDIT).
-  - **The lanes:** each take has 4 thin lanes: VOCALS, DRUMS, BASS, MUSIC, with that take's waveform. Click or drag across cells to choose which take each stem plays there. **Shift** = all 4 stems at once. **Alt** = mute those cells. The × next to a take removes it.
-  - **COMP** (top row) is what the slice now plays, with coloured marks for each lane's takes. The cuts have 3 ms crossfades (no clicks).
-  - **CELLS** sets 4, 8, 16 or 32 cells per lane (your picks are kept). **HEAR** plays the slice. **TAKES OFF** puts the slice back to one take.
-  - The lane levels are the STEMS knobs (a lane at OFF is dim). The session keeps the takes. Needs stems.
+- **QUANTIZE** (on from the start): the START, the END and the LENGTH snap to the track's beat grid, so a slice stays on the beat. The view shows the grid lines (the beats are brighter). Hold **Alt** while you drag = free. The outer move buttons go one grid step (**< 1/16**, **1/16 >**); the 1 ms buttons stay for fine moves. **Right-click** it for the step (1/4, 1/8, 1/16, 1/32) or to put every slice of the rank on the grid (a backup is made first). Click it to switch it off. QUANTIZE never moves a slice by itself: a slice that is off the grid stays there until you move it or click PUT ON GRID. The session keeps the setting.
+- **PUT ON GRID**: the START and the END of this slice go to the nearest grid lines now. **BACK TO CUT** undoes it.
+- **TAKE LANES**: only on the drum break ranks (**FILL** and **BREAK**). See [Take lanes](#take-lanes). A slice on another rank that already has takes keeps them, and its button.
 - **CENTRE**: the middle of the frequencies that the slice plays (like a wavetable position). Type "1.2k" for 1200 Hz.
 - **RADIUS**: how far above and below the centre the slice reaches, in octaves. Wider = more of the sound.
 - **LENGTH**: how long the slice is. The start stays.
-- **< 10ms**, **< 1ms**, **1ms >**, **10ms >**: small moves of the start (the end stays). **SNAP TO HIT**: the start goes to the nearest attack. **HEAR**: play the slice. **BACK TO CUT**: the start and the length go back to the cut (the band stays). **RANK BAND**: the slice plays through its rank's band again.
+- **< 10ms**, **< 1ms**, **1ms >**, **10ms >**: small moves of the start (the end stays). **SNAP TO HIT**: the start goes to the nearest attack (also when that is not on the grid). **HEAR**: play the slice. **BACK TO CUT**: the start and the length go back to the cut (the band stays). **RANK BAND**: the slice plays through its rank's band again.
 - The top line shows the band (ITS OWN or RANK BAND), how far the start is from the cut, and the length.
 - A band of its own works also with BANDS off. The edits are saved with the session and used everywhere: the steps, the pads, the drag-outs and the slice bank.
 - New breakdowns cut tonal slices so they do not overlap: each slice ends at the next one.
@@ -321,6 +319,18 @@ From top to bottom:
 3. **Stem knobs**: VOX, DRM, BASS, MUS. Turn a knob for the stem's volume. The key under it is lit (coloured glass) while the stem plays. Click it to turn the stem off (the key goes dark). Click it again to turn the stem on. (On the KIT tab the same stems are slide bars.)
 4. **DRAG LOOP** (right of the stem knobs): drag the loop out as a WAV.
 5. **Loop and mixer row**: **LOOP ON** (the repeat mode), **LOOP AUDIO** (the track's sound on / off with one click; lit = on; LOOP VOL stays where it is), **LOOP LEN**, **PAN**, **PITCH** (moves the pitch only: the tempo stays, with KEY on or off), **RATE** (only with SYNC off), **JUMP GRID**.
+
+### Take lanes
+
+Take lanes build one loop or one drum break from several places of the track, stem by stem. For example: the drums of bar 5 under the bass of bar 1.
+
+- **For the loop:** switch **LOOP ON**, then click **TAKE LANES** (beside DRAG LOOP). The window builds the loop that runs now. The stem levels are the deck's stem knobs. **PLAY** starts and stops the deck.
+- **For a drum break:** open SLICE EDIT on a **FILL** or **BREAK** slice and click **TAKE LANES**. The stem levels are the STEMS knobs there.
+- **The strip on top** shows the track around the takes. Each take is a coloured box (T1 = the loop or the slice). Click an empty place, or **+ TAKE**, to add a take (up to 6). Drag a box to move that take (it snaps to the cell grid from T1; hold Alt for free). T1 of a loop stays where the loop is.
+- **The lanes:** each take has 4 lanes: VOCALS, DRUMS, BASS, MUSIC. Click or drag across cells to choose which take each stem plays there. **Shift** = all 4 stems at once. **Alt** = mute those cells. The × next to a take removes it.
+- **COMP** (top row) is what plays. The cuts have 3 ms crossfades (no clicks).
+- **CELLS** sets 4, 8, 16 or 32 cells per lane (your picks are kept). **TAKES OFF** goes back to the track as it is.
+- Each loop place and length keeps its own takes (up to 16 per track). Move the loop, and it plays the track. Move it back, and its takes are there again. DRAG LOOP prints them when that loop runs. The session keeps them. Take lanes need stems.
 
 ### DRAG LOOP
 
@@ -667,6 +677,7 @@ Z X C V   pads 1-4     M , . /   pads 1-4
 | Cmd+Z / Shift+Cmd+Z | Undo / Redo |
 | Kit grid: Cmd+C / X / V / D, Delete | Copy, cut, paste, duplicate, delete the selection |
 | Kit grid: `-` and `=` | Zoom out / in |
+| Waveform: pinch, or scroll up / down | Zoom in / out around the playhead |
 | Kit grid: pinch, or Cmd + wheel | Zoom in / out around the mouse |
 | Kit grid: `[` and `]` | Page back / forward |
 | Kit grid: F | FOLLOW on / off |

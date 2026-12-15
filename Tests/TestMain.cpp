@@ -178,6 +178,234 @@ static void setParam (MeltdeckProcessor& p, const juce::String& id, float plain)
     prm->setValueNotifyingHost (prm->convertTo0to1 (plain));
 }
 
+// SLICE QUANTIZE (edges on the track's beat grid) and TAKE LANES on the deck's LOOP. bad = what is wrong
+static juce::String quantTakesCheck (MeltdeckProcessor& proc, juce::String& info, const juce::File& png)
+{
+    juce::StringArray bad;
+    auto must = [&] (bool ok, const juce::String& what) { info << "\n      " << (ok ? "ok   " : "BAD  ") << what; if (! ok) bad.add (what); };
+    auto snap = [&] (juce::Component& c, const char* n) { auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 2.f); auto f = png.getSiblingFile (n); f.deleteFile(); if (auto os = f.createOutputStream()) { juce::PNGImageFormat pf; pf.writeImageToStream (img, *os); } };
+    const double sr = 44100.0, spb = sr * 0.5, anchor = 1234.0;   // 120 BPM, beat 1 at 1234
+    auto q = std::make_shared<SampleData>();
+    q->sampleRate = sr; q->name = "takes"; q->file = juce::File ("/tmp/siiq_takes_test.wav");
+    const int n = (int) (sr * 16);
+    q->buffer.setSize (2, n); q->buffer.clear();
+    for (int k = 0; k < Params::numStems; ++k)
+    {
+        auto& st = q->stems[(size_t) k];
+        st.setSize (2, n); st.clear();
+        for (int c = 0; c < 2; ++c)
+        {
+            for (int i = 0; i < n; ++i)
+            {
+                const bool bar1 = i < (int) (anchor + 4 * spb);
+                const float a = k == 1 ? (bar1 ? 0.05f : 0.4f) : k == 2 ? (bar1 ? 0.1f : 0.f) : 0.f;   // drums: quiet, then loud. bass: only in bar 1
+                st.setSample (c, i, a * (float) std::sin (juce::MathConstants<double>::twoPi * (k == 1 ? 1000.0 : 200.0) * i / sr));
+            }
+            q->buffer.addFrom (c, 0, st, c, 0, n);
+        }
+    }
+    q->hasStems = true;
+    auto& d = proc.getDeck (0);
+    auto set = [&] (const char* id, float v) { setParam (proc, Params::d (0, id), v); };
+    d.setSample (q);
+    set ("sbpm", 120.f); set ("keylock", 0.f); set ("sync", 0.f); set ("gain", 1.f); set ("kit", 0.f);
+    d.gridAnchor.store (anchor);
+    setParam (proc, "hostSync", 0.f); setParam (proc, "launchQ", 0.f); setParam (proc, "pauseToStart", 1.f); setParam (proc, "bpm", 120.f);
+    rms (proc, 4);
+
+    // ---- slice quantize
+    auto kd = std::make_shared<bd::KitData>(); kd->src = q; kd->fromStems = true;
+    for (int r : { (int) bd::vox, (int) bd::brk })
+        for (int i = 0; i < 3; ++i) { bd::Hit h; h.start = anchor + spb * (1 + i) + 700.0; h.len = spb * 1.07; h.name = "s" + juce::String (i + 1); kd->rows[r].push_back (h); }
+    auto& kit = proc.getKit (0);
+    kit.setKit (kd, true);
+    kit.analysedFrom = q;
+    auto offGrid = [&] (double pos, int per) { const double b = d.gridBeatAt (pos) * per; return std::abs (b - std::round (b)) * spb / per; };   // samples from the nearest line
+    auto hit = [&] (int r, int i) { return kit.getKitForGui()->rows[r][(size_t) i]; };
+    {
+        ui::SliceStartPanel se (proc, 0, bd::vox, 0, juce::Colours::orange, nullptr);
+        se.resized();
+        must (proc.sliceQuant() == 4 && se.quantButton().getToggleState(), "QUANTIZE is on from the start, 1/16");
+        must (! se.takesShown(), "no TAKE LANES key on a one-shot slice (VOX)");
+        must (hit (bd::vox, 0).start == kd->rows[bd::vox][0].start, "opening SLICE EDIT moves nothing");
+        auto v = se.viewArea();
+        auto drag = [&] (double from, double to, bool alt)
+        {
+            const juce::Point<float> a (se.xOf (from), v.getCentreY()), b (se.xOf (to), v.getCentreY());
+            const juce::ModifierKeys m (juce::ModifierKeys::leftButtonModifier | (alt ? juce::ModifierKeys::altModifier : 0));
+            auto src = juce::Desktop::getInstance().getMainMouseSource(); const auto now = juce::Time::getCurrentTime();
+            se.mouseDown ({ src, a, m, 0.f, 0.f, 0.f, 0.f, 0.f, &se, &se, now, a, now, 1, false });
+            se.mouseDrag ({ src, b, m, 0.f, 0.f, 0.f, 0.f, 0.f, &se, &se, now, a, now, 1, true });
+            se.mouseUp ({ src, b, m, 0.f, 0.f, 0.f, 0.f, 0.f, &se, &se, now, a, now, 1, true });
+        };
+        auto h = hit (bd::vox, 0);
+        drag (h.start, h.start + spb * 0.31, false);
+        h = hit (bd::vox, 0);
+        must (offGrid (h.start, 4) < 1.0, "drag START: it lands on a 1/16 line (" + juce::String (offGrid (h.start, 4), 2) + " samples off)");
+        drag (h.start + h.len, h.start + h.len + spb * 0.3, false);
+        h = hit (bd::vox, 0);
+        must (offGrid (h.start + h.len, 4) < 1.0, "drag END: on a 1/16 line");
+        const double s0 = h.start;
+        se.nudgeRight().onClick();
+        h = hit (bd::vox, 0);
+        must (std::abs (h.start - s0 - spb / 4) < 1.5, "the outer nudge moves one grid step");
+        se.lengthKnob().setValue (333.0, juce::sendNotificationSync);
+        h = hit (bd::vox, 0);
+        must (offGrid (h.start + h.len, 4) < 1.0 && h.len > 64.0, "LENGTH: the end lands on the grid (" + juce::String (h.len / sr * 1000.0, 1) + " ms)");
+        drag (h.start, h.start + spb * 0.11, true);
+        h = hit (bd::vox, 0);
+        must (offGrid (h.start, 4) > 100.0, "Alt-drag is free");
+        snap (se, "slice_quant.png");
+        se.toGridButton().onClick();
+        h = hit (bd::vox, 0);
+        must (offGrid (h.start, 4) < 1.0 && offGrid (h.start + h.len, 4) < 1.0, "PUT ON GRID: both edges on the grid");
+        se.quantButton().setToggleState (false, juce::dontSendNotification); se.quantButton().onClick();
+        drag (h.start, h.start + spb * 0.11, false);
+        must (proc.sliceQuant() == 0 && offGrid (hit (bd::vox, 0).start, 4) > 100.0, "QUANTIZE off: free, as before");
+        se.quantButton().setToggleState (true, juce::dontSendNotification); se.quantButton().onClick();
+        must (hit (bd::vox, 1).start == kd->rows[bd::vox][1].start && hit (bd::brk, 0).start == kd->rows[bd::brk][0].start, "the other slices did not move");
+        se.goTo (bd::brk, 0);
+        must (se.takesShown(), "a BREAK slice has the TAKE LANES key");
+        snap (se, "slice_quant_break.png");
+    }
+
+    // ---- take lanes on the LOOP
+    set ("loopLen", 4.f); d.startPoint.store (anchor); set ("loop", 0.f);
+    proc.sendCommand (MeltdeckProcessor::CmdType::Stop, 0); rms (proc, 4);
+    {
+        ui::TakeLanesPanel off (proc, 0, -1, 0, juce::Colours::orange);
+        must (! off.addTakeAt (-1.0), "LOOP off: the window only asks for LOOP ON");
+    }
+    set ("loop", 1.f); rms (proc, 4);
+    proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
+    rms (proc, 8);
+    auto level = [&] (double hz)   // the 1 kHz (drums) or 200 Hz (bass) part over one loop
+    {
+        std::vector<float> x; juce::AudioBuffer<float> b (2, 512); juce::MidiBuffer m;
+        for (int i = 0; i < 172; ++i) { b.clear(); proc.processBlock (b, m); x.insert (x.end(), b.getReadPointer (0), b.getReadPointer (0) + 512); }
+        double sum = 0; int c = 0;
+        for (size_t a = 0; a + 2205 <= x.size(); a += 2205, ++c) { double re = 0, im = 0; for (int i = 0; i < 2205; ++i) { const double ph = juce::MathConstants<double>::twoPi * hz * i / sr; re += x[a + (size_t) i] * std::cos (ph); im += x[a + (size_t) i] * std::sin (ph); } sum += 2.0 * std::sqrt (re * re + im * im) / 2205.0; }
+        return sum / juce::jmax (1, c);
+    };
+    const double dr0 = level (1000.0), ba0 = level (200.0);
+    {
+        ui::TakeLanesPanel tl (proc, 0, -1, 0, juce::Colours::orange);
+        must (tl.addTakeAt (anchor + 4 * spb), "LOOP on: a take from bar 2 is added");
+        tl.setCells (4);
+        for (int c = 0; c < 4; ++c) tl.pick (1, 1, c, false, false);   // DRUMS from bar 2, the rest stays
+        rms (proc, 8);
+        snap (tl, "loop_takes.png");
+        const double dr1 = level (1000.0), ba1 = level (200.0);
+        must (std::abs (dr1 / dr0 - 8.0) < 0.6 && std::abs (ba1 / ba0 - 1.0) < 0.06, "the loop plays bar 2's drums under bar 1's bass (drums x" + juce::String (dr1 / dr0, 2) + " want 8, bass x" + juce::String (ba1 / ba0, 2) + " want 1)");
+    }
+    {
+        // DRAG LOOP prints the takes of the loop that runs
+        proc.sendCommand (MeltdeckProcessor::CmdType::Seek, 0, 1, (anchor + spb) / (double) n); rms (proc, 4);
+        set ("loop", 0.f); rms (proc, 4); proc.sendCommand (MeltdeckProcessor::CmdType::Stop, 0); rms (proc, 4); set ("loop", 1.f); rms (proc, 4);
+        double rmsOut = -1.0;
+        for (const auto& f : proc.exportLoop (0, 1, 0))
+        {
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (f)));
+            if (rd != nullptr) { juce::AudioBuffer<float> b (2, (int) rd->lengthInSamples); rd->read (&b, 0, b.getNumSamples(), 0, true, true); rmsOut = b.getRMSLevel (0, 0, b.getNumSamples()); rd.reset(); }
+        }
+        const double want = std::sqrt (0.4 * 0.4 * 0.5 + 0.1 * 0.1 * 0.5);
+        must (std::abs (rmsOut / want - 1.0) < 0.08, "DRAG LOOP prints the takes (rms " + juce::String (rmsOut, 3) + ", want " + juce::String (want, 3) + ")");
+    }
+    // the session keeps it: forget everything but the saved text, as a reload does
+    const auto text = proc.apvts.state.getProperty ("loopTakes0").toString();
+    d.setSample (q); d.gridAnchor.store (anchor); d.startPoint.store (anchor);
+    proc.loopTakesFor[0].reset();
+    proc.syncLoopTakes (0);
+    proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0); rms (proc, 12);
+    const double dr2 = level (1000.0);
+    must (text.isNotEmpty() && std::abs (dr2 / dr0 - 8.0) < 0.6, "the session keeps the loop's takes (drums x" + juce::String (dr2 / dr0, 2) + ")");
+    set ("loopLen", 2.f); rms (proc, 8);
+    const double dr3 = level (1000.0);
+    must (std::abs (dr3 / dr0 - 1.0) < 0.1, "another loop length: the track as it is (drums x" + juce::String (dr3 / dr0, 2) + ")");
+    set ("loopLen", 4.f); rms (proc, 8);
+    must (proc.setLoopTakes (0, d.uiLoopStart.load(), d.uiLoopLen.load(), nullptr), "TAKES OFF");
+    rms (proc, 8);
+    const double dr4 = level (1000.0);
+    must (std::abs (dr4 / dr0 - 1.0) < 0.1 && proc.apvts.state.getProperty ("loopTakes0").toString().isEmpty(), "TAKES OFF: the loop is the track again");
+    return bad.joinIntoString ("; ");
+}
+
+// PLAY starts at START, exactly: what you hear (a 440 tone before START must not sound; the 60 ms 2640 marker right at START
+// must sound whole) and what you see (the playhead is never drawn before START, also while the deck waits or is stopped)
+static juce::String startCheck (MeltdeckProcessor& proc, juce::String& info)
+{
+    const int D = 1;
+    const double bpm = 100.0, spb = 44100.0 * 60.0 / bpm, start = spb * 4.0;
+    auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("siiq_start.wav");
+    {
+        juce::AudioBuffer<float> b (2, 44100 * 12);
+        for (int i = 0; i < b.getNumSamples(); ++i)
+        {
+            const double hz = i < (int) start ? 440.0 : i < (int) start + 2646 ? 2640.0 : 1320.0;
+            const float v = 0.4f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / 44100.0);
+            b.setSample (0, i, v); b.setSample (1, i, v);
+        }
+        f.deleteFile();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), 44100.0, 2, 24, {}, 0));
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    if (! proc.loadFile (D, f)) return "no load";
+    auto& d = proc.getDeck (D);
+    auto set = [&] (const char* id, float v) { setParam (proc, Params::d (D, id), v); };
+    for (int i = 0; i < Params::numDecks; ++i) if (proc.getDeck (i).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, i);
+    for (auto id : { "kit", "loop", "repeat", "chop", "glitch", "tdist", "stutter", "pitch" }) if (proc.apvts.getParameter (Params::d (D, id)) != nullptr) set (id, 0.f);
+    set ("sbpm", (float) bpm); set ("gain", 1.f);
+    setParam (proc, "hostSync", 0.f); setParam (proc, "bpm", (float) bpm); setParam (proc, "pauseToStart", 1.f);
+    rms (proc, 30);
+    d.gridAnchor.store (0.0); d.startPoint.store (start);
+    auto energy = [] (const std::vector<float>& x, double hz)
+    {
+        double best = 0;   // the loudest 1024-sample window
+        for (size_t a = 0; a + 1024 <= x.size(); a += 256)
+        {
+            double re = 0, im = 0;
+            for (int i = 0; i < 1024; ++i) { const double w = 0.5 - 0.5 * std::cos (juce::MathConstants<double>::twoPi * i / 1024.0), ph = juce::MathConstants<double>::twoPi * hz * i / 44100.0; re += x[a + (size_t) i] * w * std::cos (ph); im += x[a + (size_t) i] * w * std::sin (ph); }
+            best = juce::jmax (best, std::sqrt (re * re + im * im));
+        }
+        return best;
+    };
+    juce::StringArray bad;
+    for (int key = 0; key < 2; ++key)
+        for (int sync = 0; sync < 2; ++sync)
+            for (float q : { 0.f, 3.f })
+            {
+                setParam (proc, "launchQ", q); set ("keylock", (float) key); set ("sync", (float) sync);
+                double early = 0, mark = 1.0e9, full = 0, seen = 0, stopped = 0;
+                for (int k = 0; k < 14; ++k)
+                {
+                    rms (proc, 20 + 5 * k);   // a different moment of the beat every time
+                    if (k > 0) stopped = juce::jmax (stopped, std::abs (d.uiPos.load() - start));
+                    proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, D);
+                    std::vector<float> x; juce::AudioBuffer<float> buf (2, 512); juce::MidiBuffer midi;
+                    for (int b = 0; b < 130; ++b)
+                    {
+                        buf.clear(); proc.processBlock (buf, midi);
+                        x.insert (x.end(), buf.getReadPointer (0), buf.getReadPointer (0) + 512);
+                        seen = juce::jmax (seen, start - d.uiPos.load());
+                    }
+                    full = juce::jmax (full, energy (x, 1320.0));
+                    early = juce::jmax (early, energy (x, 440.0));
+                    mark = juce::jmin (mark, energy (x, 2640.0));
+                    proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, D);
+                    rms (proc, 4);
+                }
+                const juce::String name = juce::String (key ? "KEY " : "") + (sync ? "SYNC " : "") + (q > 0 ? "LAUNCH " : "") + ":";
+                const juce::String r = name + " before START " + juce::String (100.0 * early / full, 1) + "%, first 60 ms " + juce::String (100.0 * mark / full, 0) + "%, line early by " + juce::String (seen / 44.1, 0) + " ms (stopped " + juce::String (stopped / 44.1, 0) + " ms)";
+                info << "\n      " << r;
+                if (early > 0.06 * full || mark < 0.6 * full || seen > 2.0 || stopped > 2.0) bad.add (r);
+            }
+    setParam (proc, "launchQ", 0.f); set ("keylock", 1.f); set ("sync", 1.f);
+    f.deleteFile();
+    return bad.joinIntoString ("; ");
+}
+
 // old-style 16-step lane pattern (bit n = step n) into the deck's sequencer
 static void setMask (Deck& d, int lane, uint32_t mask)
 {
@@ -226,6 +454,24 @@ int main (int argc, char** argv)
             }
         }
         return ok ? 0 : 1;
+    }
+    if (argc >= 3 && juce::String (argv[1]) == "takesprobe")
+    {
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (44100.0, 512);
+        juce::String info;
+        const auto bad = quantTakesCheck (proc, info, juce::File (juce::String::fromUTF8 (argv[2])));
+        std::cout << (bad.isEmpty() ? "PASS" : "FAIL") << info << "\n";
+        return bad.isEmpty() ? 0 : 1;
+    }
+    if (argc >= 2 && juce::String (argv[1]) == "startprobe")
+    {
+        MeltdeckProcessor proc;
+        proc.prepareToPlay (44100.0, 512);
+        juce::String info;
+        const auto bad = startCheck (proc, info);
+        std::cout << (bad.isEmpty() ? "PASS" : "FAIL") << info << "\n";
+        return bad.isEmpty() ? 0 : 1;
     }
     if (argc >= 3 && juce::String (argv[1]) == "rightclick")
     {
@@ -2610,6 +2856,7 @@ int main (int argc, char** argv)
                         check (sliceOk && backOk && rankOk && keyOk && nav.currentHit() == 0,
                                "slice edit: the arrows step to the next slice (" + juce::String (nIn) + " in the rank) and the next rank (" + juce::String (r0) + " -> " + juce::String (r2) + ") and back");
                     }
+                    proc.apvts.state.setProperty ("sliceQOn", false, nullptr);   // these place the edges freely (QUANTIZE has its own test)
                     se.lengthKnob().setValue (120.0, juce::sendNotificationSync);
                     se.centreKnob().setValue (1000.0, juce::sendNotificationSync);
                     auto k5 = kit.getKitForGui();
@@ -3308,7 +3555,8 @@ int main (int argc, char** argv)
                         juce::File out (png.getSiblingFile (png.getFileNameWithoutExtension() + "_macroedit.png"));
                         out.deleteFile(); juce::FileOutputStream os (out); juce::PNGImageFormat().writeImageToStream (img, os);
                     }
-                    ep.clearB.triggerClick(); pump (5);
+                    ep.clearB.triggerClick();
+                    for (int i = 0; i < 100 && ! proc.macroDef (0, 13).links.empty(); ++i) pump (5);
                     const bool cleared = proc.macroDef (0, 13).links.empty() && proc.macroDef (0, 13).name == "MACRO 14";
                     check (chopIx >= 0 && picked && knobOk && kitOnly && loopOnly && both && cleared,
                            juce::String ("MACRO EDIT: pick CHOP ") + (picked ? "ok" : "NO") + ", knob = LENGTH " + (knobOk ? "ok" : "NO") + ", AUDIO KIT / LOOP / BOTH "
@@ -3412,6 +3660,51 @@ int main (int argc, char** argv)
                         }
                 }
                 check (kq != nullptr && tried > 100 && bad == 0, "RIGHT-CLICK SWEEP: no slice / rank change from a right-click on the kit page (" + juce::String (bad) + " of " + juce::String (tried) + ")" + where);
+            }
+            // gestures over the waveform: pinch / scroll zoom smoothly, never move the track, and the knob follows
+            {
+                ui::Waveform* wv = nullptr;
+                std::function<void (juce::Component&)> findW = [&] (juce::Component& c) { for (auto* ch : c.getChildren()) { if (auto* q = dynamic_cast<ui::Waveform*> (ch); q != nullptr && wv == nullptr && q->isShowing() == ed->isShowing()) wv = q; if (wv == nullptr) findW (*ch); } };
+                findW (*ed);
+                check (wv != nullptr, "zoom gestures: a waveform is there");
+                if (wv != nullptr)
+                {
+                    const auto ce = wv->getLocalBounds().getCentre().toFloat();
+                    const juce::MouseEvent me (juce::Desktop::getInstance().getMainMouseSource(), ce, {}, 0.f, 0.f, 0.f, 0.f, 0.f, wv, wv, {}, ce, {}, 0, false);
+                    const double wasZ = wv->zoom;
+                    auto spanNow = [&] { double a = 0, b = 0; wv->getView (a, b); return b - a; };
+                    auto posNow = [&] { juce::String q; for (int d = 0; d < Params::numDecks; ++d) q << proc.getDeck (d).uiPos.load() << " "; return q; };
+                    wv->zoom = 0.0;
+                    const auto p0 = posNow(); const double whole = spanNow();
+                    double last = whole, biggest = 1.0; bool mono = true;
+                    for (int i = 0; i < 200; ++i) { wv->mouseMagnify (me, 1.05f); const double n = spanNow(); mono = mono && n <= last + 1.0; biggest = juce::jmax (biggest, last / n); last = n; }
+                    check (mono && wv->zoom == 5.0 && biggest < 1.35, "pinch apart: zooms in smoothly from the whole track to 1 bar (biggest jump x" + juce::String (biggest, 2) + ")");
+                    for (int i = 0; i < 200; ++i) wv->mouseMagnify (me, 0.95f);
+                    check (wv->zoom == 0.0 && std::abs (spanNow() - whole) < 1.0, "pinch together: back to the whole track");
+                    juce::MouseWheelDetails w { 0.f, 0.05f, false, true, false };
+                    for (int i = 0; i < 6; ++i) wv->mouseWheelMove (me, w);
+                    const double zUp = wv->zoom;
+                    pump (300);
+                    w.deltaY = -0.05f; w.isReversed = true;   // natural scrolling: the same finger direction
+                    for (int i = 0; i < 3; ++i) wv->mouseWheelMove (me, w);
+                    const double zUp2 = wv->zoom;
+                    pump (300);
+                    w = { 0.2f, 0.01f, false, true, false };
+                    for (int i = 0; i < 6; ++i) wv->mouseWheelMove (me, w);
+                    check (zUp > 0.1 && zUp2 > zUp && wv->zoom == zUp2, "scroll up zooms in (both scroll settings); side to side does nothing");
+                    check (posNow() == p0, "zoom gestures never move the track");
+                    wv->zoom = wasZ; if (wv->onZoom) wv->onZoom();
+                }
+            }
+            {
+                juce::String info;
+                MeltdeckProcessor sp; sp.prepareToPlay (44100.0, 512);
+                const auto wrong = startCheck (sp, info);
+                juce::String i2;
+                MeltdeckProcessor sq; sq.prepareToPlay (44100.0, 512);
+                const auto w2 = quantTakesCheck (sq, i2, png);
+                check (w2.isEmpty(), "slice QUANTIZE and LOOP take lanes" + (w2.isEmpty() ? juce::String() : "  [" + w2 + "]"));
+                check (wrong.isEmpty(), "PLAY begins at START, heard and drawn (KEY / SYNC / LAUNCH)" + (wrong.isEmpty() ? juce::String() : "  [" + wrong + "]"));
             }
             // (real mouse events over the whole window: its own run, MeltdeckTest rightclick <audio file> [step])
             // kit grid: select bars 1-2 of some rows, copy, go to bars 3-4, paste; it must stay after paging back and forth
@@ -4248,7 +4541,7 @@ int main (int argc, char** argv)
         proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 1);
         rms (proc, 4);
         const double sp = d1.startPos();
-        check (! d1.uiPlaying.load() && std::abs (d1.uiPos.load() - sp) < 8192.0, "pause returns to START (" + juce::String (d1.uiPos.load(), 0) + " vs " + juce::String (sp, 0) + ")");
+        check (! d1.uiPlaying.load() && std::abs (d1.uiPos.load() - sp) < 2.0, "pause returns to START exactly (" + juce::String (d1.uiPos.load(), 0) + " vs " + juce::String (sp, 0) + ")");
         // master: one press stops all, the next starts all loaded decks together
         if (! proc.getDeck (0).uiPlaying.load()) proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, 0);
         rms (proc, 60);

@@ -184,7 +184,22 @@ public:
     bool setSliceStems (int deck, int row, int hit, const float* gains);
     // TAKE LANES: the slice plays the comp of these takes (nullptr = takes off). False without stems
     bool setSliceTakes (int deck, int row, int hit, const bd::Takes* t);
+    // TAKE LANES on the deck's LOOP: every loop place (start, len in source samples) has its own takes. They play while LOOP runs
+    // there. nullptr = takes off. Kept with the session. False without stems
+    struct LoopTakes { double start = 0.0; bd::Takes takes; };
+    bool setLoopTakes (int deck, double start, double len, const bd::Takes* t);
+    const LoopTakes* loopTakesAt (int deck, double start, double len);
+    bool loopStemsReady (int deck) const;
+    void syncLoopTakes (int deck);               // the session's takes for the loaded track; builds the sound when the stems are there
+    // SLICE QUANTIZE: the edges of a slice snap to the track's beat grid in SLICE EDIT (steps per beat; 0 = off). Kept with the session
+    int sliceQuant() const { return (bool) apvts.state.getProperty ("sliceQOn", true) ? sliceQuantStep() : 0; }
+    int sliceQuantStep() const { return juce::jlimit (1, 8, (int) apvts.state.getProperty ("sliceQ", 4)); }
+    bool sliceToGrid (int deck, int row, int hit);
     void saveSliceEdits (int deck, const bd::KitData&);
+    std::vector<LoopTakes> loopTakes[Params::numDecks];
+    std::weak_ptr<SampleData> loopTakesFor[Params::numDecks];
+    juce::String loopTakesProp[Params::numDecks];
+    bool loopTakesBuilt[Params::numDecks] {};
     juce::String sliceEditsKey (int deck) const { return "sliceEdits" + juce::String (deck); }
     void applySliceEdits (int deck, bd::KitData& k) const;   // from the session, onto a fresh breakdown
     static juce::String hitsToString (const bd::KitData&);           // a kit's slices, for the session

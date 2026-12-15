@@ -1343,6 +1343,7 @@ void MeltdeckProcessor::timerCallback()
     // The standalone app ships with "mute audio input" on; Meltdeck never passes input straight through, so it's safe to open it
     unmuteStandaloneInput();
     autoBreakDown();
+    for (int d = 0; d < Params::numDecks; ++d) syncLoopTakes (d);
     if (stemCleanTicks-- <= 0) { stemCleanTicks = 20 * 600; cleanStems(); }
 }
 
@@ -2419,6 +2420,119 @@ bool MeltdeckProcessor::setSliceTakes (int deck, int row, int hit, const bd::Tak
     kp.setKit (nk, true);
     saveSliceEdits (deck, *nk);
     return true;
+}
+
+bool MeltdeckProcessor::loopStemsReady (int deck) const
+{
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    return s != nullptr && s->hasStems && s->stemProgress.load() >= 0.999f && s->stems[0].getNumSamples() == s->length();
+}
+
+void MeltdeckProcessor::syncLoopTakes (int deck)
+{
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    const juce::Identifier key ("loopTakes" + juce::String (deck));
+    const auto prop = apvts.state.getProperty (key).toString();
+    auto& list = loopTakes[deck];
+    if (s != loopTakesFor[deck].lock() || prop != loopTakesProp[deck])
+    {
+        loopTakesFor[deck] = s;
+        loopTakesProp[deck] = prop;
+        list.clear();
+        loopTakesBuilt[deck] = false;
+        // "<file>|<start>:<takes>;<start>:<takes>"
+        if (s != nullptr && prop.isNotEmpty() && prop.upToLastOccurrenceOf ("|", false, false) == s->file.getFullPathName())
+            for (const auto& it : juce::StringArray::fromTokens (prop.fromLastOccurrenceOf ("|", false, false), ";", ""))
+            {
+                LoopTakes lt;
+                lt.start = it.upToFirstOccurrenceOf (":", false, false).getDoubleValue();
+                if (bd::takesFromString (it.fromFirstOccurrenceOf (":", false, false), lt.takes) && lt.takes.on()) list.push_back (std::move (lt));
+            }
+    }
+    if (loopTakesBuilt[deck] || s == nullptr || (! list.empty() && ! loopStemsReady (deck))) return;
+    loopTakesBuilt[deck] = true;
+    Deck::LoopComps comps;
+    for (auto& lt : list)
+    {
+        auto c = std::make_shared<Deck::LoopComp>();
+        auto& tk = lt.takes;
+        tk.setCells (tk.cells);
+        c->start = std::floor (lt.start); c->len = tk.len;
+        const int N = juce::jmax (16, (int) std::ceil (tk.len)), xf = juce::jmax (8, (int) (0.003 * s->sampleRate)), nt = (int) tk.starts.size();
+        const double cellLen = tk.len / juce::jmax (1, tk.cells);
+        for (int k = 0; k < Params::numStems; ++k)
+        {
+            auto& out = c->stems[(size_t) k];
+            out.setSize (2, N); out.clear();
+            const auto& in = s->stems[(size_t) k];
+            const int sn = in.getNumSamples();
+            if (sn == 0) continue;
+            auto takeOf = [&] (int cell) { const int x = tk.pick[k][(size_t) juce::jlimit (0, tk.cells - 1, cell)]; return x >= 0 && x < nt ? x : -1; };
+            for (int ch = 0; ch < 2; ++ch)
+            {
+                const float* src = in.getReadPointer (juce::jmin (ch, in.getNumChannels() - 1));
+                float* o = out.getWritePointer (ch);
+                auto at = [&] (int t, int i) { if (t < 0) return 0.f; const juce::int64 p = (juce::int64) (t == 0 ? lt.start : tk.starts[(size_t) t]) + i; return p >= 0 && p < sn ? src[p] : 0.f; };
+                for (int i = 0; i < N; ++i)
+                {
+                    const int cell = juce::jmin (tk.cells - 1, (int) (i / cellLen)), t = takeOf (cell), d = i - (int) (cell * cellLen);
+                    float v = at (t, i);
+                    if (cell > 0 && d < xf)   // 3 ms crossfade where a lane changes take
+                        if (const int tp = takeOf (cell - 1); tp != t) { const float w = (float) d / (float) xf; v = at (tp, i) * (1.f - w) + v * w; }
+                    o[i] = v;
+                }
+            }
+        }
+        comps.push_back (std::move (c));
+    }
+    decks[(size_t) deck]->setLoopComps (std::move (comps));
+}
+
+const MeltdeckProcessor::LoopTakes* MeltdeckProcessor::loopTakesAt (int deck, double start, double len)
+{
+    syncLoopTakes (deck);
+    for (auto& lt : loopTakes[deck]) if (std::abs (lt.start - start) < 64.0 && std::abs (lt.takes.len - len) < 0.02 * len) return &lt;
+    return nullptr;
+}
+
+bool MeltdeckProcessor::setLoopTakes (int deck, double start, double len, const bd::Takes* t)
+{
+    syncLoopTakes (deck);
+    auto s = decks[(size_t) deck]->getSampleForGui();
+    if (s == nullptr || len < 64.0 || (t != nullptr && (! t->on() || ! loopStemsReady (deck)))) return false;
+    auto& list = loopTakes[deck];
+    list.erase (std::remove_if (list.begin(), list.end(), [&] (const LoopTakes& lt) { return std::abs (lt.start - start) < 64.0 && std::abs (lt.takes.len - len) < 0.02 * len; }), list.end());
+    if (t != nullptr)
+    {
+        LoopTakes lt { start, *t };
+        if (lt.takes.starts.size() > (size_t) bd::Takes::maxTakes) lt.takes.starts.resize ((size_t) bd::Takes::maxTakes);
+        lt.takes.len = len; lt.takes.starts[0] = start;
+        if (list.size() >= 16) list.erase (list.begin());   // (the oldest goes)
+        list.push_back (std::move (lt));
+    }
+    juce::StringArray items;
+    for (auto& lt : list) items.add (juce::String (lt.start, 1) + ":" + bd::takesToString (lt.takes));
+    loopTakesProp[deck] = items.isEmpty() ? juce::String() : s->file.getFullPathName() + "|" + items.joinIntoString (";");
+    apvts.state.setProperty ("loopTakes" + juce::String (deck), loopTakesProp[deck], nullptr);
+    loopTakesBuilt[deck] = false;
+    syncLoopTakes (deck);
+    return true;
+}
+
+bool MeltdeckProcessor::sliceToGrid (int deck, int row, int hit)
+{
+    auto k = kits[(size_t) deck].getKitForGui();
+    auto& d = *decks[(size_t) deck];
+    if (k == nullptr || row < 0 || row >= bd::numRows || hit < 0 || hit >= (int) k->rows[row].size() || d.getSampleForGui() != k->src) return false;
+    const auto& h = k->rows[row][(size_t) hit];
+    if (h.takes.on()) return false;   // (its cells already sit on the takes)
+    const double q = sliceQuantStep();
+    const double b0 = std::round (d.gridBeatAt (h.start) * q) / q;
+    const double b1 = juce::jmax (b0 + 1.0 / q, std::round (d.gridBeatAt (h.start + h.len) * q) / q);
+    const double a = juce::jmax (0.0, d.gridPosAt (b0)), e = juce::jmin ((double) k->src->length(), d.gridPosAt (b1));
+    if (e - a < 64.0) return false;
+    if (std::abs (a - h.start) < 1.0 && std::abs (e - h.start - h.len) < 1.0) return true;
+    return setSliceEdit (deck, row, hit, a, e - a, h.bandC, h.bandW);
 }
 
 void MeltdeckProcessor::saveSliceEdits (int deck, const bd::KitData& kd)

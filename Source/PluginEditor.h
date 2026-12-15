@@ -209,17 +209,24 @@ public:
     int sliceDrag = -1;                          // dragging this slice line (Shift: the whole set)
     bool sliceDragAll = false;
     double sliceLast = 0.0;
-    int zoom = 0;   // 0 = whole track ... 5 = 1 bar
+    double zoom = 0.0;   // 0 = whole track ... 5 = 1 bar (a gesture can stop between two steps)
+    void mouseMagnify (const juce::MouseEvent&, float scale) override;                              // pinch
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;   // two fingers up / down, or a wheel
+    void zoomBy (double octaves);          // + = closer (1 = twice as close)
+    std::function<void()> onZoom;          // a gesture changed the zoom: the ZOOM knob follows
     bool kitTab = false;   // the deck shows its KIT tab (the screen modes apply there)
     static constexpr double zoomBeats[] { 0.0, 128.0, 64.0, 32.0, 16.0, 4.0 };
 private:
+public:
     bool getView (double& v0, double& v1) const;
+private:
     void paintLive (juce::Graphics&, juce::Rectangle<float>);   // KIT ON: the kit's live scrolling scope
     void paintTrack (juce::Graphics&, juce::Rectangle<float>);  // the track waveform (zoom, grid, loop, cues, playhead)
     void ditherOver (juce::Graphics&, juce::Rectangle<float>, double fadeT, float duck);
     int kitScreen() const;      // KIT ON: 1 = split, 2 = ghost
     double scrubFrom = 0.0;
     int liveZoom = 3;            // the kit scope's span (2 beats): close up, to see the hits
+    int wheelAxis = 0; juce::uint32 wheelAt = 0;   // one scroll gesture, one direction
     bool ignoreClick = false;
     int lastKitStep = -1;
     bool kitOn() const { return proc.apvts.getRawParameterValue (Params::d (deck, "kit"))->load() > 0.5f; }
@@ -360,6 +367,8 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify (const juce::MouseEvent&, float scale) override;
+    void zoomAt (juce::Point<float> p, double times);   // the point under the fingers stays
     bool keyPressed (const juce::KeyPress&) override;   // left / right: the slice before / after; up / down: the rank
     // go to another slice without closing the editor (the title's arrows, its menu, the arrow keys)
     void goTo (int row, int hit);
@@ -404,6 +413,11 @@ private:
     // STEMS: how much of each stem this slice plays (VOCALS, DRUMS, BASS, MUSIC). RANK SOURCE = its rank's own stem again
     Knob stemK[4];
     juce::TextButton stemsOffBtn { "RANK SOURCE" }, takesBtn { "TAKE LANES" };
+    // QUANTIZE: the START, the END and the LENGTH snap to the track's beat grid (Alt while dragging = free)
+    juce::TextButton quantBtn { "QUANTIZE 1/16" }, toGridBtn { "PUT ON GRID" };
+    double onGrid (double pos, bool free, int dir = 0) const;   // dir: 0 = nearest line, 1 / -1 = the next / previous one
+    void syncQuant();
+    void quantMenu();
     juce::TextButton stemsGetBtn { "SEPARATE STEMS" };   // no stems yet: split the track (the STEMS knobs need them)
     int shownCan = -1;   // (the STEMS row is made again when the stems come)
 public:
@@ -426,6 +440,10 @@ private:
 public:
     juce::TextButton& setStartButton() { return setStartBtn; }   // (tests)
     juce::TextButton& setEndButton() { return setEndBtn; }
+    juce::TextButton& quantButton() { return quantBtn; }
+    juce::TextButton& toGridButton() { return toGridBtn; }
+    juce::TextButton& nudgeRight() { return b10R; }
+    bool takesShown() const { return takesBtn.isVisible(); }
     juce::Rectangle<float> viewArea() const { return view(); }
     bool rightClickTaken (juce::Point<int> p) { return rcGuard != nullptr && rcGuard->takes (p); }   // (tests)
     juce::TextButton& nextSliceButton() { return nextSliceBtn; }
@@ -438,7 +456,7 @@ public:
 class TakeLanesPanel : public juce::Component, private juce::Timer
 {
 public:
-    TakeLanesPanel (MeltdeckProcessor&, int deck, int row, int hit, juce::Colour);
+    TakeLanesPanel (MeltdeckProcessor&, int deck, int row, int hit, juce::Colour);   // row -1 = the deck's running LOOP
     ~TakeLanesPanel() override;
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -454,6 +472,12 @@ public:
     juce::TextButton& takesOffButton() { return offBtn; }
 private:
     static constexpr float lbl = 92.f;
+    bool isLoop() const { return row < 0; }
+    void refreshLoop();                   // loop mode: the running loop as a slice (its place, takes, stem levels, sound)
+    bd::Hit loopHit; bool loopThere = false;
+    std::shared_ptr<SampleData> src() const;
+    const juce::AudioBuffer<float>& stemBuf (int lane) const;
+    bool setTakes (const bd::Takes* t);
     const bd::Hit* hitNow() const;
     bd::Takes cur() const;                // the slice's takes, or one take = the slice as it is
     void commit (const bd::Takes&);
@@ -1340,6 +1364,7 @@ public:
     // LOOP tab: drag the loop out as a WAV (its length, and which effect is printed on it)
     DragOut loopDrag { juce::Colours::white, "DRAG LOOP" };
     juce::ComboBox loopBarsBox, loopFxBox;
+    juce::TextButton loopTakesBtn { "TAKE LANES" };
 private:
     void layoutCard (juce::Rectangle<int>);
     void layoutSmallCard (juce::Rectangle<int>);

@@ -183,6 +183,11 @@ public:
     void stop();
 
     // Lock-free state for the GUI
+    // LOOP takes: while LOOP runs exactly here (start, len), the deck reads these stems instead of the track's own
+    struct LoopComp { double start = 0.0, len = 0.0; std::array<juce::AudioBuffer<float>, Params::numStems> stems; };
+    using LoopComps = std::vector<std::shared_ptr<const LoopComp>>;
+    void setLoopComps (LoopComps c);             // message thread
+    std::atomic<int> uiComp { -1 };              // the comp that plays now (-1 = none)
     std::atomic<double> uiPos { 0.0 }, uiLoopStart { -1.0 }, uiLoopLen { 0.0 };
     std::atomic<bool> uiPlaying { false };
     // START marker (where PLAY starts from; -1 = the grid's first downbeat), saved with the session
@@ -267,6 +272,11 @@ private:
     double quantizeJump (double target, const BeatContext& ctx) const;
     void jumpTo (double pos);
     void markJump();
+    LoopComps loopComps;
+    const LoopComp* compNow = nullptr;   // (audio thread, under the lock)
+    int compForced = -1;                 // bounceFrom: the live deck's comp, with its LOOP switched off
+    void holdHead() { uiHoldPos = main.pos; uiHoldLeft = klLatency; }   // a start / jump: the drawn playhead waits there until you hear it
+    double uiHoldPos = 0.0; int uiHoldLeft = 0;
 
     int index;
     juce::AudioProcessorValueTreeState& apvts;

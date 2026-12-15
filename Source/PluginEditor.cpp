@@ -765,12 +765,60 @@ bool Waveform::getView (double& v0, double& v1) const
     auto s = proc.getDeck (deck).getSampleForGui();
     if (s == nullptr) return false;
     const double len = (double) s->length();
-    if (zoom <= 0) { v0 = 0.0; v1 = len; return true; }
+    if (zoom <= 0.0) { v0 = 0.0; v1 = len; return true; }
     const double spb = proc.getDeck (deck).gridFor (*s).spbAt (proc.getDeck (deck).uiPos.load());
-    const double span = zoomBeats[juce::jlimit (0, 5, zoom)] * spb;
+    const double z = juce::jlimit (0.0, 5.0, zoom);
+    const int a = juce::jmin (4, (int) z);
+    const double wide = a == 0 ? len : juce::jmin (len, zoomBeats[a] * spb), near = juce::jmin (len, zoomBeats[a + 1] * spb);   // (never wider than the track)
+    const double span = wide * std::pow (near / wide, z - a);   // smooth between two steps
     v0 = proc.getDeck (deck).uiPos.load() - span * 0.5;   // playhead stays centred while zoomed
+    v0 *= juce::jlimit (0.0, 1.0, 2.0 * std::log2 (len / juce::jmax (1.0, span)));   // (from the whole track: the view glides to the playhead)
     v1 = v0 + span;
     return true;
+}
+
+void Waveform::zoomBy (double oct)
+{
+    auto s = proc.getDeck (deck).getSampleForGui();
+    if (s == nullptr || ! std::isfinite (oct)) return;
+    const double spb = proc.getDeck (deck).gridFor (*s).spbAt (proc.getDeck (deck).uiPos.load());
+    double z = juce::jlimit (0.0, 5.0, zoom);
+    for (int guard = 0; guard < 12 && std::abs (oct) > 1.0e-6; ++guard)
+    {
+        // each step of the knob is so many octaves wide: the picture follows the fingers at the same rate everywhere
+        const int a = oct > 0 ? juce::jmin (4, (int) std::floor (z + 1.0e-9)) : juce::jmax (0, (int) std::ceil (z - 1.0e-9) - 1);
+        const double len = (double) s->length(), wide = a == 0 ? len : juce::jmin (len, zoomBeats[a] * spb);
+        const double width = std::log2 (wide / juce::jmax (1.0, juce::jmin (len, zoomBeats[a + 1] * spb)));
+        if (width < 0.01) { z = oct > 0 ? a + 1 : a; if (z <= 0.0 || z >= 5.0) break; continue; }   // a short track: this step shows the same
+        const double room = (oct > 0 ? (a + 1 - z) : (a - z)) * width;
+        if (std::abs (oct) < std::abs (room)) { z += oct / width; break; }
+        z = oct > 0 ? a + 1 : a;
+        oct -= room;
+        if (z <= 0.0 || z >= 5.0) break;
+    }
+    if (z < 0.02) z = 0.0;
+    if (z == zoom) return;
+    zoom = z;
+    repaint();
+    if (onZoom) onZoom();
+}
+
+void Waveform::mouseMagnify (const juce::MouseEvent&, float scale)
+{
+    if (scale > 0.f) zoomBy (1.4 * std::log2 ((double) scale));
+}
+
+void Waveform::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    // up / down = zoom. Side to side does nothing (it must never move the track by accident)
+    const auto now = juce::Time::getMillisecondCounter();
+    if (now - wheelAt > 250) wheelAxis = 0;
+    wheelAt = now;
+    if (wheelAxis == 0) wheelAxis = std::abs (w.deltaX) > std::abs (w.deltaY) ? 1 : (std::abs (w.deltaY) > 1.0e-4f ? 2 : 0);
+    if (wheelAxis != 2 || w.isInertial) return;   // (the glide after the fingers leave does not zoom on)
+    juce::ignoreUnused (e);
+    const double up = w.isReversed ? -w.deltaY : w.deltaY;   // fingers (or wheel) up = closer, with any scroll setting
+    zoomBy (juce::jlimit (-0.6, 0.6, up * 5.0));
 }
 
 // KIT ON: a split scope. The kit's live sound is on the top half, the loop's on the bottom half. Each is cut along
@@ -1381,7 +1429,7 @@ void Waveform::mouseDrag (const juce::MouseEvent& e)
         }
         return;
     }
-    if (zoom == 0) { seekTo ((float) e.x, true); return; }   // whole track: drag to scrub to the mouse
+    if (zoom <= 0.0) { seekTo ((float) e.x, true); return; }   // whole track: drag to scrub to the mouse
     // zoomed in: grab the track and drag it under the playhead (like moving a record), exact, no grid snap
     double v0 = 0, v1 = 1;
     auto s = proc.getDeck (deck).getSampleForGui();
@@ -3160,10 +3208,30 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     setEndBtn.setTooltip ("SET END: lit = click in the view to put the END (orange) there; the nudges move the end. Click again: off");
     setStartBtn.onClick = [this] { setMode = setStartBtn.getToggleState() ? 1 : 0; setEndBtn.setToggleState (false, juce::dontSendNotification); repaint(); };
     setEndBtn.onClick = [this] { setMode = setEndBtn.getToggleState() ? 2 : 0; setStartBtn.setToggleState (false, juce::dontSendNotification); repaint(); };
-    b10L.onClick = [ms] { ms (-10.0); };
+    // with QUANTIZE on, the two outer nudges move by one grid step
+    auto step = [this, ms] (int dir)
+    {
+        auto* x = hitNow();
+        if (x == nullptr) return;
+        if (proc.sliceQuant() == 0) { ms (10.0 * dir); return; }
+        const double end = x->start + x->len;
+        if (setMode == 2) { const double e = onGrid (end, false, dir); if (e > x->start + 64.0) apply (x->start, e - x->start, true); }
+        else { const double a = onGrid (x->start, false, dir); if (a >= 0.0 && a < end - 64.0) apply (a, end - a, true); }
+    };
+    b10L.onClick = [step] { step (-1); };
     b1L.onClick = [ms] { ms (-1.0); };
     b1R.onClick = [ms] { ms (1.0); };
-    b10R.onClick = [ms] { ms (10.0); };
+    b10R.onClick = [step] { step (1); };
+    for (auto* b : { &quantBtn, &toGridBtn }) addAndMakeVisible (b);
+    quantBtn.setClickingTogglesState (true);
+    quantBtn.setColour (juce::TextButton::buttonOnColourId, ck::phos);
+    quantBtn.setColour (juce::TextButton::textColourOnId, juce::Colours::black);
+    quantBtn.setTooltip ("QUANTIZE: lit = the START, the END and the LENGTH snap to the track's beat grid, so slices stay on the beat. Hold Alt while you drag = free. Right-click: the step (1/4 to 1/32), and put a whole rank on the grid");
+    quantBtn.onClick = [this] { proc.apvts.state.setProperty ("sliceQOn", quantBtn.getToggleState(), nullptr); syncQuant(); };
+    rclick::setMenu (quantBtn, [this] { quantMenu(); });
+    toGridBtn.setTooltip ("Put this slice on the beat grid now: its START and END move to the nearest grid lines. BACK TO CUT undoes it");
+    toGridBtn.onClick = [this] { if (proc.sliceToGrid (deck, row, hit)) { syncKnobs(); if (hear) hear(); repaint(); } };
+    syncQuant();
     hearBtn.onClick = [this] { if (hear) hear(); };
     resetBtn.setTooltip ("Start and length back to the cut (the band stays)");
     resetBtn.onClick = [this] { if (auto* x = hitNow()) { proc.setSliceEdit (deck, row, hit, -1.0, -1.0, x->bandC, x->bandW); syncKnobs(); centre(); if (hear) hear(); repaint(); } };
@@ -3221,7 +3289,7 @@ SliceStartPanel::SliceStartPanel (MeltdeckProcessor& p, int d, int r, int h, juc
     lenK.setSkewFactorFromMidPoint (300.0);
     lenK.textFromValueFunction = [] (double v) { return v < 1000.0 ? juce::String (juce::roundToInt (v)) + " ms" : juce::String (v / 1000.0, 2) + " s"; };
     lenK.valueFromTextFunction = [] (const juce::String& t) { const auto u = t.toUpperCase(); double v = u.retainCharacters ("0123456789.").getDoubleValue(); if (u.contains ("S") && ! u.contains ("MS")) v *= 1000.0; return v; };
-    lenK.onValueChange = [this, sr] { if (syncing) return; if (auto* x = hitNow()) apply (x->start, lenK.getValue() * 0.001 * sr(), false); };
+    lenK.onValueChange = [this, sr] { if (syncing) return; if (auto* x = hitNow()) { double e = onGrid (x->start + lenK.getValue() * 0.001 * sr(), false); if (e <= x->start + 64.0) e = onGrid (x->start + 64.0, false, 1); apply (x->start, proc.sliceQuant() > 0 ? e - x->start : lenK.getValue() * 0.001 * sr(), false); } };
     static const char* stemNames[4] { "VOCALS", "DRUMS", "BASS", "MUSIC" };
     static const char* stemTips[4] { "VOCALS stem in this slice", "DRUMS stem in this slice",
                                      "BASS stem in this slice (the full-range bass: sub, body, growl and pluck)", "MUSIC stem in this slice (everything that is not vocals, drums or bass)" };
@@ -3322,7 +3390,7 @@ void SliceStartPanel::syncKnobs()
         shownCan = can ? 1 : 0;
         stemsGetBtn.setVisible (! can);
         stemsOffBtn.setVisible (can);
-        takesBtn.setVisible (can);
+        takesBtn.setVisible (can && (row == bd::fill || row == bd::brk || x->takes.on()));   // drum breaks (a slice that has takes keeps its button)
         stemsOffBtn.setEnabled (x->mixed());
         takesBtn.setEnabled (can);
         takesBtn.setButtonText (x->takes.on() ? "TAKES (" + juce::String ((int) x->takes.starts.size()) + ")" : juce::String ("TAKE LANES"));
@@ -3365,6 +3433,51 @@ void SliceStartPanel::apply (double start, double len, bool hearIt)
     syncKnobs();
     if (hearIt && hear) hear();
     repaint();
+}
+
+double SliceStartPanel::onGrid (double pos, bool free, int dir) const
+{
+    const int q = proc.sliceQuant();
+    auto& d = proc.getDeck (deck);
+    auto k = proc.getKit (deck).getKitForGui();
+    if (q == 0 || free || k == nullptr || d.getSampleForGui() != k->src) return pos;
+    const double b = d.gridBeatAt (pos) * q;
+    const double n = dir == 0 ? std::round (b) : dir > 0 ? std::floor (b + 1.0e-3) + 1.0 : std::ceil (b - 1.0e-3) - 1.0;
+    return juce::jlimit (0.0, (double) k->src->length(), d.gridPosAt (n / q));
+}
+
+void SliceStartPanel::syncQuant()
+{
+    const bool on = proc.sliceQuant() > 0;
+    const juce::String st = "1/" + juce::String (4 * proc.sliceQuantStep());
+    quantBtn.setToggleState (on, juce::dontSendNotification);
+    quantBtn.setButtonText ("QUANTIZE " + st);
+    b10L.setButtonText (on ? "< " + st : juce::String ("< 10ms"));
+    b10R.setButtonText (on ? st + " >" : juce::String ("10ms >"));
+    repaint();
+}
+
+void SliceStartPanel::quantMenu()
+{
+    juce::PopupMenu m;
+    m.addSectionHeader ("SLICE QUANTIZE");
+    for (int q : { 1, 2, 4, 8 }) m.addItem (q, "Step 1/" + juce::String (4 * q), true, proc.sliceQuantStep() == q);
+    m.addSeparator();
+    m.addItem (20, "Put this slice on the grid now");
+    m.addItem (21, juce::String ("Put every ") + bd::rowNames[row] + " slice on the grid now (a backup is made first)");
+    juce::Component::SafePointer<SliceStartPanel> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withMousePosition(), [safe] (int res)
+    {
+        if (safe == nullptr || res <= 0) return;
+        auto& p = *safe;
+        if (res < 20) { p.proc.apvts.state.setProperty ("sliceQ", res, nullptr); p.proc.apvts.state.setProperty ("sliceQOn", true, nullptr); p.syncQuant(); return; }
+        if (res == 20) { p.toGridBtn.onClick(); return; }
+        auto k = p.proc.getKit (p.deck).getKitForGui();
+        if (k == nullptr) return;
+        p.proc.backup ("before quantize " + juce::String (bd::rowNames[p.row]));
+        for (int i = 0; i < (int) k->rows[p.row].size(); ++i) p.proc.sliceToGrid (p.deck, p.row, i);
+        p.syncKnobs(); p.repaint();
+    });
 }
 
 void SliceStartPanel::applyBand()
@@ -3500,8 +3613,8 @@ TakeLanesPanel::TakeLanesPanel (MeltdeckProcessor& p, int d, int r, int h, juce:
     : proc (p), deck (d), row (r), hit (h), col (c)
 {
     setSize (900, 520);
-    auto k = proc.getKit (deck).getKitForGui();
-    can = k != nullptr && k->canMix();
+    refreshLoop();
+    { auto k = proc.getKit (deck).getKitForGui(); can = isLoop() ? proc.loopStemsReady (deck) : k != nullptr && k->canMix(); }
     for (auto* b : { &addBtn, &cellsBtn, &hearBtn, &offBtn }) { addAndMakeVisible (b); b->setEnabled (can); }
     hearBtn.setEnabled (true);
     addBtn.setTooltip ("Add a take right after the last one (or click an empty place in the strip above)");
@@ -3510,8 +3623,14 @@ TakeLanesPanel::TakeLanesPanel (MeltdeckProcessor& p, int d, int r, int h, juce:
     offBtn.setTooltip ("Takes off: the slice is its first take again");
     addBtn.onClick = [this] { addTakeAt (-1.0); };
     cellsBtn.onClick = [this] { const int n = cur().cells; setCells (n >= 32 ? 4 : n * 2); };
-    hearBtn.onClick = [this] { proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit); };
-    offBtn.onClick = [this] { proc.setSliceTakes (deck, row, hit, nullptr); rebuild(); repaint(); };
+    if (isLoop())
+    {
+        hearBtn.setButtonText ("PLAY");
+        hearBtn.setTooltip ("Play / stop the deck (with LOOP ON you hear the comp go round)");
+        offBtn.setTooltip ("Takes off: the loop plays the track as it is");
+    }
+    hearBtn.onClick = [this] { if (isLoop()) { proc.sendCommand (MeltdeckProcessor::CmdType::PlayToggle, deck); return; }  proc.sendCommand (MeltdeckProcessor::CmdType::KitHit, deck, row * 256 + hit); };
+    offBtn.onClick = [this] { setTakes (nullptr); rebuild(); repaint(); };
     rebuild();
     rclick::flag (*this);
     rcGuard = std::make_unique<RightClickGuard> (*this);
@@ -3521,8 +3640,48 @@ TakeLanesPanel::TakeLanesPanel (MeltdeckProcessor& p, int d, int r, int h, juce:
 
 TakeLanesPanel::~TakeLanesPanel() { stopTimer(); }
 
+std::shared_ptr<SampleData> TakeLanesPanel::src() const
+{
+    if (isLoop()) return proc.getDeck (deck).getSampleForGui();
+    auto k = proc.getKit (deck).getKitForGui();
+    return k != nullptr ? k->src : nullptr;
+}
+
+const juce::AudioBuffer<float>& TakeLanesPanel::stemBuf (int lane) const
+{
+    static const juce::AudioBuffer<float> none;
+    if (isLoop()) { auto s = src(); return s != nullptr && proc.loopStemsReady (deck) ? s->stems[(size_t) lane] : none; }   // (the deck keeps it alive)
+    auto k = proc.getKit (deck).getKitForGui();
+    return k != nullptr ? k->mixStem (lane) : none;
+}
+
+bool TakeLanesPanel::setTakes (const bd::Takes* t)
+{
+    if (! isLoop()) return proc.setSliceTakes (deck, row, hit, t);
+    const bool ok = loopThere && proc.setLoopTakes (deck, loopHit.start, loopHit.len, t);
+    refreshLoop();
+    return ok;
+}
+
+void TakeLanesPanel::refreshLoop()
+{
+    if (! isLoop()) return;
+    auto& d = proc.getDeck (deck);
+    auto s = src();
+    const double a = d.uiLoopStart.load(), n = d.uiLoopLen.load();
+    loopThere = s != nullptr && proc.apvts.getRawParameterValue (Params::d (deck, "loop"))->load() > 0.5f && a >= 0.0 && n > 64.0;
+    if (! loopThere) return;
+    loopHit.start = a; loopHit.len = n; loopHit.name = "LOOP";
+    auto* lt = proc.loopTakesAt (deck, a, n);
+    loopHit.takes = lt != nullptr ? lt->takes : bd::Takes();
+    for (int i = 0; i < Params::numStems; ++i)
+        loopHit.stemMix[i] = proc.apvts.getRawParameterValue (Params::d (deck, Params::stemMuteIDs[i]))->load() > 0.5f ? 0.f
+                           : proc.apvts.getRawParameterValue (Params::d (deck, Params::stemVolIDs[i]))->load();
+}
+
 const bd::Hit* TakeLanesPanel::hitNow() const
 {
+    if (isLoop()) return loopThere ? &loopHit : nullptr;
     auto k = proc.getKit (deck).getKitForGui();
     if (k == nullptr || hit >= (int) k->rows[row].size()) return nullptr;
     return &k->rows[row][(size_t) hit];
@@ -3542,16 +3701,16 @@ bd::Takes TakeLanesPanel::cur() const
 
 void TakeLanesPanel::commit (const bd::Takes& t)
 {
-    if (proc.setSliceTakes (deck, row, hit, &t)) rebuild();
+    if (setTakes (&t)) rebuild();
     repaint();
 }
 
 bool TakeLanesPanel::addTakeAt (double start)
 {
-    auto k = proc.getKit (deck).getKitForGui();
+    auto sm = src();
     auto t = cur();
-    if (! can || k == nullptr || ! t.on() || (int) t.starts.size() >= bd::Takes::maxTakes) return false;
-    const double total = (double) k->src->length();
+    if (! can || sm == nullptr || ! t.on() || (int) t.starts.size() >= bd::Takes::maxTakes) return false;
+    const double total = (double) sm->length();
     if (start < 0.0) start = *std::max_element (t.starts.begin(), t.starts.end()) + t.len;
     start = juce::jlimit (0.0, juce::jmax (0.0, total - t.len), start);
     t.starts.push_back (start);
@@ -3615,11 +3774,13 @@ double TakeLanesPanel::ovLen() const
 
 void TakeLanesPanel::rebuild()
 {
+    refreshLoop();
     auto k = proc.getKit (deck).getKitForGui();
+    auto sm = src();
     auto* x = hitNow();
     for (auto& a : pk) for (auto& b : a) b.clear();
     compPk.clear();
-    if (k == nullptr || x == nullptr) return;
+    if (sm == nullptr || x == nullptr) return;
     const auto t = cur();
     const int cols = juce::jmax (64, (int) lanesArea().getWidth());
     auto peaks = [cols] (const float* l, const float* r, juce::int64 from, double len, juce::int64 n, std::vector<float>& out)
@@ -3638,11 +3799,23 @@ void TakeLanesPanel::rebuild()
         for (int ti = 0; ti < (int) t.starts.size(); ++ti)
             for (int ln = 0; ln < bd::Takes::numLanes; ++ln)
             {
-                const auto& st = k->mixStem (ln);
+                const auto& st = stemBuf (ln);
                 if (st.getNumSamples() == 0) continue;
                 peaks (st.getReadPointer (0), st.getReadPointer (juce::jmin (1, st.getNumChannels() - 1)), (juce::int64) t.starts[(size_t) ti], t.len, st.getNumSamples(), pk[ti][ln]);
             }
-    if (x->mixBuf != nullptr && x->mixBuf->getNumSamples() > 0)
+    if (isLoop() && can)
+    {
+        // what the loop plays: every lane's picked takes, at the deck's stem levels
+        compPk.assign ((size_t) cols, 0.f);
+        for (int c = 0; c < cols; ++c)
+            for (int ln = 0; ln < bd::Takes::numLanes; ++ln)
+            {
+                const int ti = t.pick[ln][(size_t) juce::jmin (t.cells - 1, c * t.cells / cols)];
+                if (ti >= 0 && ti < (int) t.starts.size() && c < (int) pk[ti][ln].size()) compPk[(size_t) c] = juce::jmax (compPk[(size_t) c], pk[ti][ln][(size_t) c] * x->stemMix[ln]);
+            }
+    }
+    else if (isLoop()) peaks (sm->buffer.getReadPointer (0), sm->buffer.getReadPointer (juce::jmin (1, sm->buffer.getNumChannels() - 1)), (juce::int64) x->start, x->len, sm->length(), compPk);
+    else if (x->mixBuf != nullptr && x->mixBuf->getNumSamples() > 0)
     {
         const auto& mb = *x->mixBuf;
         peaks (mb.getReadPointer (0), mb.getReadPointer (juce::jmin (1, mb.getNumChannels() - 1)), (juce::int64) (x->start - x->mixOff), x->len, mb.getNumSamples(), compPk);
@@ -3657,7 +3830,7 @@ void TakeLanesPanel::rebuild()
     if (f0 != ovKeyFrom || fl != ovKeyLen)
     {
         ovKeyFrom = f0; ovKeyLen = fl;
-        const auto& b = k->src->buffer;
+        const auto& b = sm->buffer;
         const int oc = juce::jmax (64, (int) overview().getWidth());
         ovLo.assign ((size_t) oc, 0.f); ovHi.assign ((size_t) oc, 0.f);
         const float* l = b.getReadPointer (0); const float* r = b.getReadPointer (juce::jmin (1, b.getNumChannels() - 1));
@@ -3678,6 +3851,22 @@ void TakeLanesPanel::rebuild()
 
 void TakeLanesPanel::timerCallback()
 {
+    if (isLoop())
+    {
+        // the loop was moved, switched or resized, the stems came, or a stem knob moved: show what is there now
+        auto& d = proc.getDeck (deck);
+        const bool there = loopThere, could = can; const double a = loopHit.start, n = loopHit.len;
+        float mix[4]; for (int i = 0; i < 4; ++i) mix[i] = loopHit.stemMix[i];
+        refreshLoop();
+        can = proc.loopStemsReady (deck);
+        bool moved = there != loopThere || could != can || std::abs (a - loopHit.start) > 1.0 || std::abs (n - loopHit.len) > 1.0;
+        for (int i = 0; i < 4; ++i) moved = moved || mix[i] != loopHit.stemMix[i];
+        if (moved && dragTake < 0) { cellsBtn.setEnabled (can); ovKeyFrom = -1.0; rebuild(); repaint(); }
+        double lp = -1.0;
+        if (loopThere && d.uiPlaying.load()) if (const double q = (d.uiPos.load() - loopHit.start) / juce::jmax (1.0, loopHit.len); q >= 0.0 && q <= 1.0) lp = q;
+        if (lp != shownPlay) { shownPlay = lp; repaint(); }
+        return;
+    }
     auto& kt = proc.getKit (deck);
     double p = -1.0;
     if (auto* x = hitNow(); x != nullptr && kt.uiRowHit[row].load() == hit)
@@ -3702,14 +3891,14 @@ void TakeLanesPanel::resized()
 void TakeLanesPanel::paint (juce::Graphics& g)
 {
     g.fillAll (ck::slateLo);
-    auto k = proc.getKit (deck).getKitForGui();
+    auto sm = src();
     auto* x = hitNow();
     g.setFont (ck::mono (11.f));
     g.setColour (ck::paper);
-    if (k == nullptr || x == nullptr) { g.drawText ("No slice", getLocalBounds(), juce::Justification::centred); return; }
+    if (sm == nullptr || x == nullptr) { g.drawText (isLoop() ? "Switch LOOP ON first: TAKE LANES builds the loop that runs." : "No slice", getLocalBounds(), juce::Justification::centred); return; }
     const auto t = cur();
-    const double sr = k->src->sampleRate;
-    g.drawText ("TAKE LANES   " + juce::String (bd::rowNames[row]) + " / " + x->name + "   " + juce::String (numTakes()) + (numTakes() == 1 ? " take" : " takes")
+    const double sr = sm->sampleRate;
+    g.drawText ("TAKE LANES   " + (isLoop() ? "DECK " + juce::String (deck + 1) : juce::String (bd::rowNames[row])) + " / " + x->name + "   " + juce::String (numTakes()) + (numTakes() == 1 ? " take" : " takes")
                     + ", " + juce::String (t.len / sr * 1000.0, 0) + " ms each",
                 juce::Rectangle<float> (10.f, 6.f, (float) getWidth() - 20.f, 18.f), juce::Justification::left);
     if (! can)
@@ -3745,7 +3934,7 @@ void TakeLanesPanel::paint (juce::Graphics& g)
         g.setColour (ck::stencil); g.setFont (ck::mono (9.f));
         g.drawText ("COMP", juce::Rectangle<float> (10.f, cr.getY(), lbl - 14.f, 14.f), juce::Justification::left);
         g.setFont (ck::mono (7.5f));
-        g.drawText ("(the slice)", juce::Rectangle<float> (10.f, cr.getY() + 14.f, lbl - 14.f, 12.f), juce::Justification::left);
+        g.drawText (isLoop() ? "(the loop)" : "(the slice)", juce::Rectangle<float> (10.f, cr.getY() + 14.f, lbl - 14.f, 12.f), juce::Justification::left);
         g.setColour (ck::inkC); g.fillRoundedRectangle (cr, 3.f);
         auto wv = cr.withTrimmedBottom (10.f);
         const int nc = (int) compPk.size();
@@ -3810,7 +3999,7 @@ void TakeLanesPanel::paint (juce::Graphics& g)
         }
     }
     g.setColour (ck::stencil.withAlpha (0.8f)); g.setFont (ck::mono (8.5f));
-    g.drawText ("click / drag cells = that take plays there  /  Shift = all 4 stems  /  Alt = mute  /  drag a take box above to move it (Alt = free)  /  stem levels: STEMS in SLICE EDIT",
+    g.drawText ("click / drag cells = that take plays there  /  Shift = all 4 stems  /  Alt = mute  /  drag a take box above to move it (Alt = free)  /  stem levels: " + juce::String (isLoop() ? "the deck's stem knobs" : "STEMS in SLICE EDIT"),
                 juce::Rectangle<float> (10.f, (float) getHeight() - 54.f, (float) getWidth() - 20.f, 12.f), juce::Justification::left);
 }
 
@@ -3824,7 +4013,7 @@ void TakeLanesPanel::mouseDown (const juce::MouseEvent& e)
         const auto o = overview();
         const double f0 = ovFrom(), fl = ovLen(), pos = f0 + (e.position.x - o.getX()) / o.getWidth() * fl;
         for (int ti = (int) t.starts.size() - 1; ti >= 0; --ti)
-            if (pos >= t.starts[(size_t) ti] && pos <= t.starts[(size_t) ti] + t.len) { dragTake = ti; dragGrab = pos - t.starts[(size_t) ti]; return; }
+            if (pos >= t.starts[(size_t) ti] && pos <= t.starts[(size_t) ti] + t.len) { if (! (isLoop() && ti == 0)) { dragTake = ti; dragGrab = pos - t.starts[(size_t) ti]; } return; }   // (take 1 of a loop is the loop: it stays)
         // an empty place: a new take there (on the cell grid from take 1, Alt = free)
         double st = pos - 0.5 * t.len;
         if (! e.mods.isAltDown()) { const double cl = t.len / t.cells; st = t.starts[0] + std::round ((st - t.starts[0]) / cl) * cl; }
@@ -3855,17 +4044,17 @@ void TakeLanesPanel::mouseDrag (const juce::MouseEvent& e)
     if (! can) return;
     if (dragTake >= 0)
     {
-        auto k = proc.getKit (deck).getKitForGui();
+        auto sm = src();
         auto t = cur();
-        if (k == nullptr || dragTake >= (int) t.starts.size()) return;
+        if (sm == nullptr || dragTake >= (int) t.starts.size()) return;
         const auto o = overview();
         const double f0 = ovKeyFrom, fl = ovKeyLen;   // (the view stays put while dragging)
         double st = f0 + (e.position.x - o.getX()) / o.getWidth() * fl - dragGrab;
         if (dragTake > 0 && ! e.mods.isAltDown()) { const double cl = t.len / t.cells; st = t.starts[0] + std::round ((st - t.starts[0]) / cl) * cl; }
-        st = juce::jlimit (0.0, juce::jmax (0.0, (double) k->src->length() - t.len), st);
+        st = juce::jlimit (0.0, juce::jmax (0.0, (double) sm->length() - t.len), st);
         if (std::abs (st - t.starts[(size_t) dragTake]) < 1.0) return;
         t.starts[(size_t) dragTake] = st;
-        if (proc.setSliceTakes (deck, row, hit, &t)) { const double a = ovKeyFrom, b = ovKeyLen; rebuild(); ovKeyFrom = a; ovKeyLen = b; }
+        if (setTakes (&t)) { const double a = ovKeyFrom, b = ovKeyLen; rebuild(); ovKeyFrom = a; ovKeyLen = b; }
         repaint();
         return;
     }
@@ -3943,9 +4132,12 @@ void SliceStartPanel::resized()
     // STEMS row (above the wheels): the name at the left, 4 smaller knobs, RANK SOURCE at the right
     r.removeFromBottom (2);
     auto st = r.removeFromBottom (54);
-    stemsOffBtn.setBounds (st.removeFromRight (110).withSizeKeepingCentre (106, 22));
-    takesBtn.setBounds (st.removeFromRight (110).withSizeKeepingCentre (106, 22));
-    stemsGetBtn.setBounds (takesBtn.getBounds().getUnion (stemsOffBtn.getBounds()).withSizeKeepingCentre (200, 26));
+    auto qc = st.removeFromRight (124), sc = st.removeFromRight (120);   // two columns: the stems' keys, the grid's keys
+    quantBtn.setBounds (qc.removeFromTop (27).withSizeKeepingCentre (120, 23));
+    toGridBtn.setBounds (qc.withSizeKeepingCentre (120, 23));
+    stemsGetBtn.setBounds (sc.withSizeKeepingCentre (116, 26));
+    stemsOffBtn.setBounds (sc.removeFromTop (27).withSizeKeepingCentre (116, 23));
+    takesBtn.setBounds (sc.withSizeKeepingCentre (116, 23));
     st.removeFromLeft (64);
     const int sw = st.getWidth() / 4;
     for (auto& k : stemK) k.setBounds (st.removeFromLeft (sw).withSizeKeepingCentre (44, 44).translated (-sw / 2 + 30, 0));
@@ -4075,6 +4267,20 @@ void SliceStartPanel::paint (juce::Graphics& g)
             g.drawVerticalLine ((int) v.getX() + px, mid - hi[(size_t) px] * hh, mid - lo[(size_t) px] * hh + 1.f);
         }
     }
+    if (const int q = proc.sliceQuant(); q > 0 && proc.getDeck (deck).getSampleForGui() == k->src)
+    {
+        // QUANTIZE on: the grid that the edges snap to (beats brighter)
+        auto& dk = proc.getDeck (deck);
+        const double b0 = dk.gridBeatAt (v0) * q, b1 = dk.gridBeatAt (v0 + vLen) * q;
+        const int every = v.getWidth() / juce::jmax (1.0, b1 - b0) >= 6.0 ? 1 : q * (v.getWidth() * q / juce::jmax (1.0, b1 - b0) >= 6.0 ? 1 : 4);
+        if (b1 > b0 && (b1 - b0) / every < 400.0)
+            for (long long i = (long long) std::ceil (b0); i <= (long long) std::floor (b1); ++i)
+            {
+                if (((i % every) + every) % every != 0) continue;
+                g.setColour (ck::paper.withAlpha (i % q == 0 ? 0.3f : 0.13f));
+                g.fillRect (posToX (dk.gridPosAt ((double) i / q)), v.getY(), 1.f, v.getHeight() - 14.f);
+            }
+    }
     auto line = [&] (double p, juce::Colour c, float w, bool dash)
     {
         const float lx = posToX (p);
@@ -4114,7 +4320,7 @@ void SliceStartPanel::paint (juce::Graphics& g)
         }
     }
     g.setColour (ck::stencil.withAlpha (0.8f)); g.setFont (ck::mono (8.5f));
-    g.drawText ((setMode == 1 ? juce::String ("SET START is lit: click to put the START there  /  ") : setMode == 2 ? juce::String ("SET END is lit: click to put the END there  /  ") : juce::String()) + "drag the green START or the orange END  /  wheel = zoom  /  click the strip above to look there  ("
+    g.drawText ((setMode == 1 ? juce::String ("SET START is lit: click to put the START there  /  ") : setMode == 2 ? juce::String ("SET END is lit: click to put the END there  /  ") : juce::String()) + "drag the green START or the orange END" + (proc.sliceQuant() > 0 ? juce::String (" (on the grid; Alt = free)") : juce::String()) + "  /  wheel = zoom  /  click the strip above to look there  ("
                 + juce::String (vLen / sr * 1000.0 < 1000.0 ? juce::String (juce::roundToInt (vLen / sr * 1000.0)) + " ms" : juce::String (vLen / sr, 1) + " s") + " on screen)",
                 v.reduced (4.f, 2.f), juce::Justification::bottomLeft);
     // the wheels' names and values
@@ -4190,8 +4396,14 @@ void SliceStartPanel::mouseDrag (const juce::MouseEvent& e)
     auto* x = hitNow();
     if (dragging == 0 || x == nullptr) return;
     auto v = view();
-    const double p = xToPos (juce::jlimit (v.getX(), v.getRight(), e.position.x));
+    const bool free = e.mods.isAltDown();
     const double end = x->start + x->len;
+    double p = onGrid (xToPos (juce::jlimit (v.getX(), v.getRight(), e.position.x)), free);
+    if (proc.sliceQuant() > 0 && ! free)   // at least one grid step stays
+    {
+        if (dragging == 1 && p > end - 64.0) p = onGrid (end - 64.0, false, -1);
+        if (dragging == 2 && p < x->start + 64.0) p = onGrid (x->start + 64.0, false, 1);
+    }
     auto k = proc.getKit (deck).getKitForGui();
     const double minLen = 0.005 * (k != nullptr ? k->src->sampleRate : 44100.0);
     if (dragging == 1) { const double ns = juce::jmin (p, end - minLen); apply (ns, end - ns, false); }
@@ -4206,10 +4418,20 @@ void SliceStartPanel::mouseUp (const juce::MouseEvent&)
 
 void SliceStartPanel::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
+    if (std::abs (w.deltaY) > 1.0e-4f) zoomAt (e.position, w.deltaY > 0 ? 0.8 : 1.25);
+}
+
+void SliceStartPanel::mouseMagnify (const juce::MouseEvent& e, float scale)
+{
+    if (scale > 0.f) zoomAt (e.position, 1.0 / juce::jlimit (0.5, 2.0, (double) scale));   // pinch: fingers apart = closer
+}
+
+void SliceStartPanel::zoomAt (juce::Point<float> p, double times)
+{
     auto k = proc.getKit (deck).getKitForGui();
-    if (k == nullptr || ! view().contains (e.position)) return;
-    const double sr = k->src->sampleRate, at = xToPos (e.position.x);
-    const double nl = juce::jlimit (0.01 * sr, 30.0 * sr, vLen * (w.deltaY > 0 ? 0.8 : 1.25));
+    if (k == nullptr || ! view().contains (p)) return;
+    const double sr = k->src->sampleRate, at = xToPos (p.x);
+    const double nl = juce::jlimit (0.01 * sr, 30.0 * sr, vLen * times);
     v0 = at - (at - v0) * nl / vLen;
     vLen = nl;
     syncing = true;
@@ -6707,15 +6929,20 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
     zoomKnob.setColour (juce::Slider::rotarySliderFillColourId, col);
     zoomKnob.textFromValueFunction = [] (double v) { const char* n[] { "ALL", "32B", "16B", "8B", "4B", "1B" }; return juce::String (n[juce::jlimit (0, 5, (int) v)]); };
     for (int z = 0; z < 6; ++z) { zoomKnob.detents.push_back (z); zoomKnob.majorDetent.push_back (true); }
-    zoomKnob.setValue ((double) (int) proc.apvts.state.getProperty ("zoom" + juce::String (d), 0), juce::dontSendNotification);
-    wave.zoom = (int) zoomKnob.getValue();
+    zoomKnob.setValue (std::round ((double) proc.apvts.state.getProperty ("zoom" + juce::String (d), 0)), juce::dontSendNotification);
+    wave.zoom = juce::jlimit (0.0, 5.0, (double) proc.apvts.state.getProperty ("zoom" + juce::String (d), 0));
+    wave.onZoom = [this]   // pinch / scroll over the waveform: the knob shows the nearest step
+    {
+        zoomKnob.setValue (std::round (wave.zoom), juce::dontSendNotification);
+        proc.apvts.state.setProperty ("zoom" + juce::String (deck), wave.zoom, nullptr);
+    };
     zoomKnob.onValueChange = [this]
     {
-        wave.zoom = (int) zoomKnob.getValue();
+        wave.zoom = zoomKnob.getValue();
         proc.apvts.state.setProperty ("zoom" + juce::String (deck), wave.zoom, nullptr);
         wave.repaint();
     };
-    zoomKnob.setTooltip ("Waveform zoom: whole track / 32 / 16 / 8 / 4 / 1 bar");
+    zoomKnob.setTooltip ("Waveform zoom: whole track / 32 / 16 / 8 / 4 / 1 bar. Or pinch, or scroll up / down, over the waveform");
     zoomLabel.setText ("ZOOM", juce::dontSendNotification);
     zoomLabel.setFont (bold (9.f));
     zoomLabel.setColour (juce::Label::textColourId, dim);
@@ -6857,6 +7084,12 @@ DeckStrip::DeckStrip (MeltdeckProcessor& p, int d, const SkinState& s)
         return proc.exportLoop (deck, bars, loopFxBox.getSelectedId() - 2);
     };
     addChildComponent (loopDrag);
+    addChildComponent (loopTakesBtn);
+    loopTakesBtn.setTooltip ("TAKE LANES: build the running loop from takes of the track, stem by stem (for example the drums of bar 5 under the bass of bar 1). Needs LOOP ON and stems. Every loop place keeps its own takes");
+    loopTakesBtn.onClick = [this]
+    {
+        juce::CallOutBox::launchAsynchronously (std::make_unique<TakeLanesPanel> (proc, deck, -1, 0, deckCol[deck]), loopTakesBtn.getScreenBounds(), nullptr);
+    };
     for (int b = 0; b < 5; ++b) loopBarsBox.addItem (juce::String (1 << b) + ((1 << b) == 1 ? " bar" : " bars"), b + 1);
     loopBarsBox.setSelectedId ((int) proc.apvts.state.getProperty ("loopDragBars" + juce::String (d), 3), juce::dontSendNotification);
     loopBarsBox.onChange = [this] { proc.apvts.state.setProperty ("loopDragBars" + juce::String (deck), loopBarsBox.getSelectedId(), nullptr); };
@@ -7020,7 +7253,7 @@ void DeckStrip::setFocus (int pg)
     for (auto* ss : stemSlides) ss->setVisible (! collapsed && focus == pgKit);
     for (auto* k : stemKnobs) k->setVisible (! collapsed && focus != pgKit);
     for (auto* m : stemMutes) m->setVisible (! collapsed && focus != pgKit);
-    for (auto* c : std::initializer_list<juce::Component*> { &loopDrag, &loopBarsBox, &loopFxBox, &sliceHereBtn, &sliceResetBtn }) c->setVisible (! collapsed && focus == pgLoop);
+    for (auto* c : std::initializer_list<juce::Component*> { &loopDrag, &loopTakesBtn, &loopBarsBox, &loopFxBox, &sliceHereBtn, &sliceResetBtn }) c->setVisible (! collapsed && focus == pgLoop);
     for (auto* c : sliceCtrls) c->setVisible (! collapsed && focus == pgLoop);
     helpLabel.setText (pageHelp[focus], juce::dontSendNotification);
     helpLabel.setVisible (focus != pgSeq && focus != pgKit && ! collapsed);
@@ -7507,7 +7740,9 @@ void DeckStrip::layoutZone (int z)
         // a knob over a mute key per stem; LOOP tab: DRAG LOOP on the right, its length and effect under it
         auto sRow = r.removeFromTop (74);
         auto dr = sRow.removeFromRight (220).withTrimmedLeft (12).reduced (0, 6);
-        loopDrag.setBounds (dr.removeFromTop (28).reduced (1));
+        auto dTop = dr.removeFromTop (28);
+        loopTakesBtn.setBounds (dTop.removeFromRight (94).reduced (1));
+        loopDrag.setBounds (dTop.reduced (1));
         dr.removeFromTop (4);
         loopBarsBox.setBounds (dr.removeFromLeft (dr.getWidth() * 2 / 5).reduced (1));
         loopFxBox.setBounds (dr.reduced (1));
